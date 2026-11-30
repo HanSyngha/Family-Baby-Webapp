@@ -604,6 +604,7 @@
   box-shadow: var(--shadow-xl);
 }
 
+.clearSelBtn,
 .playBtn,
 .downloadBtn,
 .shareBtn,
@@ -628,6 +629,7 @@
   transition: background var(--dur-fast) var(--ease-out), transform var(--dur-instant) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
 }
 
+.clearSelBtn svg,
 .playBtn svg,
 .downloadBtn svg,
 .shareBtn svg,
@@ -643,6 +645,7 @@
 .deleteSelBtn { color: #FF8A80; }
 
 @media (hover: hover) {
+  .clearSelBtn:not(:disabled):hover,
   .playBtn:not(:disabled):hover,
   .downloadBtn:not(:disabled):hover,
   .shareBtn:not(:disabled):hover,
@@ -650,6 +653,7 @@
   .deleteSelBtn:not(:disabled):hover { background: rgba(255, 255, 255, 0.12); }
 }
 
+.clearSelBtn:active:not(:disabled),
 .playBtn:active:not(:disabled),
 .downloadBtn:active:not(:disabled),
 .shareBtn:active:not(:disabled),
@@ -677,11 +681,13 @@
 @media (max-width: 340px) {
   .selectBar { padding: 0 10px; }
   .selectActions { padding: 5px 4px; }
+  .clearSelBtn,
   .playBtn,
   .downloadBtn,
   .shareBtn,
   .scopeBtn,
   .deleteSelBtn { font-size: 10.5px; padding: 7px 2px; gap: 4px; }
+  .clearSelBtn svg,
   .playBtn svg,
   .downloadBtn svg,
   .shareBtn svg,

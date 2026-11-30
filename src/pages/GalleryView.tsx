@@ -585,6 +585,10 @@ export default function GalleryView({ user, scope, embedded, babyBirth }: Props)
         <div className={styles.selectBar}>
           <span className={styles.selectCount}>{selectedIds.size}개<span className={styles.selectCountWord}> 선택됨</span></span>
           <div className={styles.selectActions}>
+            <button className={styles.clearSelBtn} onClick={exitSelectMode} title="선택 해제">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+              <span>선택해제</span>
+            </button>
             <button className={styles.playBtn} onClick={playSelected} disabled={selectedIds.size === 0} title="선택 항목 반복재생">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
               <span>재생</span>
