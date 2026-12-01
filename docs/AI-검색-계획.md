@@ -7,12 +7,13 @@
 > - 2차(11-30): agy 메타데이터 + NAS 벡터 저장·의미 검색.
 > - 3차(12-01, 이 문서): **무거운 일은 전부 PC에서** 하고 NAS에는 DB만 보낸다(승하 제안). 사진 포함. 앱별 권한. 임베딩 모델 10종을 PC에서 실측해 선정.
 > - 4차(12-01): NAS 장애 이후 'NAS 부하 규칙' 추가. NAS 별도 측정 없앰.
+> - 5차(12-01): jina ONNX 변환 PC 실측 → 성공. 사이드카 메모리 상한 1GB → 1.2GB.
 
 ## 결론
 
 - **PC(가끔 실행)**: 새 사진·영상을 받는다 → `agy`로 구조화 설명 JSON을 만든다 → GPU로 임베딩한다 → `search.db`를 만들어 NAS로 보낸다.
 - **NAS(상시)**: 검색어 하나를 벡터로 바꾸고, 그 앱이 볼 수 있는 후보 벡터와만 비교한다. 문서 임베딩과 모델 실험은 NAS에서 하지 않는다.
-- **임베딩 모델**: `jinaai/jina-embeddings-v5-text-nano`(239M, 768차원, CC BY-NC 4.0 — 가족 비상업 사용). 대안은 `dragonkue/snowflake-arctic-embed-l-v2.0-ko`(Apache 2.0), 속도 대안은 `intfloat/multilingual-e5-small`(MIT).
+- **임베딩 모델**: `jinaai/jina-embeddings-v5-text-nano`(239M, 768차원, CC BY-NC 4.0 — 가족 비상업 사용). NAS에서는 ONNX(임베딩표만 int8, 552 MB)로 onnxruntime에서 돌린다. 대안은 `dragonkue/snowflake-arctic-embed-l-v2.0-ko`(Apache 2.0), 속도 대안은 `intfloat/multilingual-e5-small`(MIT).
 - **이름 보정**: 임베딩만으로는 "설이" 같은 이름에 약하다(실측). 메타데이터 `people`에 이름이 있으면 가산점을 준다.
 
 ## NAS 부하 규칙 (12-01 장애 이후)
@@ -22,7 +23,7 @@
 - NAS에서는 pip 설치, 모델 다운로드, 실험·측정 컨테이너를 돌리지 않는다.
 - PC가 NAS에서 원본을 받을 때: 한 번에 한 파일, 속도 상한, 사이트 응답이 1초를 넘으면 멈추고 기다린다.
 - NAS로 보내는 것은 `search.db` 파일 하나다. 속도 상한을 걸어 보내고 이름 바꾸기로 교체한다.
-- 검색어 변환 사이드카는 torch 없이 ONNX 런타임만 쓰는 작은 이미지로 만든다(파일 수가 적다). ONNX 변환과 결과 일치는 PC에서 먼저 확인한다. CPU 1개·메모리 1GB 상한. 올리는 때는 승하 허락을 받고 사용이 적은 시간에 한다.
+- 검색어 변환 사이드카는 torch 없이 ONNX 런타임만 쓰는 작은 이미지로 만든다(파일 수가 적다). ONNX 변환과 결과 일치는 PC에서 먼저 확인한다. CPU 1개·메모리 1.2GB 상한(실측 최대 0.8GB + 여유). 올리는 때는 승하 허락을 받고 사용이 적은 시간에 한다.
 - 앱 코드 변경은 평소 배포와 같다.
 
 ## 임베딩 모델 실측 (2026-12-01, PC RTX 4070, 전부 PC에서만)
@@ -47,6 +48,20 @@
 - agy가 만든 `queries[]`(예상 검색어) 필드는 jina에서는 차이가 없었고, arctic-ko에서는 애매 검색어 점수를 올렸다(0.81→0.87). 생성 비용이 거의 없으므로 유지한다.
 - **NAS 검색어 지연(추정)**: PC에서 jina는 e5-small의 약 5배다 → NAS에서 약 0.1초로 추정한다. NAS에서 따로 측정하지 않는다. 2단계에서 사이드카를 실제로 올릴 때 재고, 0.3초를 넘으면 e5-small로 바꾼다(재임베딩은 PC에서).
 - 시험셋이 작아서 1~2문제 차이는 우연일 수 있다. 실제 데이터로 골든 질의를 늘려 다시 확인한다.
+
+## jina ONNX 변환 실측 (12-01, PC만)
+
+retrieval 어댑터(LoRA)를 본체에 합친 뒤 `torch.onnx.export`(opset 17)로 내보냈다. 마지막 토큰 풀링과 정규화까지 ONNX 안에 넣었다. 토크나이저는 `tokenizers` 라이브러리로 `tokenizer.json`을 읽으면 HF와 토큰이 똑같다(검색어 60개). 검색어 앞에는 `Query: `, 문서 앞에는 `Document: `를 붙인다.
+
+| 변형 | 원본 대비 cos(최소) | 명확 R@1 · MRR | 애매 nDCG@5 | 파일 | 메모리(최대) | PC 1스레드 |
+|---|---|---|---|---|---|---|
+| fp32 | 1.0000 | 1.00 · 1.000 | 0.921 | 847 MB | 1.3 GB | 44~50 ms |
+| **임베딩표만 int8 (채택)** | 0.998 | 1.00 · 1.000 | 0.923 | 552 MB | 0.8 GB | 45 ms |
+| MatMul int8 | 0.44 | 0.92 · 0.947 | 0.874 | 508 MB | — | 14 ms ✗ |
+| MatMul int8 채널별 | 0.36 | — | — | — | — | 14 ms ✗ |
+
+- MatMul까지 int8로 줄이면 빨라지지만 결과가 크게 달라져서 쓰지 않는다.
+- 원래 방식(sentence-transformers + torch, 91 ms)보다 ONNX가 빠르다.
 
 ## agy 메타데이터 실측
 
@@ -80,7 +95,7 @@ PC ─ scripts/ai-index/ (가끔 실행)
   3. GPU 임베딩(jina v5 nano, document 프롬프트) → search.db (hash, meta JSON, vec)
   4. rsync --bwlimit로 NAS에 search.db.new 전송 → mv로 원자 교체
 NAS
-  peanut-embed 사이드카: 검색어 → 벡터 (ONNX 런타임, torch 없음, CPU 1·메모리 1GB)
+  peanut-embed 사이드카: 검색어 → 벡터 (ONNX 런타임, torch 없음, CPU 1·메모리 1.2GB)
   각 앱: search.db를 :ro로 읽어 메모리 행렬 유지(파일 mtime 바뀌면 다시 로드)
          GET /api/search?q= → 권한 후보 → 코사인 + 이름 보정 → 상위 60 ID
 ```
@@ -89,14 +104,14 @@ NAS
 
 ## 구현 순서
 
-1. **PC 인덱서 + search.db 형식 + jina ONNX 변환** → 검증: ONNX 결과가 원본과 같은지, 공유분 일부로 search.db를 만들고, PC에서 검색 품질과 골든 질의를 확인한다.
+1. **PC 인덱서 + search.db 형식** (ONNX 변환은 12-01 완료) → 검증: 공유분 일부로 search.db를 만들고, PC에서 검색 품질과 골든 질의를 확인한다.
 2. **NAS 사이드카(승하 허락 후, 사용 적은 시간에) + family `/api/search` + UI** → 검증: 프로덕션 360(우선)·280·768·1920px, 권한(하람 토큰으로 승하 개인 0건), 지연.
 3. **땅콩땅콩·Peanut World 검색** → 검증: 각 앱 후보 밖 결과 0건.
 4. **개인분·사진 전량 처리**(PC에서 여러 번에 나눠).
 
 ## 확인 전
 
-- jina v5 nano ONNX 변환 가능 여부(LoRA 어댑터 포함) — PC에서 확인
+- onnxruntime이 AVX 없는 J4125에서 도는지 — 2단계 배포 때 확인
 - jina v5 nano의 NAS(J4125, AVX 없음) 실제 지연과 메모리 — 2단계 배포 때 잰다
 - 12-01 장애의 원인 확정
 - agy 동시 실행·일일 한도와 대량 자동화 사용 약관
