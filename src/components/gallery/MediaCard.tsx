@@ -1,8 +1,9 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import type { MediaItem } from '../../api';
 import { api } from '../../api';
+import { avatarColor, avatarInitial } from './avatar';
 import styles from './MediaCard.module.css';
-import Icon, { type IconName } from '../ui/Icon';
+import Icon from '../ui/Icon';
 
 interface Props {
   item: MediaItem;
@@ -24,7 +25,9 @@ function formatDuration(sec: number | null): string {
 
 export default function MediaCard({ item, index = 0, onClick, selectMode, selected, onLongPress, markShared, sizes }: Props) {
   const [loaded, setLoaded] = useState(false);
+  const [avatarErr, setAvatarErr] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
+  useEffect(() => { setAvatarErr(false); }, [item.uploaderImage]);
   // 썸네일 src를 바로 세팅하고 브라우저 네이티브 loading="lazy"에 지연로딩을 맡긴다.
   // (예전 IntersectionObserver 방식은 초기 마운트에서 안 깨어나 '첫 스크롤 전까지 안 뜨는' 문제 발생)
   // 300px 단일 썸네일은 DPR 2~3 폰에서 2배 업스케일이라 뿌옇다.
@@ -100,55 +103,81 @@ export default function MediaCard({ item, index = 0, onClick, selectMode, select
           <span className={styles.newBadge}>NEW!</span>
         )}
 
-        {/* 즐겨찾기 아이콘 */}
-        {!selectMode && item.favorited && (
-          <div className={styles.favBadge}>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="#fff" stroke="none">
-              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-            </svg>
-          </div>
-        )}
-
-        {/* 개인탭: 어느 공간에 공유됐는지 아이콘 (집 땅땅&콩콩 / 비행기 여행 / 사람 땅콩땅콩 / 지구 외부공개) */}
-        {!selectMode && markShared && (item.visibility === 'shared' || item.inTrip || item.inPeanut || !!item.externalShared) && (
-          <div className={styles.shareIcons}>
-            {item.visibility === 'shared' && <span title="땅땅&콩콩"><Icon name="home" size={12} /></span>}
-            {item.inTrip && <span title="여행"><Icon name="plane" size={12} /></span>}
-            {item.inPeanut && <span title="땅콩땅콩"><Icon name="users" size={12} /></span>}
-            {!!item.externalShared && <span title="Peanut World (외부 공개)"><Icon name="globe" size={12} /></span>}
+        {/* 좌측 상단: 즐겨찾기 + (개인탭) 공유된 공간 아이콘 */}
+        {!selectMode && (item.favorited || (markShared && (item.visibility === 'shared' || item.inTrip || item.inPeanut || !!item.externalShared))) && (
+          <div className={styles.topLeft}>
+            {item.favorited && (
+              <div className={styles.favBadge}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="#fff" stroke="none">
+                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                </svg>
+              </div>
+            )}
+            {markShared && (item.visibility === 'shared' || item.inTrip || item.inPeanut || !!item.externalShared) && (
+              <div className={styles.shareIcons}>
+                {item.visibility === 'shared' && <span title="땅땅&콩콩"><Icon name="home" size={11} /></span>}
+                {item.inTrip && <span title="여행"><Icon name="plane" size={11} /></span>}
+                {item.inPeanut && <span title="땅콩땅콩"><Icon name="users" size={11} /></span>}
+                {!!item.externalShared && <span title="Peanut World (외부 공개)"><Icon name="globe" size={11} /></span>}
+              </div>
+            )}
           </div>
         )}
 
         {item.type === 'video' && (
-          <>
-            <div className={styles.playIcon}>
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="#fff">
-                <path d="M8 5v14l11-7z" />
-              </svg>
-            </div>
-            {item.duration && (
+          <div className={styles.playIcon}>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="#fff">
+              <path d="M8 5v14l11-7z" />
+            </svg>
+          </div>
+        )}
+
+        {/* 좌측 하단: 올린 사람 프사 */}
+        {item.uploaderName && (
+          <div
+            className={styles.uploaderAvatar}
+            title={item.uploaderName}
+            style={(!item.uploaderImage || avatarErr) ? { backgroundColor: avatarColor(item.uploaderId) } : undefined}
+          >
+            {item.uploaderImage && !avatarErr ? (
+              <img
+                src={item.uploaderImage}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                onError={() => setAvatarErr(true)}
+              />
+            ) : (
+              <span aria-hidden="true">{avatarInitial(item.uploaderName)}</span>
+            )}
+          </div>
+        )}
+
+        {/* 우측 하단: 좋아요/댓글 수 + 영상 길이 (좌측 프사와 겹치지 않게 정리) */}
+        {((!selectMode && (item.likeCount > 0 || item.commentCount > 0)) || (item.type === 'video' && !!item.duration)) && (
+          <div className={styles.bottomRight}>
+            {!selectMode && (item.likeCount > 0 || item.commentCount > 0) && (
+              <div className={styles.countOverlay}>
+                {item.likeCount > 0 && (
+                  <span className={item.liked ? styles.countLiked : undefined}>
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z" /></svg>
+                    {item.likeCount}
+                  </span>
+                )}
+                {item.commentCount > 0 && (
+                  <span>
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+                    {item.commentCount}
+                  </span>
+                )}
+              </div>
+            )}
+            {item.type === 'video' && item.duration && (
               <span className={styles.duration}>{formatDuration(item.duration)}</span>
             )}
-          </>
+          </div>
         )}
       </div>
-
-      {!selectMode && (item.likeCount > 0 || item.commentCount > 0) && (
-        <div className={styles.countOverlay}>
-          {item.likeCount > 0 && (
-            <span className={item.liked ? styles.countLiked : undefined}>
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z" /></svg>
-              {item.likeCount}
-            </span>
-          )}
-          {item.commentCount > 0 && (
-            <span>
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
-              {item.commentCount}
-            </span>
-          )}
-        </div>
-      )}
     </div>
   );
 }

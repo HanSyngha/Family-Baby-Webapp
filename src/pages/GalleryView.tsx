@@ -6,8 +6,7 @@ import { usePinchColumns } from '../hooks/usePinchColumns';
 import { usePushNotification } from '../hooks/usePushNotification';
 import { useBackClose } from '../hooks/useBackClose';
 import MediaGrid from '../components/gallery/MediaGrid';
-import Lightbox from '../components/gallery/Lightbox';
-import ShortsViewer from '../components/gallery/ShortsViewer';
+import MediaViewer from '../components/gallery/MediaViewer';
 import UploadModal from '../components/gallery/UploadModal';
 import ShareSheet from '../components/gallery/ShareSheet';
 import DateScrubber from '../components/gallery/DateScrubber';
@@ -27,8 +26,6 @@ interface Props {
 
 type SortMode = 'recent' | 'likes' | 'views' | 'favorites';
 
-const SHORTS_LAUNCH_KEY = 'peanut-family:shorts-launch:v1';
-
 function sameMediaOrder(a: { id: number; createdAt: string; place?: string | null }[], b: { id: number; createdAt: string; place?: string | null }[]) {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -47,8 +44,6 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
   const [prevCursor, setPrevCursor] = useState<string | null>(null); // 날짜 점프 후 위(더 최근)로 이어 불러올 커서
   const [loading, setLoading] = useState(true);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-  const [showShorts, setShowShorts] = useState(false);
-  const [showShortsLaunch, setShowShortsLaunch] = useState(false);
   const [showUpload, setShowUpload] = useState(false);
   const [sort, setSort] = useState<SortMode>('recent');
   const [selectMode, setSelectMode] = useState(false);
@@ -162,18 +157,6 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
   }, [isPrivate]);
 
   useEffect(() => {
-    if (scope !== 'shared') return;
-    const key = `${SHORTS_LAUNCH_KEY}:user:${user.id}`;
-    try {
-      if (localStorage.getItem(key) === 'seen') return;
-      localStorage.setItem(key, 'seen');
-      setShowShortsLaunch(true);
-    } catch {
-      setShowShortsLaunch(true);
-    }
-  }, [scope, user.id]);
-
-  useEffect(() => {
     if (initialLoad.current) return;
     initialLoad.current = true;
     loadMore().finally(() => setLoading(false));
@@ -263,32 +246,54 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
 
   const handleDelete = useCallback(async (id: number) => {
     await api.deleteMedia(id);
+    const activeList = shuffledItemsRef.current ?? itemsRef.current;
+    const nextLen = activeList.filter(i => i.id !== id).length;
     setItems(prev => prev.filter(i => i.id !== id));
     setAllMedia(prev => prev.filter(m => m.id !== id));
-    setShuffledItems(null);
-    setLightboxIndex(null);
+    if (shuffledItemsRef.current) {
+      setShuffledItems(prev => {
+        if (!prev) return null;
+        const filtered = prev.filter(i => i.id !== id);
+        return filtered.length > 0 ? filtered : null;
+      });
+    }
+    if (nextLen === 0) {
+      setLightboxIndex(null);
+      setShuffledItems(null);
+    } else {
+      setLightboxIndex(prev => (prev === null ? null : Math.min(prev, nextLen - 1)));
+    }
   }, []);
 
   const handleLikeToggle = useCallback((id: number, liked: boolean) => {
-    setItems(prev =>
-      prev.map(item =>
-        item.id === id
-          ? { ...item, liked, likeCount: item.likeCount + (liked ? 1 : -1) }
+    const patch = (list: MediaItem[]) =>
+      list.map(item =>
+        item.id === id && item.liked !== liked
+          ? { ...item, liked, likeCount: Math.max(0, item.likeCount + (liked ? 1 : -1)) }
           : item
-      )
-    );
+      );
+    setItems(patch);
+    setShuffledItems(prev => (prev ? (patch(prev as unknown as MediaItem[]) as unknown as typeof prev) : prev));
   }, []);
 
   const handleFavoriteToggle = useCallback((id: number, favorited: boolean) => {
-    setItems(prev =>
-      prev.map(item =>
+    const patch = (list: MediaItem[]) =>
+      list.map(item =>
         item.id === id ? { ...item, favorited } : item
-      )
-    );
+      );
+    setItems(patch);
+    setShuffledItems(prev => (prev ? (patch(prev as unknown as MediaItem[]) as unknown as typeof prev) : prev));
+  }, []);
+
+  const handleCommentCountChange = useCallback((id: number, count: number) => {
+    const patch = (list: MediaItem[]) =>
+      list.map(item => (item.id === id ? { ...item, commentCount: count } : item));
+    setItems(patch);
+    setShuffledItems(prev => (prev ? (patch(prev as unknown as MediaItem[]) as unknown as typeof prev) : prev));
   }, []);
 
   // 서버 기준으로 현재 구간을 다시 불러와 날짜 그룹·사진 순서·스크러버를 즉시 맞춘다.
-  const refreshList = useCallback(async (opts?: { edited?: { id: number; createdAt: string }; onlyIfChanged?: boolean }) => {
+  const refreshList = useCallback(async (opts?: { edited?: { id: number; createdAt: string }; keepItemId?: number; onlyIfChanged?: boolean }) => {
     const gen = ++listGenRef.current;
     const idsPromise = api.getMediaIds(scope).then(d => {
       setAllMedia(prev => (sameMediaOrder(prev, d.items) ? prev : d.items));
@@ -364,9 +369,17 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
           if (newIdx >= 0) {
             setLightboxIndex(newIdx);
           } else {
-            // 현재 창 밖의 날짜로 이동한 경우 라이트박스를 닫아 잘못된 사진/날짜 고정을 방지
+            // 현재 창 밖의 날짜로 이동한 경우 뷰어를 닫아 잘못된 사진/날짜 고정을 방지
             setLightboxIndex(null);
           }
+        }
+      } else if (opts?.keepItemId !== undefined && !shuffledItemsRef.current && lightboxIndexRef.current !== null) {
+        const curIdx = lightboxIndexRef.current;
+        if (freshItems.length === 0) {
+          setLightboxIndex(null);
+        } else {
+          const sameIdx = freshItems.findIndex(i => i.id === opts.keepItemId);
+          setLightboxIndex(sameIdx >= 0 ? sameIdx : Math.min(curIdx, freshItems.length - 1));
         }
       }
       await idsPromise;
@@ -389,14 +402,14 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
   useEffect(() => {
     const checkFresh = () => {
       if (document.visibilityState !== 'visible' || !active) return;
-      if (lightboxIndexRef.current !== null || selectMode || showUpload || showShorts || jumping) return;
+      if (lightboxIndexRef.current !== null || selectMode || showUpload || jumping) return;
       if (itemsRef.current.length > 100) return;
       if (Date.now() - lastSyncAtRef.current < 3000) return;
       refreshList({ onlyIfChanged: true });
     };
     document.addEventListener('visibilitychange', checkFresh);
     return () => document.removeEventListener('visibilitychange', checkFresh);
-  }, [active, selectMode, showUpload, showShorts, jumping, refreshList]);
+  }, [active, selectMode, showUpload, jumping, refreshList]);
 
   // 탭 전환 시(공유 ↔ 개인) 마지막 동기화 이후 시간이 지났으면 변경분만 조용히 반영
   const prevActiveRef = useRef(active);
@@ -404,11 +417,11 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     const becameActive = active && !prevActiveRef.current;
     prevActiveRef.current = active;
     if (!becameActive) return;
-    if (lightboxIndexRef.current !== null || selectMode || showUpload || showShorts || jumping) return;
+    if (lightboxIndexRef.current !== null || selectMode || showUpload || jumping) return;
     if (itemsRef.current.length > 100) return;
     if (Date.now() - lastSyncAtRef.current < 3000) return;
     refreshList({ onlyIfChanged: true });
-  }, [active, selectMode, showUpload, showShorts, jumping, refreshList]);
+  }, [active, selectMode, showUpload, jumping, refreshList]);
 
   const enterSelectMode = useCallback((firstId?: number) => {
     setSelectMode(true);
@@ -451,11 +464,13 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
   // 공유 범위 변경 완료.
   // 한 번에 여러 범위(공유/여행/땅콩땅콩/Peanut World)가 바뀔 수 있어 낙관적 갱신으로는
   // 상태를 정확히 맞추기 어렵다. 목록을 다시 불러 서버가 말하는 상태를 그대로 쓴다.
-  const handleShareDone = useCallback((_changedIds: number[]) => {
+  const handleShareDone = useCallback(async (changedIds: number[]) => {
     setShowShareSheet(false);
     exitSelectMode();
-    loadMore(null, sort).catch(() => {});
-  }, [exitSelectMode, loadMore, sort]);
+    selfMetaVersionRef.current = metaVersion + 1;
+    onMetaUpdated?.();
+    await refreshList(changedIds.length === 1 && lightboxIndexRef.current !== null ? { keepItemId: changedIds[0] } : undefined);
+  }, [exitSelectMode, metaVersion, onMetaUpdated, refreshList]);
 
   const handleShare = useCallback(async () => {
     if (selectedIds.size === 0) return;
@@ -550,13 +565,11 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     setShowUpload(false);
   }, []);
 
-  const closeShorts = useCallback(() => setShowShorts(false), []);
   const closeShareSheet = useCallback(() => setShowShareSheet(false), []);
 
   const lightboxOpen = lightboxIndex !== null && !!((shuffledItems as any) ?? items)[lightboxIndex];
-  useBackClose(lightboxOpen, closeLightbox, 'lightbox');
+  useBackClose(lightboxOpen, closeLightbox, 'viewer');
   useBackClose(showUpload, closeUpload, 'upload');
-  useBackClose(showShorts, closeShorts, 'shorts');
   useBackClose(showShareSheet, closeShareSheet, 'share-sheet');
 
   return (
@@ -574,28 +587,6 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
           <div className={styles.banner}>
             <span>새 사진이 올라오면 알림을 받아보세요</span>
             <button onClick={togglePush} className={styles.bannerBtn}>알림 켜기</button>
-          </div>
-        )}
-
-        {showShortsLaunch && (
-          <div className={styles.shortsLaunchBanner}>
-            <div>
-              <strong>신규 기능론칭! (땅땅쇼츠)</strong>
-              <span>영상만 쇼츠처럼 넘겨볼 수 있어요.</span>
-            </div>
-            <div className={styles.shortsLaunchActions}>
-              <button
-                onClick={() => {
-                  setShowShortsLaunch(false);
-                  setShowShorts(true);
-                }}
-              >
-                보기
-              </button>
-              <button className={styles.shortsLaunchClose} onClick={() => setShowShortsLaunch(false)} aria-label="런칭 안내 닫기">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
-              </button>
-            </div>
           </div>
         )}
 
@@ -617,18 +608,6 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
               ))}
             </div>
             <div className={styles.toolbarIcons}>
-              {!selectMode && items.length > 0 && (
-                <button
-                  className={`${styles.iconBtn} ${showShortsLaunch ? styles.shortsLaunchBtn : ''}`}
-                  onClick={() => {
-                    setShowShortsLaunch(false);
-                    setShowShorts(true);
-                  }}
-                  aria-label="영상 쇼츠"
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="3" width="16" height="18" rx="3" /><path d="m10 9 5 3-5 3V9z" fill="currentColor" stroke="none" /></svg>
-                </button>
-              )}
               {!selectMode && items.length > 0 && (
                 <button className={styles.iconBtn} onClick={startRandomSlideshow} aria-label="랜덤 재생">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polygon points="5 3 19 12 5 21 5 3" /></svg>
@@ -792,7 +771,7 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
       )}
 
       {lightboxIndex !== null && ((shuffledItems as any) ?? items)[lightboxIndex] && (
-        <Lightbox
+        <MediaViewer
           items={(shuffledItems as any) ?? items}
           index={lightboxIndex}
           user={user}
@@ -802,17 +781,11 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
           onLikeToggle={handleLikeToggle}
           onFavoriteToggle={handleFavoriteToggle}
           onDateChange={handleDateChange}
+          onCommentCountChange={handleCommentCountChange}
+          onShareDone={handleShareDone}
           initialSlideshow={!!shuffledItems}
           hasMore={!shuffledItems && !!nextCursor}
           onLoadMore={handleLoadMore}
-        />
-      )}
-
-      {showShorts && (
-        <ShortsViewer
-          user={user}
-          scope={scope}
-          onClose={() => setShowShorts(false)}
         />
       )}
 

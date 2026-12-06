@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { api, type User, type Album, type MediaItem, type TripPlace } from '../api';
 import { usePinchColumns } from '../hooks/usePinchColumns';
 import MediaGrid from '../components/gallery/MediaGrid';
-import Lightbox from '../components/gallery/Lightbox';
+import MediaViewer from '../components/gallery/MediaViewer';
 import UploadModal from '../components/gallery/UploadModal';
 import { useUploadQueue } from '../hooks/useUploadQueue';
 import { useBackClose } from '../hooks/useBackClose';
@@ -144,20 +144,54 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
   const applyToItem = (id: number, fn: (it: MediaItem) => MediaItem) => {
     setPlaces(ps => ps.map(p => ({ ...p, items: (p.items || []).map(it => it.id === id ? fn(it) : it) })));
     setUnplaced(u => u.map(it => it.id === id ? fn(it) : it));
+    setShuffledItems(prev => prev ? prev.map(it => it.id === id ? fn(it) : it) : prev);
   };
   const handleLikeToggle = useCallback((id: number, liked: boolean) => {
-    applyToItem(id, it => ({ ...it, liked, likeCount: it.likeCount + (liked ? 1 : -1) }));
+    applyToItem(id, it => (it.liked === liked ? it : { ...it, liked, likeCount: Math.max(0, it.likeCount + (liked ? 1 : -1)) }));
   }, []);
   const handleFavoriteToggle = useCallback((id: number, favorited: boolean) => {
     applyToItem(id, it => ({ ...it, favorited }));
   }, []);
+  const handleCommentCountChange = useCallback((id: number, count: number) => {
+    applyToItem(id, it => ({ ...it, commentCount: count }));
+  }, []);
   const handleDelete = useCallback(async (id: number) => {
     await api.deleteMedia(id);
+    const activeList = shuffledItems ?? ordered;
+    const nextLen = activeList.filter(it => it.id !== id).length;
     setPlaces(ps => ps.map(p => ({ ...p, items: (p.items || []).filter(it => it.id !== id) })));
     setUnplaced(u => u.filter(it => it.id !== id));
-    setLightboxIndex(null);
-    setShuffledItems(null);
-  }, []);
+    if (shuffledItems) {
+      setShuffledItems(prev => {
+        if (!prev) return null;
+        const filtered = prev.filter(it => it.id !== id);
+        return filtered.length > 0 ? filtered : null;
+      });
+    }
+    if (nextLen === 0) {
+      setLightboxIndex(null);
+      setShuffledItems(null);
+    } else {
+      setLightboxIndex(prev => (prev === null ? null : Math.min(prev, nextLen - 1)));
+    }
+  }, [ordered, shuffledItems]);
+  const handleShareDone = useCallback(async (changedIds: number[]) => {
+    try {
+      const d = await api.getAlbum(tripId);
+      setAlbum(d.album);
+      setPlaces(d.places);
+      setUnplaced(d.unplaced);
+      if (!shuffledItems && lightboxIndex !== null) {
+        const nextOrdered = [...d.places.flatMap(p => p.items || []), ...d.unplaced];
+        if (nextOrdered.length === 0) {
+          setLightboxIndex(null);
+        } else {
+          const sameIdx = changedIds.length === 1 ? nextOrdered.findIndex(it => it.id === changedIds[0]) : -1;
+          setLightboxIndex(sameIdx >= 0 ? sameIdx : Math.min(lightboxIndex, nextOrdered.length - 1));
+        }
+      }
+    } catch { /* 무시 */ }
+  }, [tripId, shuffledItems, lightboxIndex]);
   const handleDateChange = useCallback(async (id: number, createdAt: string) => {
     try {
       const d = await api.getAlbum(tripId);
@@ -179,7 +213,7 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
   const closeLightbox = useCallback(() => { setLightboxIndex(null); setShuffledItems(null); }, []);
   const closeUpload = useCallback(() => setShowUpload(false), []);
   const lightboxOpen = lightboxIndex !== null && !!(shuffledItems ?? ordered)[lightboxIndex];
-  useBackClose(lightboxOpen, closeLightbox, 'lightbox');
+  useBackClose(lightboxOpen, closeLightbox, 'viewer');
   useBackClose(showUpload, closeUpload, 'upload');
 
   const openById = (id: number) => {
@@ -327,7 +361,7 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
       )}
 
       {lightboxIndex !== null && (shuffledItems ?? ordered)[lightboxIndex] && (
-        <Lightbox
+        <MediaViewer
           items={shuffledItems ?? ordered}
           index={lightboxIndex}
           user={user}
@@ -337,6 +371,8 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
           onLikeToggle={handleLikeToggle}
           onFavoriteToggle={handleFavoriteToggle}
           onDateChange={handleDateChange}
+          onCommentCountChange={handleCommentCountChange}
+          onShareDone={handleShareDone}
           initialSlideshow={!!shuffledItems}
         />
       )}
