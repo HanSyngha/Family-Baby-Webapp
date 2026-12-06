@@ -212,7 +212,8 @@ export function registerImmigrationRoutes(app: FastifyInstance) {
     const row = db.prepare('SELECT id FROM imm_photos WHERE filename = ?').get(`${m[1]}.webp`);
     const full = path.join(PHOTO_DIR, file);
     if (!row || !fs.existsSync(full)) return reply.code(404).send({ error: 'Not found' });
-    reply.header('Content-Type', 'image/webp');
+    // 파일명이 UUID라 내용이 바뀌지 않는다 → 본인 기기에 1년 캐시
+    reply.headers({ 'Content-Type': 'image/webp', 'Cache-Control': 'private, max-age=31536000, immutable' });
     return reply.send(fs.createReadStream(full));
   });
 

@@ -501,7 +501,7 @@ export function registerTripPlanRoutes(app: FastifyInstance) {
     if (!/^[a-f0-9-]{36}\.webp$/.test(filename)) return reply.code(400).send({ error: 'Invalid' });
     const file = path.join(PHOTO_DIR, filename);
     if (!fs.existsSync(file)) return reply.code(404).send({ error: 'Not found' });
-    reply.headers({ 'Content-Type': 'image/webp', 'Cache-Control': 'max-age=31536000, immutable' });
+    reply.headers({ 'Content-Type': 'image/webp', 'Cache-Control': 'private, max-age=31536000, immutable' });
     return reply.send(fs.createReadStream(file));
   });
 

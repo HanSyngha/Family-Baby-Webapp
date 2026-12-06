@@ -14,16 +14,14 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// fetch: API는 캐시 무시, 나머지는 network-first
+// fetch: API는 가로채지 않고, 나머지는 network-first
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
 
-  // API 요청: 브라우저 HTTP 캐시 무시하고 반드시 서버에서 가져옴
-  if (request.url.includes('/api/')) {
-    event.respondWith(fetch(request, { cache: 'no-store' }));
-    return;
-  }
+  // API는 서버가 정한 캐시 헤더를 브라우저가 그대로 따르게 둔다
+  // (목록·댓글 같은 데이터는 no-store, 사진·영상은 파일명이 UUID라 1년 immutable).
+  if (request.url.includes('/api/')) return;
 
   event.respondWith(
     fetch(request)
