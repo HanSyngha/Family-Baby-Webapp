@@ -41,8 +41,8 @@ export default function App() {
     <>
       {user && <UpdateBanner />}
       <Routes>
-        <Route path="/login" element={user ? <Navigate to="/" /> : <Login />} />
-        <Route path="/*" element={user ? <AppShell user={user} onLogout={logout} /> : <Navigate to="/login" />} />
+        <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
+        <Route path="/*" element={user ? <AppShell user={user} onLogout={logout} /> : <Navigate to="/login" replace />} />
       </Routes>
     </>
   );

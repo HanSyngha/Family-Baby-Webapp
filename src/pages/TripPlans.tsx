@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { api } from '../api';
 import type { User, TripPlan, TripPlanOption, TripPlanScenario, TripPlanItem, TripPlanRequest, TripPlanDetail, TripOptionCategory, TripOptionPhoto } from '../api';
 import { isNativeApp } from '../lib/backup';
+import { useBackClose } from '../hooks/useBackClose';
 import TripMap, { type MapPoint } from '../components/trip/TripMap';
 import styles from './TripPlans.module.css';
 import Icon, { type IconName } from '../components/ui/Icon';
@@ -100,8 +101,11 @@ export default function TripPlans(_props: Props) {
   }, [wifeView]);
   useEffect(() => { load(); }, [load]);
 
+  const closeDetail = useCallback(() => { setDetailId(null); load(); }, [load]);
+  useBackClose(detailId !== null, closeDetail, 'trip-plan-detail');
+
   if (detailId !== null) {
-    return <PlanDetail planId={detailId} wifeView={wifeView} onBack={() => { setDetailId(null); load(); }} />;
+    return <PlanDetail planId={detailId} wifeView={wifeView} onBack={closeDetail} />;
   }
 
   return (
@@ -698,6 +702,7 @@ function PhotoViewer({ photos, index, title, onClose }: {
 }) {
   const [i, setI] = useState(index);
   const cur = photos[i];
+  useBackClose(true, onClose, 'trip-photo');
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -872,6 +877,8 @@ function CombinationCalculator({ options, discountPct, canEdit, planId, onSaved 
 // ============================================================
 
 function Sheet({ title, onClose, children, footer }: { title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode }) {
+  useBackClose(true, onClose, 'trip-sheet');
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);

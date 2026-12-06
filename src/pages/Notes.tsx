@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { api, type User, type NoteTopic, type Note } from '../api';
+import { useBackClose } from '../hooks/useBackClose';
 import styles from './Notes.module.css';
 import Icon, { type IconName } from '../components/ui/Icon';
 
@@ -178,6 +179,9 @@ export default function Notes({ user, embedded }: Props) {
     message: string;
     onConfirm: () => void;
   } | null>(null);
+
+  useBackClose(topicModal !== null, () => setTopicModal(null), 'note-topic');
+  useBackClose(confirmDialog !== null, () => setConfirmDialog(null), 'note-confirm');
 
   // ============================================================
   // Data Loading

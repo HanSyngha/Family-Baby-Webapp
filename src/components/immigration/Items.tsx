@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api, type ImmItem, type ImmItemStatus, type ImmPerson } from '../../api';
 import styles from '../../pages/Immigration.module.css';
 import { ChipGroup, ConfirmDialog, DateChips, Sheet, Toast, fmtDate, personName, todayStr, type ToastData } from './common';
@@ -265,7 +265,6 @@ function ItemSheet({ item, people, onClose, onSaved }: { item: ImmItem; people: 
   const [assignee, setAssignee] = useState<number | null>(item.assigneeId);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const closeRef = useRef<(() => void) | null>(null);
 
   const save = async () => {
     if (!title.trim() || saving) return;
@@ -276,7 +275,7 @@ function ItemSheet({ item, people, onClose, onSaved }: { item: ImmItem; people: 
         doneDate: status === 'todo' ? null : doneDate,
       });
       onSaved();
-      closeRef.current?.();
+      onClose();
     } finally {
       setSaving(false);
     }
@@ -285,14 +284,13 @@ function ItemSheet({ item, people, onClose, onSaved }: { item: ImmItem; people: 
   const remove = async () => {
     await api.deleteImmItem(item.id).catch(() => {});
     onSaved();
-    closeRef.current?.();
+    onClose();
   };
 
   return (
     <Sheet
       title={item.status === 'todo' ? '할 일' : '기록'}
       onClose={onClose}
-      closeRef={closeRef}
       action={<button className={styles.saveBtn} onClick={save} disabled={!title.trim() || saving}>{saving ? '저장 중' : '저장'}</button>}
     >
       <div className={styles.form}>

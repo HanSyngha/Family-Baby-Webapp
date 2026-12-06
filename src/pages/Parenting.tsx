@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { api, type User, type Baby, type Feeding, type Sleep, type Diaper, type BabySummary, type BabyObservation, type BabyChatMessage, type VaccineItem, type VaccinationCompletion, type GrowthRecord, type WHOStandards } from '../api';
+import { useBackClose } from '../hooks/useBackClose';
 import styles from './Parenting.module.css';
 import Icon, { type IconName } from '../components/ui/Icon';
 
@@ -383,7 +384,6 @@ export default function Parenting({ user }: Props) {
 
   const openFormulaModal = useCallback(() => {
     setShowFormulaModal(true);
-    history.pushState({ modal: 'formula' }, '');
   }, []);
 
   const closeFormulaModal = useCallback(() => {
@@ -414,7 +414,6 @@ export default function Parenting({ user }: Props) {
     if (breastTimer) return;
     setBreastMode('choose');
     setShowBreastModal(true);
-    history.pushState({ modal: 'breast' }, '');
   }, [breastTimer]);
 
   const closeBreastModal = useCallback(() => {
@@ -494,7 +493,6 @@ export default function Parenting({ user }: Props) {
       durationMin: 10,
     });
     setShowPastFeedingModal(true);
-    history.pushState({ modal: 'pastFeeding' }, '');
   }, [feedings]);
 
   const recordPastFeeding = useCallback(async () => {
@@ -541,7 +539,6 @@ export default function Parenting({ user }: Props) {
   const openSleepModal = useCallback((type: 'sleep' | 'wake') => {
     setSleepDateTime(toDatetimeLocal());
     setShowSleepModal(type);
-    history.pushState({ modal: 'sleep' }, '');
   }, []);
 
   const closeSleepModal = useCallback(() => {
@@ -648,24 +645,20 @@ export default function Parenting({ user }: Props) {
   }, [editItem, loadData]);
 
   // ============================================================
-  // Popstate (modal back button)
+  // Back button (modal close)
   // ============================================================
 
-  useEffect(() => {
-    const onPop = () => {
-      setShowFormulaModal(false);
-      setShowBreastModal(false);
-      setShowPastFeedingModal(false);
-      setShowSleepModal(null);
-      setShowDiaperConditionModal(false);
-      setEditItem(null);
-      setConfirmDelete(null);
-      setShowBabyModal(false);
-      setShowBabyMenu(null);
-    };
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  useBackClose(showFormulaModal, closeFormulaModal, 'formula');
+  useBackClose(showBreastModal, closeBreastModal, 'breast');
+  useBackClose(showPastFeedingModal, () => setShowPastFeedingModal(false), 'past-feeding');
+  useBackClose(showSleepModal !== null, closeSleepModal, 'sleep');
+  useBackClose(showDiaperConditionModal, () => setShowDiaperConditionModal(false), 'diaper');
+  useBackClose(editItem !== null, () => setEditItem(null), 'parenting-edit');
+  useBackClose(confirmDelete !== null, () => setConfirmDelete(null), 'parenting-confirm');
+  useBackClose(showBabyModal, () => { setShowBabyModal(false); setEditingBabyId(null); }, 'baby');
+  useBackClose(vaccCompleteModal !== null, () => setVaccCompleteModal(null), 'vaccination');
+  useBackClose(showGrowthModal, () => setShowGrowthModal(false), 'growth-add');
+  useBackClose(growthDetailRecord !== null, () => setGrowthDetailRecord(null), 'growth-detail');
 
   // ============================================================
   // Render: Summary Card
@@ -879,7 +872,6 @@ export default function Parenting({ user }: Props) {
                         className={`${styles.timelineNode} ${isRemoving ? styles.recordRemoving : ''}`}
                         onClick={() => {
                           setEditItem({ type: 'feeding', item: { ...f } });
-                          history.pushState({ modal: 'edit' }, '');
                         }}
                       >
                         <div className={styles.timelineTime}>{formatTime(f.startedAt)}</div>
@@ -930,7 +922,6 @@ export default function Parenting({ user }: Props) {
     setDiaperColor('yellow');
     setDiaperConsistency('soft');
     setShowDiaperConditionModal(true);
-    history.pushState({ modal: 'diaper' }, '');
   }, []);
 
   const recordDiaperWithCondition = useCallback(async () => {
@@ -1130,7 +1121,6 @@ export default function Parenting({ user }: Props) {
                         className={`${styles.timelineNode} ${isRemoving ? styles.recordRemoving : ''}`}
                         onClick={() => {
                           setEditItem({ type: 'diaper', item: { ...d } });
-                          history.pushState({ modal: 'edit' }, '');
                         }}
                       >
                         <div className={styles.timelineTime}>{formatTime(d.changedAt)}</div>
@@ -1218,7 +1208,6 @@ export default function Parenting({ user }: Props) {
                 className={`${styles.recordCard} ${staggerClass} ${isRemoving ? styles.recordRemoving : ''}`}
                 onClick={() => {
                   setEditItem({ type: 'sleep', item: { ...s } });
-                  history.pushState({ modal: 'edit' }, '');
                 }}
               >
                 <div className={`${styles.recordIcon} ${styles.recordIconSleep}`}><Icon name="moon" size={17} /></div>

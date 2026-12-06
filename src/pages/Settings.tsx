@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { api, type User, type LlmConfig } from '../api';
 import { usePushNotification } from '../hooks/usePushNotification';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
+import { useBackClose } from '../hooks/useBackClose';
 import BackupSettings from '../components/settings/BackupSettings';
 import { isNativeApp } from '../lib/backup';
 import s from './Settings.module.css';
@@ -155,6 +156,10 @@ export default function Settings({ user, onLogout }: Props) {
     setModalOpen(false);
     setEditingId(null);
   };
+
+  useBackClose(modalOpen, closeModal, 'llm-modal');
+  useBackClose(showInstallGuide, () => setShowInstallGuide(false), 'install-guide');
+  useBackClose(deleteTarget !== null, () => setDeleteTarget(null), 'llm-delete-confirm');
 
   // Save
   const handleSave = async () => {

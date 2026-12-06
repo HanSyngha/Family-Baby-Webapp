@@ -181,7 +181,6 @@ function AgendaDetail({ id, people, myId, onClose, onChanged, onEdit, version }:
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteComment, setDeleteComment] = useState<ImmComment | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const closeRef = useRef<(() => void) | null>(null);
   const listEndRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
@@ -211,7 +210,7 @@ function AgendaDetail({ id, people, myId, onClose, onChanged, onEdit, version }:
   const remove = async () => {
     await api.deleteImmAgenda(id).catch(() => {});
     onChanged();
-    closeRef.current?.();
+    onClose();
   };
 
   const removeComment = async () => {
@@ -230,7 +229,6 @@ function AgendaDetail({ id, people, myId, onClose, onChanged, onEdit, version }:
       title="안건"
       full
       onClose={onClose}
-      closeRef={closeRef}
       action={agenda && (
         <div className={styles.menuWrap}>
           <button className={styles.iconBtn} onClick={() => setMenuOpen(v => !v)} aria-label="더보기" aria-expanded={menuOpen}>
@@ -397,7 +395,6 @@ function AgendaForm({ agenda, onClose, onSaved }: { agenda?: ImmAgenda; onClose:
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const uploads = usePhotoUploads();
-  const closeRef = useRef<(() => void) | null>(null);
   const hasVotes = !!agenda && Object.keys(agenda.votes).length > 0;
 
   const save = async () => {
@@ -411,7 +408,7 @@ function AgendaForm({ agenda, onClose, onSaved }: { agenda?: ImmAgenda; onClose:
         await api.createImmAgenda({ title: title.trim(), body: body.trim(), photoIds: uploads.photoIds });
       }
       onSaved();
-      closeRef.current?.();
+      onClose();
     } catch (e) {
       setErr(e instanceof Error ? e.message : '저장하지 못했어요');
     } finally {
@@ -423,7 +420,6 @@ function AgendaForm({ agenda, onClose, onSaved }: { agenda?: ImmAgenda; onClose:
     <Sheet
       title={agenda ? '안건 수정' : '새 안건'}
       onClose={onClose}
-      closeRef={closeRef}
       action={
         <button className={styles.saveBtn} onClick={save} disabled={!title.trim() || saving || uploads.uploading}>
           {saving ? '저장 중' : agenda ? '저장' : '올리기'}

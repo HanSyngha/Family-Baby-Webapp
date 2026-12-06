@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { api, type User, type Todo, type TodoComment } from '../api';
+import { useBackClose } from '../hooks/useBackClose';
 import styles from './Todos.module.css';
 import Icon, { type IconName } from '../components/ui/Icon';
 
@@ -241,7 +242,6 @@ export default function Todos({ user, embedded }: Props) {
     setForm(makeDefaultForm(parentId));
     setEditingTodo(null);
     setShowModal(true);
-    history.pushState({ modal: 'todo-form' }, '');
   }, []);
 
   const openEditModal = useCallback((todo: Todo, e: React.MouseEvent) => {
@@ -251,7 +251,6 @@ export default function Todos({ user, embedded }: Props) {
     setComments([]);
     setCommentText('');
     setShowModal(true);
-    history.pushState({ modal: 'todo-form' }, '');
     // 댓글 로드
     api.getTodoComments(todo.id).then(setComments).catch(() => {});
   }, []);
@@ -259,7 +258,6 @@ export default function Todos({ user, embedded }: Props) {
   const closeModal = useCallback(() => {
     setShowModal(false);
     setEditingTodo(null);
-    if (history.state?.modal === 'todo-form') history.back();
   }, []);
 
   const handleSave = useCallback(async () => {
@@ -311,18 +309,11 @@ export default function Todos({ user, embedded }: Props) {
   }, [confirmDelete, closeModal, loadTodos, loadCounts]);
 
   // ============================================================
-  // popstate handler
+  // Back button (modal close)
   // ============================================================
 
-  useEffect(() => {
-    const onPopState = () => {
-      setShowModal(false);
-      setEditingTodo(null);
-      setConfirmDelete(null);
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  useBackClose(showModal, closeModal, 'todo-form');
+  useBackClose(confirmDelete !== null, () => setConfirmDelete(null), 'todo-confirm');
 
   // ============================================================
   // Form updater

@@ -26,12 +26,13 @@ export default function Life({ user }: Props) {
     return st === 'todos' || st === 'notes' ? st : 'calendar';
   });
 
+  // 모달 popstate는 같은 key로 usr 객체를 새로 복제하므로 key+탭 문자열로 비교해 서브탭 튕김을 막는다.
+  const navTab = (location.state as { tab?: string } | null)?.tab;
   useEffect(() => {
-    const st = (location.state as { tab?: string } | null)?.tab;
-    if (st === 'calendar' || st === 'todos' || st === 'notes') {
-      setActiveTab(st);
+    if (navTab === 'calendar' || navTab === 'todos' || navTab === 'notes') {
+      setActiveTab(navTab);
     }
-  }, [location.state]);
+  }, [location.key, navTab]);
 
   return (
     <div className={styles.layout}>

@@ -5,6 +5,7 @@ import MediaGrid from '../components/gallery/MediaGrid';
 import Lightbox from '../components/gallery/Lightbox';
 import UploadModal from '../components/gallery/UploadModal';
 import { useUploadQueue } from '../hooks/useUploadQueue';
+import { useBackClose } from '../hooks/useBackClose';
 import styles from './TripGallery.module.css';
 import Icon, { type IconName } from '../components/ui/Icon';
 
@@ -25,8 +26,11 @@ export default function TripGallery({ user }: Props) {
   }, []);
   useEffect(() => { refetch(); }, [refetch]);
 
+  const closeDetail = useCallback(() => { setDetailId(null); refetch(); }, [refetch]);
+  useBackClose(detailId !== null, closeDetail, 'trip-detail');
+
   if (detailId !== null) {
-    return <TripDetail tripId={detailId} user={user} onBack={() => { setDetailId(null); refetch(); }} onDeleted={() => { setDetailId(null); refetch(); }} />;
+    return <TripDetail tripId={detailId} user={user} onBack={closeDetail} onDeleted={closeDetail} />;
   }
 
   return (
@@ -152,6 +156,7 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
     setPlaces(ps => ps.map(p => ({ ...p, items: (p.items || []).filter(it => it.id !== id) })));
     setUnplaced(u => u.filter(it => it.id !== id));
     setLightboxIndex(null);
+    setShuffledItems(null);
   }, []);
   const handleDateChange = useCallback(async (id: number, createdAt: string) => {
     try {
@@ -164,19 +169,22 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
         const nextOrdered = [...d.places.flatMap(p => p.items || []), ...d.unplaced];
         const idx = nextOrdered.findIndex(it => it.id === id);
         if (idx >= 0) setLightboxIndex(idx);
-        else {
-          setLightboxIndex(null);
-          if (history.state?.modal === 'lightbox') history.back();
-        }
+        else setLightboxIndex(null);
       }
     } catch {
       applyToItem(id, it => ({ ...it, createdAt }));
     }
   }, [tripId, shuffledItems]);
 
+  const closeLightbox = useCallback(() => { setLightboxIndex(null); setShuffledItems(null); }, []);
+  const closeUpload = useCallback(() => setShowUpload(false), []);
+  const lightboxOpen = lightboxIndex !== null && !!(shuffledItems ?? ordered)[lightboxIndex];
+  useBackClose(lightboxOpen, closeLightbox, 'lightbox');
+  useBackClose(showUpload, closeUpload, 'upload');
+
   const openById = (id: number) => {
     const idx = ordered.findIndex(it => it.id === id);
-    if (idx >= 0) { setLightboxIndex(idx); history.pushState({ modal: 'lightbox' }, ''); }
+    if (idx >= 0) setLightboxIndex(idx);
   };
   const scrollTo = (key: string) => document.getElementById('trip-sec-' + key)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
@@ -200,7 +208,6 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
     for (let r = 0; r < 3; r++) for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; }
     setShuffledItems(arr);
     setLightboxIndex(0);
-    history.pushState({ modal: 'lightbox' }, '');
   };
   // 여행 이름 수정
   const saveTitle = async () => {
@@ -324,7 +331,7 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
           items={shuffledItems ?? ordered}
           index={lightboxIndex}
           user={user}
-          onClose={() => { setLightboxIndex(null); setShuffledItems(null); if (history.state?.modal === 'lightbox') history.back(); }}
+          onClose={closeLightbox}
           onNavigate={setLightboxIndex}
           onDelete={handleDelete}
           onLikeToggle={handleLikeToggle}

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { api, type User, type CalendarEvent } from '../api';
+import { useBackClose } from '../hooks/useBackClose';
 import styles from './Calendar.module.css';
 
 interface Props {
@@ -256,7 +257,6 @@ export default function Calendar({ user, embedded }: Props) {
     setForm(makeDefaultForm(date || selectedDate));
     setEditingEvent(null);
     setShowModal(true);
-    history.pushState({ modal: 'calendar-event' }, '');
   }, [selectedDate]);
 
   const openEditModal = useCallback((ev: CalendarEvent) => {
@@ -264,31 +264,21 @@ export default function Calendar({ user, embedded }: Props) {
     setEditingEvent(ev);
     setViewingEvent(null);
     setShowModal(true);
-    history.pushState({ modal: 'calendar-event' }, '');
   }, []);
 
   const openViewModal = useCallback((ev: CalendarEvent) => {
     setViewingEvent(ev);
-    history.pushState({ modal: 'calendar-detail' }, '');
   }, []);
 
   const closeModal = useCallback(() => {
     setShowModal(false);
     setEditingEvent(null);
     setViewingEvent(null);
-    if (history.state?.modal?.startsWith('calendar')) history.back();
   }, []);
 
-  useEffect(() => {
-    const onPopState = () => {
-      setShowModal(false);
-      setEditingEvent(null);
-      setViewingEvent(null);
-      setConfirmDelete(null);
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  // 상세→편집 전환은 같은 history 칸을 이어 써야 한 번의 뒤로가기로 닫힌다.
+  useBackClose(showModal || viewingEvent !== null, closeModal, 'calendar');
+  useBackClose(confirmDelete !== null, () => setConfirmDelete(null), 'calendar-confirm');
 
   // Form handlers
   const updateForm = useCallback(<K extends keyof EventFormData>(key: K, value: EventFormData[K]) => {
@@ -382,7 +372,6 @@ export default function Calendar({ user, embedded }: Props) {
       setConfirmDelete(null);
       setViewingEvent(null);
       setShowModal(false);
-      if (history.state?.modal?.startsWith('calendar')) history.back();
       await loadEvents();
     } catch (e) {
       console.error('Failed to delete event:', e);

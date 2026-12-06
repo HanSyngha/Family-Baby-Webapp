@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { api, type ImmPerson, type ImmPhoto } from '../../api';
+import { useBackClose } from '../../hooks/useBackClose';
 import styles from '../../pages/Immigration.module.css';
 
 // ============================================================
@@ -58,35 +59,7 @@ export function Avatar({ person, size = 24 }: { person?: ImmPerson; size?: numbe
 
 // ============================================================
 // 뒤로가기로 닫히는 오버레이 (안드로이드 뒤로 버튼이 탭을 떠나지 않게)
-// 열 때 history에 깊이를 쌓고, popstate로 그 깊이 밑으로 내려가면 닫힌다.
 // ============================================================
-
-function useBackToClose(onClose: () => void) {
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  const depthRef = useRef(0);
-
-  useEffect(() => {
-    if (!depthRef.current) {
-      depthRef.current = (history.state?.immSheet ?? 0) + 1;
-      history.pushState({ ...history.state, immSheet: depthRef.current }, '');
-    }
-    const depth = depthRef.current;
-    const onPop = (e: PopStateEvent) => {
-      if ((e.state?.immSheet ?? 0) < depth) onCloseRef.current();
-    };
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
-
-  // UI에서 닫을 때: 나와 내 위에 쌓인 history를 한 번에 걷어내면 popstate가 해당 오버레이들을 닫는다.
-  // (확인창에서 '삭제' → 상세 시트까지 한 번에 닫는 경우)
-  return useCallback(() => {
-    const cur = history.state?.immSheet ?? 0;
-    if (cur >= depthRef.current) history.go(-(cur - depthRef.current + 1));
-    else onCloseRef.current();
-  }, []);
-}
 
 interface SheetProps {
   title: string;
@@ -98,19 +71,16 @@ interface SheetProps {
   footer?: ReactNode;
   /** 화면 전체를 쓰는 시트 (안건 상세) */
   full?: boolean;
-  /** 닫기 함수를 자식에게 넘겨 저장 후 닫을 수 있게 */
-  closeRef?: React.MutableRefObject<(() => void) | null>;
 }
 
-export function Sheet({ title, onClose, children, action, footer, full, closeRef }: SheetProps) {
-  const close = useBackToClose(onClose);
-  if (closeRef) closeRef.current = close;
+export function Sheet({ title, onClose, children, action, footer, full }: SheetProps) {
+  useBackClose(true, onClose, 'imm-sheet');
   return createPortal(
     <div className={styles.sheetOverlay} data-no-tab-swipe>
-      <div className={styles.sheetBackdrop} onClick={close} />
+      <div className={styles.sheetBackdrop} onClick={onClose} />
       <div className={`${styles.sheet} ${full ? styles.sheetFull : ''}`} role="dialog" aria-label={title}>
         <div className={styles.sheetHeader}>
-          <button className={styles.sheetClose} onClick={close} aria-label="닫기">
+          <button className={styles.sheetClose} onClick={onClose} aria-label="닫기">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
           </button>
           <span className={styles.sheetTitle}>{title}</span>
@@ -127,15 +97,15 @@ export function Sheet({ title, onClose, children, action, footer, full, closeRef
 export function ConfirmDialog({ title, message, confirmLabel = '삭제', onConfirm, onCancel }: {
   title: string; message: string; confirmLabel?: string; onConfirm: () => void; onCancel: () => void;
 }) {
-  const close = useBackToClose(onCancel);
+  useBackClose(true, onCancel, 'imm-confirm');
   return createPortal(
     <div className={styles.confirmOverlay} data-no-tab-swipe>
-      <div className={styles.sheetBackdrop} onClick={close} />
+      <div className={styles.sheetBackdrop} onClick={onCancel} />
       <div className={styles.confirmDialog} role="alertdialog">
         <div className={styles.confirmTitle}>{title}</div>
         <div className={styles.confirmMessage}>{message}</div>
         <div className={styles.confirmActions}>
-          <button className={styles.confirmCancel} onClick={close}>취소</button>
+          <button className={styles.confirmCancel} onClick={onCancel}>취소</button>
           <button className={styles.confirmDanger} onClick={onConfirm}>{confirmLabel}</button>
         </div>
       </div>
@@ -278,7 +248,7 @@ export function PhotoStrip({ photos, size = 'md' }: { photos: ImmPhoto[]; size?:
 
 function PhotoViewer({ photos, start, onClose }: { photos: ImmPhoto[]; start: number; onClose: () => void }) {
   const [idx, setIdx] = useState(start);
-  const close = useBackToClose(onClose);
+  useBackClose(true, onClose, 'imm-photo');
   const touch = useRef<number | null>(null);
   const go = (d: number) => setIdx(i => Math.min(photos.length - 1, Math.max(0, i + d)));
   return createPortal(
@@ -295,7 +265,7 @@ function PhotoViewer({ photos, start, onClose }: { photos: ImmPhoto[]; start: nu
       onClick={e => { e.stopPropagation(); }}
     >
       <img key={photos[idx].id} src={photos[idx].full} alt="" className={styles.viewerImg} />
-      <button className={styles.viewerClose} onClick={close} aria-label="닫기">
+      <button className={styles.viewerClose} onClick={onClose} aria-label="닫기">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
       </button>
       {photos.length > 1 && (
