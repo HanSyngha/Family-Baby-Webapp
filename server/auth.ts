@@ -320,6 +320,22 @@ export function registerAuthRoutes(app: FastifyInstance) {
   // --- 로그아웃 ---
   app.post('/api/auth/logout', async (request, reply) => {
     revokeRefreshToken(request.cookies?.[REFRESH_COOKIE]);
+    const body = (request.body as { fcmToken?: unknown; token?: unknown } | undefined) || {};
+    const headerToken = request.headers['x-fcm-token'];
+    const rawFcmToken = typeof body.fcmToken === 'string'
+      ? body.fcmToken
+      : typeof body.token === 'string'
+        ? body.token
+        : typeof headerToken === 'string'
+          ? headerToken
+          : Array.isArray(headerToken) && typeof headerToken[0] === 'string'
+            ? headerToken[0]
+            : '';
+    const fcmToken = rawFcmToken.trim();
+    if (fcmToken) {
+      const res = db.prepare('DELETE FROM fcm_tokens WHERE token = ?').run(fcmToken);
+      console.log(`[FCM] logout delete token=${fcmToken.slice(0, 8)} deleted=${res.changes}`);
+    }
     reply
       .clearCookie('fauth', { path: '/' })
       .clearCookie('fpauth', { path: '/' })

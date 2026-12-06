@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { api, ApiError, type User } from '../api';
 import { clearBackupAuth, syncBackupAuth } from '../lib/backup';
+import { clearFcmState, getCachedFcmToken } from '../lib/fcm';
 
 export type AuthErrorKind = 'offline' | 'banned' | 'denied' | null;
 
@@ -33,18 +34,21 @@ export function useAuth() {
         setUser(null);
         setAuthError(null);
         clearBackupAuth();
+        clearFcmState();
         return true;
       }
       if (err instanceof ApiError && err.status === 403 && err.message === 'Banned') {
         setUser(null);
         setAuthError('banned');
         clearBackupAuth();
+        clearFcmState();
         return true;
       }
       if (err instanceof ApiError && err.status === 403 && err.message === 'NotAllowed') {
         setUser(null);
         setAuthError('denied');
         clearBackupAuth();
+        clearFcmState();
         return true;
       }
       // 네트워크/5xx 오류: 이미 로그인된 상태면 유지, 첫 실행이면 연결 오류 안내
@@ -87,8 +91,10 @@ export function useAuth() {
 
   const logout = useCallback(async () => {
     await clearBackupAuth();
+    const fcmToken = getCachedFcmToken();
+    clearFcmState();
     try {
-      await api.logout();
+      await api.logout(fcmToken);
     } catch { /* 오프라인/차단 상태여도 클라이언트 세션 정리 */ }
     setUser(null);
     setAuthError(null);

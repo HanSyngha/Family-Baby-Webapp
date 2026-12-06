@@ -22,6 +22,7 @@ import { registerHomeRoutes } from './routes/home.js';
 import { registerAppRoutes } from './routes/app.js';
 import { registerBackupRoutes } from './routes/backup.js';
 import { registerImmigrationRoutes } from './routes/immigration.js';
+import { registerLedgerRoutes } from './routes/ledger.js';
 import { startHealthCheck } from './llm-health.js';
 import { startCalendarNotifyScheduler } from './calendar-notify.js';
 import db from './db.js';
@@ -73,6 +74,7 @@ registerHomeRoutes(app);
 registerAppRoutes(app);
 registerBackupRoutes(app);
 registerImmigrationRoutes(app);
+registerLedgerRoutes(app);
 
 // SPA 정적 파일 서빙 (production)
 const publicDir = path.resolve('dist/public');

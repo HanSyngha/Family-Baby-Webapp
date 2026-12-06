@@ -603,7 +603,25 @@ export const api = {
 
   // Auth
   getMe: () => request<User>('/auth/me', { skipAuthRedirect: true }),
-  logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
+  logout: (fcmToken?: string | null) =>
+    request<{ ok: boolean }>(
+      '/auth/logout',
+      fcmToken ? { method: 'POST', body: JSON.stringify({ fcmToken }) } : { method: 'POST' },
+    ),
+
+  // Push (FCM + 테스트 알림)
+  registerFcmToken: (token: string, deviceName?: string) =>
+    request<{ ok: boolean }>('/push/fcm', {
+      method: 'POST',
+      body: JSON.stringify({ token, deviceName }),
+    }),
+  deleteFcmToken: (token: string) =>
+    request<{ ok: boolean }>('/push/fcm', {
+      method: 'DELETE',
+      body: JSON.stringify({ token }),
+    }),
+  sendTestPush: () =>
+    request<{ web: number; fcm: number }>('/push/test', { method: 'POST' }),
 
   // 기기 세션(네이티브 백업용 refresh token + 원격 로그아웃)
   registerDevice: (deviceName: string) =>
@@ -1175,6 +1193,34 @@ export const api = {
     request<ImmItem>(`/immigration/items/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteImmItem: (id: number) => request<{ ok: boolean }>(`/immigration/items/${id}`, { method: 'DELETE' }),
 
+  // 가계부 (승하 전용 — 다른 계정은 404)
+  getLedgerSummary: (params?: { from?: string; to?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    const q = qs.toString();
+    return request<LedgerSummary>(`/ledger/summary${q ? `?${q}` : ''}`);
+  },
+  getLedgerEntries: (params?: { from?: string; to?: string; category?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.category) qs.set('category', params.category);
+    const q = qs.toString();
+    return request<{ entries: LedgerEntry[] }>(`/ledger/entries${q ? `?${q}` : ''}`);
+  },
+  createLedgerEntry: (data: LedgerEntryInput) =>
+    request<LedgerEntry>('/ledger/entries', { method: 'POST', body: JSON.stringify(data) }),
+  bulkCreateLedgerEntries: (entries: LedgerEntryInput[]) =>
+    request<{ inserted: number; ids: number[] }>('/ledger/entries/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ entries }),
+    }),
+  updateLedgerEntry: (id: number, data: Partial<LedgerEntryInput>) =>
+    request<LedgerEntry>(`/ledger/entries/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteLedgerEntry: (id: number) =>
+    request<{ ok: boolean }>(`/ledger/entries/${id}`, { method: 'DELETE' }),
+
   // Media URLs
   // w: 640 | 1280 → 서버가 원본에서 파생본을 만들어 캐시해 돌려준다. 생략하면 기존 300px.
   thumbUrl: (id: number, v?: string, w?: 640 | 1280 | 2048) => {
@@ -1254,4 +1300,57 @@ export interface ImmItem {
   creatorId: number;
   createdAt: string;
   updatedAt: string;
+}
+
+// ============================================================
+// 가계부 (승하 전용)
+// ============================================================
+
+export interface LedgerEntry {
+  id: number;
+  spentAt: string;
+  merchant: string;
+  category: string;
+  amount: number;
+  amountCents: number;
+  source: string;
+  original: string | null;
+  memo: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LedgerCategorySummary {
+  category: string;
+  total: number;
+  totalCents: number;
+  count: number;
+}
+
+export interface LedgerDaySummary {
+  date: string;
+  total: number;
+  totalCents: number;
+  count: number;
+}
+
+export interface LedgerSummary {
+  total: number;
+  totalCents: number;
+  count: number;
+  byCategory: LedgerCategorySummary[];
+  byDay: LedgerDaySummary[];
+  firstDate: string | null;
+  lastDate: string | null;
+  recentSources?: string[];
+}
+
+export interface LedgerEntryInput {
+  spentAt: string;
+  merchant: string;
+  category: string;
+  amount: number;
+  source?: string;
+  original?: string | null;
+  memo?: string;
 }

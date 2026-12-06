@@ -1,6 +1,8 @@
 package me.synology.syngha.peanutfamily;
 
 import android.app.DownloadManager;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Build;
@@ -24,6 +26,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(PeanutBackupPlugin.class);
         super.onCreate(savedInstanceState);
+        createDefaultNotificationChannel();
 
         WebView webView = getBridge().getWebView();
 
@@ -125,6 +128,22 @@ public class MainActivity extends BridgeActivity {
         callback.setEnabled(false);
         getOnBackPressedDispatcher().onBackPressed();
         callback.setEnabled(true);
+    }
+
+    // FCM 푸시 기본 알림 채널 생성 (Android 8.0+). 서버의 android.notification.channel_id='default'와 일치.
+    private void createDefaultNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                "default",
+                "땅콩패밀리 알림",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            channel.setDescription("일정, 이민, 댓글, 새 사진 알림");
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null) {
+                manager.createNotificationChannel(channel);
+            }
+        }
     }
 
     // WebView 쿠키(fauth/frefresh)는 메모리에서 디스크로 주기적으로만 내려간다. 삼성 절전·스와이프 종료로

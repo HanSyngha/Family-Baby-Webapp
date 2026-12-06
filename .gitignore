@@ -23,3 +23,6 @@ android/*.jks
 
 # Claude Code 워크트리/세션 파일 (배포·커밋 대상 아님)
 .claude/
+
+# Firebase 앱 설정(저장소가 공개라 커밋하지 않음 — 원본은 ~/.config/peanut-family/)
+android/app/google-services.json

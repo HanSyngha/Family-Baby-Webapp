@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'me.synology.syngha.peanutfamily',
-  appName: '땅콩페밀리',
+  appName: '땅콩패밀리',
   webDir: 'dist/public',
   server: {
     // WebView가 NAS 라이브 사이트를 직접 로드한다.
@@ -24,6 +24,11 @@ const config: CapacitorConfig = {
     // targetSdk 36(Play 필수)부터 Android 15+ 기기에서 엣지투엣지가 강제된다.
     // WebView가 상태바/내비게이션바 아래로 깔리지 않게 Capacitor가 마진을 넣어 준다.
     adjustMarginsForEdgeToEdge: 'auto',
+  },
+  plugins: {
+    PushNotifications: {
+      presentationOptions: ['badge', 'sound', 'alert'],
+    },
   },
 };
 

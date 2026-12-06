@@ -5,6 +5,12 @@ import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { useBackClose } from '../hooks/useBackClose';
 import BackupSettings from '../components/settings/BackupSettings';
 import { isNativeApp } from '../lib/backup';
+import {
+  getNativePushState,
+  refreshNativeFcmStatus,
+  subscribeNativePushState,
+  type NativePushState,
+} from '../lib/fcm';
 import s from './Settings.module.css';
 import Icon, { type IconName } from '../components/ui/Icon';
 
@@ -40,7 +46,10 @@ const EMPTY_FORM: Partial<LlmConfig> = {
 
 export default function Settings({ user, onLogout }: Props) {
   const isMaster = user.role === 'master';
-  const { pushState, togglePush } = usePushNotification(true);
+  const { pushState, togglePush } = usePushNotification(!isNativeApp);
+  const [nativePushState, setNativePushState] = useState<NativePushState>(() => getNativePushState());
+  const [pushTestBusy, setPushTestBusy] = useState(false);
+  const [pushTestMsg, setPushTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const { canInstall, isInstalled, install } = useInstallPrompt();
   const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [appVer, setAppVer] = useState<{ versionName?: string; versionCode?: number } | null>(null);
@@ -125,6 +134,37 @@ export default function Settings({ user, onLogout }: Props) {
 
   // Clear test timer on unmount
   useEffect(() => () => { if (testTimerRef.current) clearTimeout(testTimerRef.current); }, []);
+
+  // 네이티브 앱 폰 알림 상태 동기화
+  useEffect(() => {
+    if (!isNativeApp) return;
+    const unsub = subscribeNativePushState(setNativePushState);
+    void refreshNativeFcmStatus().then(setNativePushState);
+    return unsub;
+  }, []);
+
+  const handleSendTestPush = async () => {
+    setPushTestBusy(true);
+    setPushTestMsg(null);
+    try {
+      const res = await api.sendTestPush();
+      if (res.fcm > 0 || res.web > 0) {
+        const parts: string[] = [];
+        if (res.fcm > 0) parts.push(`폰 ${res.fcm}대`);
+        if (res.web > 0) parts.push(`웹 ${res.web}대`);
+        setPushTestMsg({ ok: true, text: `테스트 알림을 보냈어요 (${parts.join(' · ')})` });
+      } else {
+        setPushTestMsg({
+          ok: false,
+          text: '보낼 기기가 없어요. 알림 권한을 확인하거나 잠시 후 다시 시도해 주세요.',
+        });
+      }
+    } catch {
+      setPushTestMsg({ ok: false, text: '테스트 알림을 보내지 못했어요.' });
+    } finally {
+      setPushTestBusy(false);
+    }
+  };
 
   // Modal open/close
   const openAdd = () => {
@@ -423,24 +463,71 @@ export default function Settings({ user, onLogout }: Props) {
 
       {/* App Settings */}
       <div className={s.section}>
-        <div className={s.settingsRow}>
-          <div>
-            <div className={s.settingsLabel}>알림</div>
-            <div className={s.settingsDesc}>
-              {pushState === 'unsupported' ? '이 브라우저에서 지원하지 않습니다' :
-               pushState === 'denied' ? '알림 권한이 거부되었습니다' :
-               '새 소식을 푸시 알림으로 받습니다'}
+        {isNativeApp ? (
+          <div className={s.nativePushBox}>
+            <div className={s.nativePushHead}>
+              <div className={s.nativePushMain}>
+                <div className={s.settingsLabel}>
+                  {nativePushState === 'loading'
+                    ? '폰 알림: 확인 중…'
+                    : nativePushState === 'granted'
+                      ? '폰 알림: 켜짐'
+                      : '폰 알림: 꺼짐(설정에서 허용 필요)'}
+                </div>
+                <div className={s.settingsDesc}>
+                  {nativePushState === 'granted'
+                    ? '일정·이민·댓글·새 사진 알림을 휴대폰으로 받습니다'
+                    : '알림이 꺼져 있어 휴대폰으로 푸시 알림이 오지 않아요'}
+                </div>
+              </div>
+              {nativePushState !== 'loading' && (
+                <span className={`${s.nativePushBadge} ${nativePushState === 'granted' ? s.nativePushBadgeOn : s.nativePushBadgeOff}`}>
+                  {nativePushState === 'granted' ? '켜짐' : '꺼짐'}
+                </span>
+              )}
             </div>
+
+            {nativePushState === 'off' && (
+              <div className={s.nativePushGuide}>
+                휴대폰 <strong>설정 &gt; 애플리케이션 &gt; 땅콩패밀리 &gt; 알림</strong>에서 <strong>알림 허용</strong>을 켜 주세요. 허용 후 앱으로 돌아오면 자동으로 반영돼요.
+              </div>
+            )}
+
+            <button
+              type="button"
+              className={s.nativePushTestBtn}
+              onClick={handleSendTestPush}
+              disabled={pushTestBusy}
+            >
+              {pushTestBusy ? '보내는 중…' : '테스트 알림 보내기'}
+            </button>
+
+            {pushTestMsg && (
+              <div className={`${s.nativePushResult} ${pushTestMsg.ok ? s.nativePushResultOk : s.nativePushResultErr}`}>
+                {pushTestMsg.text}
+              </div>
+            )}
           </div>
-          <button
-            className={`${s.toggle} ${pushState === 'on' ? s.toggleOn : ''}`}
-            onClick={togglePush}
-            disabled={pushState === 'unsupported' || pushState === 'denied' || pushState === 'loading'}
-            aria-label="알림 토글"
-          >
-            <div className={s.toggleKnob} />
-          </button>
-        </div>
+        ) : (
+          <div className={s.settingsRow}>
+            <div>
+              <div className={s.settingsLabel}>알림</div>
+              <div className={s.settingsDesc}>
+                {pushState === 'unsupported' ? '이 브라우저에서 지원하지 않습니다' :
+                 pushState === 'denied' ? '알림 권한이 거부되었습니다' :
+                 '새 소식을 푸시 알림으로 받습니다'}
+              </div>
+            </div>
+            <button
+              className={`${s.toggle} ${pushState === 'on' ? s.toggleOn : ''}`}
+              onClick={togglePush}
+              disabled={pushState === 'unsupported' || pushState === 'denied' || pushState === 'loading'}
+              aria-label="알림 토글"
+            >
+              <div className={s.toggleKnob} />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* App Install */}

@@ -1,9 +1,10 @@
 import { useRef, useEffect, useLayoutEffect, useCallback, useState, lazy, Suspense } from 'react';
 import type { MouseEvent, ReactElement } from 'react';
 import { Routes, Route, NavLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { api, type User, type ImmSummary } from '../../api';
+import { api, ApiError, type User, type ImmSummary } from '../../api';
 import { useInstallPrompt } from '../../hooks/useInstallPrompt';
 import { isNativeApp } from '../../lib/backup';
+import { attachFcmNavigator, initNativeFcm, refreshNativeFcmStatus } from '../../lib/fcm';
 import styles from './AppShell.module.css';
 import Gallery from '../../pages/Gallery';
 import Home from '../../pages/Home';
@@ -15,6 +16,8 @@ import All from '../../pages/All';
 import Settings from '../../pages/Settings';
 // 이민 탭은 두 사람만 쓰므로 별도 청크 — 다른 계정은 내려받지도 않는다.
 const Immigration = lazy(() => import('../../pages/Immigration'));
+// 가계부 탭은 승하(id=1)만 쓰므로 별도 청크 — 다른 계정은 내려받지도 않는다.
+const Ledger = lazy(() => import('../../pages/Ledger'));
 
 interface Props {
   user: User;
@@ -33,11 +36,13 @@ export interface NavItem {
   hideNarrow?: boolean;
   hidden?: boolean;
   immigrationOnly?: boolean;
+  ledgerOnly?: boolean;
   archived?: boolean;
 }
 
 // hideNarrow: 폴드 접힌 상태(≤300px)에선 바텀탭에서 숨긴다(칸당 44px 확보). 사이드바에는 그대로 남음.
 // immigrationOnly: 승하·하람만 (서버 /api/immigration/summary가 200일 때만 보인다).
+// ledgerOnly: 승하(id=1)만 (클라 user.id === 1일 때만 /api/ledger/summary를 불러 200이면 보인다).
 // archived: true로 두면 하단 탭·사이드바 대신 '전체' 화면(/all) 안에 보관된다.
 //           하단 탭·사이드바로 되돌리려면 해당 항목의 archived: true 를 지우거나 false로 바꾸면
 //           아래에 적힌 원래 자리로 그대로 돌아온다. 보관 항목이 하나도 없으면 '전체' 탭도 스스로 숨는다.
@@ -46,6 +51,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/gallery', label: '갤러리', icon: GalleryIcon },
   { path: '/schedule', label: '일정', icon: CalendarIcon },
   { path: '/immigration', label: '이민', description: '싱가포르 이주 안건·할 일', icon: ImmigrationIcon, immigrationOnly: true, archived: true },
+  { path: '/ledger', label: '가계부', description: '싱가포르 생활비 지출 (SGD)', icon: LedgerIcon, ledgerOnly: true, archived: true },
   { path: '/trip', label: '여행', icon: TripIcon, hidden: !SHOW_TRIP_TAB },
   { path: '/parenting', label: '육아', description: '수유·수면·기저귀·성장 기록', icon: ParentingIcon, archived: true },
   { path: '/life', label: '생활', description: '캘린더·할 일·노트', icon: LifeIcon, archived: true },
@@ -91,7 +97,70 @@ export default function AppShell({ user, onLogout }: Props) {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [refreshImm]);
-  const accessibleItems = NAV_ITEMS.filter(item => !item.hidden && (!item.immigrationOnly || immAccess));
+
+  // ── 가계부 탭 접근 (한승하 id=1 전용) ─────────────────────────
+  // user.id === 1일 때만 /api/ledger/summary를 불러 200이면 '전체' 안에 항목을 보인다.
+  // 다른 계정(하람 id=3 등)은 요청 자체를 보내지 않고 /ledger 진입 시 /all로 보낸다.
+  const [ledgerAccess, setLedgerAccess] = useState<'checking' | 'granted' | 'denied' | 'error'>(() =>
+    user.id === 1 ? 'checking' : 'denied',
+  );
+  const refreshLedger = useCallback(() => {
+    if (user.id !== 1) {
+      setLedgerAccess('denied');
+      return;
+    }
+    api.getLedgerSummary()
+      .then(() => {
+        setLedgerAccess('granted');
+      })
+      .catch(err => {
+        if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
+          setLedgerAccess('denied');
+        } else {
+          setLedgerAccess(cur => (cur === 'granted' ? 'granted' : 'error'));
+        }
+      });
+  }, [user.id]);
+  useEffect(() => {
+    if (user.id !== 1) {
+      setLedgerAccess('denied');
+      return;
+    }
+    setLedgerAccess('checking');
+    refreshLedger();
+  }, [user.id, refreshLedger]);
+  useEffect(() => {
+    if (user.id !== 1) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshLedger();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [user.id, refreshLedger]);
+
+  // ── 네이티브 앱 FCM 푸시 알림 ─────────────────────────────────
+  // 로그인한 관리자 화면에서 알림 권한 1회 요청·토큰 등록·알림 탭 이동·포그라운드 토스트 연결.
+  useEffect(() => {
+    if (!isNativeApp) return;
+    return attachFcmNavigator((url) => navigate(url));
+  }, [navigate]);
+
+  useEffect(() => {
+    if (!isNativeApp) return;
+    void initNativeFcm(user);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshNativeFcmStatus();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [user]);
+  const accessibleItems = NAV_ITEMS.filter(
+    item => !item.hidden
+      && (!item.immigrationOnly || immAccess)
+      && (!item.ledgerOnly || (user.id === 1 && ledgerAccess === 'granted')),
+  );
   const archivedItems = accessibleItems.filter(item => item.archived);
   const hasArchived = archivedItems.length > 0;
   const navItems = accessibleItems.filter(item => !item.archived && (item.path !== '/all' || hasArchived));
@@ -428,12 +497,35 @@ export default function AppShell({ user, onLogout }: Props) {
                   : <Suspense fallback={null}><Immigration user={user} summary={immSummary} onChanged={refreshImm} /></Suspense>
               }
             />
+            <Route
+              path="ledger/*"
+              element={
+                user.id !== 1 || ledgerAccess === 'denied' ? <Navigate to="/all" replace />
+                  : ledgerAccess === 'checking' ? null
+                  : ledgerAccess === 'error' ? (
+                    <div className="app-error-state">
+                      <div className="app-error-icon" aria-hidden="true">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <circle cx="12" cy="12" r="9.5" />
+                          <path d="M12 7.5v5.5M12 16.5h.01" />
+                        </svg>
+                      </div>
+                      <p className="app-error-title">가계부를 불러오지 못했어요</p>
+                      <p className="app-error-desc">잠시 후 다시 시도해 주세요.</p>
+                      <button type="button" className="app-error-btn" onClick={() => { setLedgerAccess('checking'); refreshLedger(); }}>
+                        다시 시도
+                      </button>
+                    </div>
+                  )
+                  : <Suspense fallback={null}><Ledger /></Suspense>
+              }
+            />
             <Route path="parenting/*" element={<Parenting user={user} />} />
             <Route path="life/*" element={<Life user={user} />} />
             <Route
               path="all/*"
               element={
-                !hasArchived && immAccess !== null
+                !hasArchived && immAccess !== null && ledgerAccess !== 'checking'
                   ? <Navigate to="/home" replace />
                   : <All items={archivedItems} badgeFor={itemBadge} />
               }
@@ -525,6 +617,17 @@ function ImmigrationIcon({ active }: IconProps) {
       <circle cx="12" cy="10" r="3.4" />
       <path d="M8.6 10h6.8M12 6.6c-.9 1-1.3 2.1-1.3 3.4s.4 2.4 1.3 3.4M12 6.6c.9 1 1.3 2.1 1.3 3.4s-.4 2.4-1.3 3.4" />
       <path d="M9.2 17.2h5.6" />
+    </svg>
+  );
+}
+
+function LedgerIcon({ active }: IconProps) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="5" width="18" height="15" rx="3" {...fillIf(active)} />
+      <path d="M3 10h18" />
+      <path d="M16 14.5h2" />
+      <path d="M7 14.5h4" />
     </svg>
   );
 }

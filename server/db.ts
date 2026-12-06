@@ -877,6 +877,45 @@ try {
   `);
 } catch (e) { console.error('[DB] calendar notify schema error:', e); }
 
+// ============================================================
+// 안드로이드 앱 FCM 푸시 토큰
+// ============================================================
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS fcm_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      userId INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token TEXT NOT NULL UNIQUE,
+      deviceName TEXT,
+      createdAt TEXT DEFAULT (datetime('now', '+9 hours')),
+      lastSeenAt TEXT DEFAULT (datetime('now', '+9 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_fcm_tokens_user ON fcm_tokens(userId);
+  `);
+} catch (e) { console.error('[DB] fcm_tokens schema error:', e); }
+
+// ============================================================
+// 가계부 (한승하 전용, SGD 지출 기록)
+// ============================================================
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ledger_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      spentAt TEXT NOT NULL,
+      merchant TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT '기타',
+      amountCents INTEGER NOT NULL CHECK (amountCents > 0),
+      source TEXT NOT NULL DEFAULT '',
+      original TEXT,
+      memo TEXT NOT NULL DEFAULT '',
+      createdAt TEXT DEFAULT (datetime('now', '+9 hours')),
+      updatedAt TEXT DEFAULT (datetime('now', '+9 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_ledger_spent_at ON ledger_entries(spentAt DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_ledger_category ON ledger_entries(category);
+  `);
+} catch (e) { console.error('[DB] ledger_entries schema error:', e); }
+
 // 기존 파일들의 해시를 채워넣기 (quick hash: head+tail+size)
 import crypto from 'crypto';
 const CHUNK = 4 * 1024 * 1024;
