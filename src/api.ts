@@ -622,7 +622,7 @@ export const api = {
     visibility?: string,
     albumId?: number,
     options?: { hash?: string; resume?: { uploadId?: string; completed: Set<number> } },
-  ): Promise<{ ok: boolean; filename?: string; duplicate?: boolean }> => {
+  ): Promise<{ ok: boolean; filename?: string; duplicate?: boolean; shared?: boolean }> => {
     const CHUNK_THRESHOLD = 4 * 1024 * 1024; // 4MB 초과는 2MB 청크 분할·병렬 업로드 (저속 국제망에서도 60초 프록시 제한 안전 회피)
     const CHUNK_SIZE = 2 * 1024 * 1024;
     const CHUNK_CONCURRENCY = 3;
@@ -689,7 +689,7 @@ export const api = {
     const resume = options?.resume ?? { completed: new Set<number>() };
 
     if (!resume.uploadId) {
-      const init = await request<{ ok: boolean; uploadId?: string; duplicate?: boolean }>('/media/upload/init', {
+      const init = await request<{ ok: boolean; uploadId?: string; duplicate?: boolean; shared?: boolean }>('/media/upload/init', {
         method: 'POST',
         body: JSON.stringify({
           filename: file.name,
@@ -702,7 +702,7 @@ export const api = {
           albumId: albumId ?? null,
         }),
       });
-      if (init.duplicate) return { ok: true, duplicate: true };
+      if (init.duplicate) return { ok: true, duplicate: true, shared: init.shared };
       if (!init.uploadId) throw new Error('업로드 초기화 실패');
       resume.uploadId = init.uploadId;
       resume.completed.clear();
@@ -790,7 +790,7 @@ export const api = {
     if (firstError) throw firstError;
 
     try {
-      const done = await request<{ ok: boolean; filename?: string; duplicate?: boolean }>(`/media/upload/complete/${uploadId}`, {
+      const done = await request<{ ok: boolean; filename?: string; duplicate?: boolean; shared?: boolean }>(`/media/upload/complete/${uploadId}`, {
         method: 'POST',
       });
       resume.uploadId = undefined;
@@ -804,10 +804,11 @@ export const api = {
       throw err;
     }
   },
-  checkDuplicate: (hash: string) =>
-    request<{ duplicate: boolean; existingId: number | null; existingVisibility?: string; existingMine?: boolean; tombstone?: boolean }>('/media/check-duplicate', {
+  // share: 공유 자리(땅땅&콩콩·여행 앨범)로 올릴 때. 이미 있는 원본이면 서버가 그 자리에 공유로 건다(shared: true).
+  checkDuplicate: (hash: string, share?: { albumId?: number | null }) =>
+    request<{ duplicate: boolean; shared?: boolean; existingId: number | null; tombstone?: boolean }>('/media/check-duplicate', {
       method: 'POST',
-      body: JSON.stringify({ hash }),
+      body: JSON.stringify({ hash, share }),
     }),
   hashFile: async (file: File): Promise<string> => {
     const CHUNK = 4 * 1024 * 1024;

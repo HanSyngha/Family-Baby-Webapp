@@ -8,6 +8,7 @@ import crypto from 'crypto';
 import { pipeline } from 'stream/promises';
 import { v4 as uuidv4 } from 'uuid';
 import { ensureDerivative, parseDerivativeWidth } from '../derivatives.js';
+import { recomputeAlbum } from './album.js';
 const DATA_DIR = path.resolve('data');
 const CHUNKS_DIR = path.join(DATA_DIR, 'chunks');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -79,6 +80,44 @@ function assertMediaAccess(media: { visibility?: string; ownerId?: number | null
     return false;
   }
   return true;
+}
+
+// 여행 앨범으로 바로 업로드: master + 존재하는 앨범만.
+function resolveAlbumId(albumId: unknown, role: string): number | null {
+  if (!albumId || role !== 'master') return null;
+  const a = db.prepare('SELECT id FROM albums WHERE id = ?').get(Number(albumId)) as { id: number } | undefined;
+  return a ? a.id : null;
+}
+
+// 이미 있는 원본을 업로드하려던 자리(땅땅&콩콩·여행 앨범)에 공유로 건다. 파일은 하나, 공유 범위만 바꾼다.
+//
+// 결과: 'shared'(공유로 걸었다) / 'duplicate'(이미 그 자리에 있다) / 'upload'(파일을 받아 확인해야 한다)
+//       / null(이 해시의 원본이 없다).
+// verified = 서버가 받은 바이트로 직접 계산한 해시인가. 클라이언트가 보낸 해시만으로는 이미 공유된 사진과
+// 내 개인 사진만 다룬다. 다른 사람 개인공간 사진은 파일을 실제로 받아 해시가 맞을 때만 공유한다
+// (해시값만 알면 남의 개인 사진을 꺼낼 수 있는 경로를 막는다).
+function shareExisting(hash: string, userId: number, albumId: number | null, verified: boolean): { result: 'shared' | 'duplicate' | 'upload'; id: number } | null {
+  const row = db.prepare(`
+    SELECT id, visibility, ownerId FROM media WHERE hash = ?
+    ORDER BY CASE WHEN visibility = 'shared' THEN 0 WHEN ownerId = ? THEN 1 ELSE 2 END, id
+    LIMIT 1
+  `).get(hash, userId) as { id: number; visibility: string; ownerId: number | null } | undefined;
+  if (!row) return null;
+
+  let changed = false;
+  if (row.visibility === 'private') {
+    if (row.ownerId !== userId && !verified) return { result: 'upload', id: row.id };
+    changed = db.prepare("UPDATE media SET visibility = 'shared', ownerId = NULL WHERE id = ? AND visibility = 'private'").run(row.id).changes > 0;
+  }
+  if (albumId) {
+    try {
+      const added = db.prepare('INSERT OR IGNORE INTO album_items (albumId, mediaId) VALUES (?, ?)').run(albumId, row.id).changes > 0;
+      if (added) recomputeAlbum(albumId);
+      changed = changed || added;
+    } catch (e) { console.error('[Upload] album add failed:', e); }
+  }
+  console.log(`[Upload] existing original id=${row.id} → ${changed ? 'shared' : 'already there'} (by user ${userId}, album ${albumId ?? '-'}, verified=${verified})`);
+  return { result: changed ? 'shared' : 'duplicate', id: row.id };
 }
 
 export function registerMediaRoutes(app: FastifyInstance) {
@@ -287,18 +326,19 @@ export function registerMediaRoutes(app: FastifyInstance) {
 
   // 업로드 전 중복 체크 (해시)
   app.post('/api/media/check-duplicate', { preHandler: authenticate }, async (request) => {
-    const { hash } = request.body as { hash: string };
+    const { hash, share } = request.body as { hash: string; share?: { albumId?: number | null } };
     if (!hash) return { duplicate: false, existingId: null };
-    const { userId } = (request as any).user;
-    const existing = db.prepare('SELECT id, visibility, uploaderId FROM media WHERE hash = ?').get(hash) as any;
-    if (existing) {
-      // 재업로드를 공유로 전환하려면 기존 사진의 상태가 필요(내 비공개면 promote 가능)
-      return {
-        duplicate: true,
-        existingId: existing.id,
-        existingVisibility: existing.visibility,
-        existingMine: existing.uploaderId === userId,
-      };
+    const { userId, role } = (request as any).user;
+    if (share) {
+      // 웹 업로드가 공유 자리(땅땅&콩콩·여행 앨범)로 올릴 때만 share를 보낸다. 폰 백업(개인공간)은 hash만 보낸다.
+      // 이미 있는 원본이면 파일을 다시 받지 않고 그 자리에 공유로 건다.
+      const r = shareExisting(hash, userId, resolveAlbumId(share.albumId, role), false);
+      if (r?.result === 'shared') return { duplicate: true, shared: true, existingId: r.id };
+      if (r?.result === 'duplicate') return { duplicate: true, existingId: r.id };
+      if (r?.result === 'upload') return { duplicate: false, existingId: null };
+    } else {
+      const existing = db.prepare('SELECT id FROM media WHERE hash = ?').get(hash) as any;
+      if (existing) return { duplicate: true, existingId: existing.id };
     }
     // 삭제 묘비(tombstone): 폰 백업은 duplicate로 보고 스킵, 웹 수동 업로드는 tombstone 플래그로 무시하고 진행.
     const tomb = db.prepare('SELECT hash FROM deleted_hashes WHERE hash = ?').get(hash) as any;
@@ -345,24 +385,27 @@ export function registerMediaRoutes(app: FastifyInstance) {
     const fileHash = await computeQuickHash(filePath, stat.size);
     app.log.info({ originalName: data.filename, hash: fileHash.slice(0, 12) }, 'Hash computed');
 
-    const existing = db.prepare('SELECT id FROM media WHERE hash = ?').get(fileHash) as any;
-    if (existing) {
-      fs.unlinkSync(filePath);
-      app.log.info({ originalName: data.filename, existingId: existing.id }, 'Duplicate skipped');
-      return { ok: true, duplicate: true, existingId: existing.id };
-    }
-
     const { userId: uploaderId, role } = (request as any).user;
     // 개인(비공개) 업로드는 관리자만. 그 외는 공유.
     const { visibility, albumId } = request.query as { visibility?: string; albumId?: string };
     const vis = (visibility === 'private' && role === 'master') ? 'private' : 'shared';
     const ownerId = vis === 'private' ? uploaderId : null;
-    // 여행 앨범으로 바로 업로드(#4): 공유 사진 + 그 앨범에 추가. master + 존재하는 앨범만.
-    let targetAlbumId: number | null = null;
-    if (albumId && vis === 'shared' && role === 'master') {
-      const a = db.prepare('SELECT id FROM albums WHERE id = ?').get(parseInt(albumId)) as any;
-      if (a) targetAlbumId = a.id;
+    // 여행 앨범으로 바로 업로드(#4): 공유 사진 + 그 앨범에 추가.
+    const targetAlbumId = vis === 'shared' ? resolveAlbumId(albumId, role) : null;
+
+    const existing = db.prepare('SELECT id FROM media WHERE hash = ?').get(fileHash) as any;
+    if (existing) {
+      fs.unlinkSync(filePath);
+      // 공유 자리로 올렸으면 이미 있는 원본을 그 자리에 공유로 건다(받은 바이트로 확인한 해시).
+      const r = vis === 'shared' ? shareExisting(fileHash, uploaderId, targetAlbumId, true) : null;
+      if (r?.result === 'shared') {
+        app.log.info({ originalName: data.filename, existingId: r.id, albumId: targetAlbumId }, 'Existing original shared instead of stored');
+        return { ok: true, duplicate: true, shared: true, existingId: r.id };
+      }
+      app.log.info({ originalName: data.filename, existingId: existing.id }, 'Duplicate skipped');
+      return { ok: true, duplicate: true, existingId: existing.id };
     }
+
     enqueue({ filename, originalName: data.filename, mimeType, type, size: stat.size, uploaderId, hash: fileHash, visibility: vis, ownerId, albumId: targetAlbumId });
     app.log.info({ originalName: data.filename, uploaderId, filename }, 'Enqueued for processing');
 
@@ -405,20 +448,23 @@ export function registerMediaRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: 'Chunk geometry mismatch' });
     }
 
-    if (body.hash) {
-      const existing = db.prepare('SELECT id FROM media WHERE hash = ?').get(body.hash) as any;
-      if (existing) {
-        return { ok: true, duplicate: true, existingId: existing.id };
-      }
-    }
-
     const { userId: uploaderId, role } = (request as any).user;
     const vis = (body.visibility === 'private' && role === 'master') ? 'private' : 'shared';
     const ownerId = vis === 'private' ? uploaderId : null;
-    let targetAlbumId: number | null = null;
-    if (body.albumId && vis === 'shared' && role === 'master') {
-      const a = db.prepare('SELECT id FROM albums WHERE id = ?').get(Number(body.albumId)) as any;
-      if (a) targetAlbumId = a.id;
+    const targetAlbumId = vis === 'shared' ? resolveAlbumId(body.albumId, role) : null;
+
+    if (body.hash) {
+      if (vis === 'shared') {
+        // 이미 있는 원본이면 그 자리에 공유로 건다. 'upload'(다른 사람 개인 사진)면 파일을 받아 complete에서 확인.
+        const r = shareExisting(body.hash, uploaderId, targetAlbumId, false);
+        if (r?.result === 'shared') return { ok: true, duplicate: true, shared: true, existingId: r.id };
+        if (r?.result === 'duplicate') return { ok: true, duplicate: true, existingId: r.id };
+      } else {
+        const existing = db.prepare('SELECT id FROM media WHERE hash = ?').get(body.hash) as any;
+        if (existing) {
+          return { ok: true, duplicate: true, existingId: existing.id };
+        }
+      }
     }
 
     const uploadId = uuidv4();
@@ -531,6 +577,11 @@ export function registerMediaRoutes(app: FastifyInstance) {
     const existing = db.prepare('SELECT id FROM media WHERE hash = ?').get(fileHash) as any;
     if (existing) {
       fs.unlinkSync(filePath);
+      const r = meta.visibility === 'shared' ? shareExisting(fileHash, meta.uploaderId, meta.albumId ?? null, true) : null;
+      if (r?.result === 'shared') {
+        app.log.info({ originalName: meta.originalName, existingId: r.id, albumId: meta.albumId }, 'Chunked upload: existing original shared instead of stored');
+        return { ok: true, duplicate: true, shared: true, existingId: r.id };
+      }
       app.log.info({ originalName: meta.originalName, existingId: existing.id }, 'Chunked upload duplicate skipped');
       return { ok: true, duplicate: true, existingId: existing.id };
     }
@@ -627,6 +678,15 @@ export function registerMediaRoutes(app: FastifyInstance) {
       if (fs.existsSync(originalPath)) fs.unlinkSync(originalPath);
       if (fs.existsSync(thumbPath)) fs.unlinkSync(thumbPath);
       if (fs.existsSync(hlsDir)) fs.rmSync(hlsDir, { recursive: true });
+      // 땅콩땅콩에서 이 원본을 가리키던 행(copy-to-peanut·업로드 공유)도 내린다. 남겨두면 파일 없는 깨진 칸이 된다.
+      if (peanutDb) {
+        try {
+          const r = peanutDb.prepare("DELETE FROM media WHERE source = 'family' AND filename = ?").run(media.filename);
+          if (r.changes) app.log.info({ mediaId: media.id, removed: r.changes }, 'Removed peanut references to deleted original');
+        } catch (err) {
+          app.log.error({ err, mediaId: media.id }, 'Failed to remove peanut references');
+        }
+      }
     }
 
     // 삭제 묘비 기록: 폰 자동백업이 이 사진을 다시 올리지 않게(수동 재업로드는 가능 — useUploadQueue가 tombstone 무시).

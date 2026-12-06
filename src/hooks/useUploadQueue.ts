@@ -5,7 +5,7 @@ export interface UploadFile {
   uid: number;
   file: File;
   progress: number;
-  status: 'pending' | 'hashing' | 'uploading' | 'done' | 'duplicate' | 'error';
+  status: 'pending' | 'hashing' | 'uploading' | 'done' | 'shared' | 'duplicate' | 'error';
   retryCount: number;
   errorMsg?: string;
 }
@@ -72,30 +72,18 @@ export function useUploadQueue(onUploaded: () => void, visibility?: string, albu
 
     api.hashFile(file)
       .then(async (hash) => {
-        // 1. 서버 중복 확인
-        const check = await api.checkDuplicate(hash);
+        // 1. 서버 중복 확인. 공유 자리(땅땅&콩콩·여행 앨범)로 올리면 이미 있는 원본(개인공간 사진 등)을
+        //    서버가 그 자리에 공유로 건다 — 파일은 다시 올리지 않고 '공유'로 표시.
+        const sharingTarget = visibilityRef.current !== 'private';
+        const check = await api.checkDuplicate(hash, sharingTarget ? { albumId: albumIdRef.current ?? null } : undefined);
+        if (check.shared) {
+          resumeMapRef.current.delete(uid);
+          patchByUid(uid, f => ({ ...f, status: 'shared', progress: 100 }));
+          onUploadedRef.current();
+          return;
+        }
         // tombstone(삭제 묘비)이면 폰 백업만 막고 수동 업로드는 허용 → 정상 업로드 진행
         if (check.duplicate && !check.tombstone) {
-          const sharingTarget = visibilityRef.current !== 'private';
-          const id = check.existingId;
-          if (sharingTarget && id) {
-            try {
-              if (check.existingVisibility === 'private' && check.existingMine) {
-                await api.promoteToShared([id], albumIdRef.current ?? null);
-                resumeMapRef.current.delete(uid);
-                patchByUid(uid, f => ({ ...f, status: 'done', progress: 100 }));
-                onUploadedRef.current();
-                return;
-              }
-              if (check.existingVisibility === 'shared' && albumIdRef.current) {
-                await api.addAlbumItems(albumIdRef.current, [id]);
-                resumeMapRef.current.delete(uid);
-                patchByUid(uid, f => ({ ...f, status: 'done', progress: 100 }));
-                onUploadedRef.current();
-                return;
-              }
-            } catch { /* 전환 실패 시 중복 처리로 폴백 */ }
-          }
           resumeMapRef.current.delete(uid);
           patchByUid(uid, f => ({ ...f, status: 'duplicate', progress: 100 }));
           return;
@@ -113,7 +101,10 @@ export function useUploadQueue(onUploaded: () => void, visibility?: string, albu
         );
 
         resumeMapRef.current.delete(uid);
-        if (res.duplicate) {
+        if (res.shared) {
+          patchByUid(uid, f => ({ ...f, status: 'shared', progress: 100 }));
+          onUploadedRef.current();
+        } else if (res.duplicate) {
           patchByUid(uid, f => ({ ...f, status: 'duplicate', progress: 100 }));
         } else {
           patchByUid(uid, f => ({ ...f, status: 'done', progress: 100 }));
@@ -234,15 +225,15 @@ export function useUploadQueue(onUploaded: () => void, visibility?: string, albu
   const clearDone = useCallback(() => {
     setFiles(prev => {
       for (const f of prev) {
-        if (f.status === 'done' || f.status === 'error' || f.status === 'duplicate') {
+        if (f.status === 'done' || f.status === 'shared' || f.status === 'error' || f.status === 'duplicate') {
           resumeMapRef.current.delete(f.uid);
         }
       }
-      return prev.filter(f => f.status !== 'done' && f.status !== 'error' && f.status !== 'duplicate');
+      return prev.filter(f => f.status !== 'done' && f.status !== 'shared' && f.status !== 'error' && f.status !== 'duplicate');
     });
   }, []);
 
-  const doneCount = files.filter(f => f.status === 'done').length;
+  const doneCount = files.filter(f => f.status === 'done' || f.status === 'shared').length;
   const dupCount = files.filter(f => f.status === 'duplicate').length;
   const totalCount = files.length;
   const currentFile = files.find(f => f.status === 'uploading');
