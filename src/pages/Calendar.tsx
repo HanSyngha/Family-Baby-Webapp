@@ -70,6 +70,198 @@ function formatTimeKR(dateStr: string) {
   return `${ampm} ${hour}:${pad(m)}`;
 }
 
+const CSS_VAR_FALLBACK_HEX: Record<string, string> = {
+  'var(--color-primary)': '#A24B20',
+  'var(--color-primary-soft)': '#C2653A',
+  'var(--color-accent)': '#C98A2B',
+  'var(--color-danger)': '#FF3B30',
+  'var(--color-warning)': '#FF9F0A',
+  'var(--color-success)': '#34C759',
+  'var(--color-info)': '#2F6FD0',
+};
+
+function parseColorRgb(color: string): [number, number, number] | null {
+  const trimmed = color.trim();
+  const resolved = CSS_VAR_FALLBACK_HEX[trimmed] || trimmed;
+  const hex = resolved.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hex) {
+    const h = hex[1];
+    if (h.length === 3) {
+      return [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)];
+    }
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  }
+  const rgb = resolved.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgb) {
+    return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  }
+  return null;
+}
+
+/** 배경색 상대 휘도를 계산해 대비가 높은 막대 텍스트 색(흰/검정)을 자동 선택한다. */
+function getContrastTextColor(bgColor?: string): string {
+  const rgb = parseColorRgb(bgColor || '#A24B20');
+  if (!rgb) return '#FFFFFF';
+  const [r, g, b] = rgb.map(v => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance > 0.34 ? '#1C150E' : '#FFFFFF';
+}
+
+interface CalendarDensity {
+  maxLanes: number;
+  showTime: boolean;
+}
+
+function computeCalendarDensity(viewportWidth: number, gridWidth?: number): CalendarDensity {
+  const maxLanes = viewportWidth >= 1200 ? 4 : viewportWidth >= 768 ? 3 : 2;
+  // 칸 폭이 약 80px 이상(그리드 폭 ≥ 560px)일 때만 시작 시각(예: 10:30)을 붙이고,
+  // 좁은 화면(모바일·사이드바 포함 768px 등)에선 생략해 일정 제목이 잘리지 않고 읽히게 한다.
+  const effectiveWidth = gridWidth && gridWidth > 0 ? gridWidth : viewportWidth;
+  return { maxLanes, showTime: effectiveWidth >= 560 };
+}
+
+interface DayCellInfo {
+  date: Date;
+  dateStr: string;
+  isCurrentMonth: boolean;
+}
+
+interface WeekEventBar {
+  key: string;
+  event: CalendarEvent;
+  startCol: number;
+  endCol: number;
+  span: number;
+  lane: number;
+  continuesLeft: boolean;
+  continuesRight: boolean;
+  isOtherMonthOnly: boolean;
+  startTimeLabel: string;
+}
+
+interface WeekRowLayout {
+  weekKey: string;
+  days: DayCellInfo[];
+  visibleBars: WeekEventBar[];
+  hiddenCounts: number[];
+  hasOverflow: boolean;
+}
+
+function buildWeekLayouts(
+  days: { date: Date; isCurrentMonth: boolean }[],
+  events: CalendarEvent[],
+  maxLanes: number,
+): WeekRowLayout[] {
+  const normalizedEvents = events.map((ev, idx) => {
+    const startDt = parseDateTime(ev.startAt);
+    const startStr = ev.instanceDate || toLocalDateStr(startDt);
+    const rawEndStr = toLocalDateStr(parseDateTime(ev.endAt));
+    const endStr = rawEndStr && rawEndStr >= startStr ? rawEndStr : startStr;
+    return {
+      ev,
+      idx,
+      startStr,
+      endStr,
+      startTimeLabel: ev.allDay ? '' : toLocalTimeStr(startDt),
+    };
+  });
+
+  const weeks: WeekRowLayout[] = [];
+  for (let w = 0; w < days.length; w += 7) {
+    const weekDays: DayCellInfo[] = days.slice(w, w + 7).map(d => ({
+      date: d.date,
+      dateStr: toLocalDateStr(d.date),
+      isCurrentMonth: d.isCurrentMonth,
+    }));
+    if (weekDays.length === 0) continue;
+
+    const weekStartStr = weekDays[0].dateStr;
+    const weekEndStr = weekDays[weekDays.length - 1].dateStr;
+    const colIndexByDate = new Map<string, number>();
+    weekDays.forEach((d, c) => colIndexByDate.set(d.dateStr, c));
+
+    const segments: Omit<WeekEventBar, 'lane'>[] = [];
+    for (const item of normalizedEvents) {
+      if (item.startStr > weekEndStr || item.endStr < weekStartStr) continue;
+      const segStartStr = item.startStr < weekStartStr ? weekStartStr : item.startStr;
+      const segEndStr = item.endStr > weekEndStr ? weekEndStr : item.endStr;
+      const startCol = colIndexByDate.get(segStartStr);
+      const endCol = colIndexByDate.get(segEndStr);
+      if (startCol === undefined || endCol === undefined) continue;
+
+      let isOtherMonthOnly = true;
+      for (let c = startCol; c <= endCol; c++) {
+        if (weekDays[c].isCurrentMonth) { isOtherMonthOnly = false; break; }
+      }
+
+      segments.push({
+        key: `${item.ev.id}-${item.ev.instanceDate || item.ev.startAt}-${item.idx}-${weekStartStr}`,
+        event: item.ev,
+        startCol,
+        endCol,
+        span: endCol - startCol + 1,
+        continuesLeft: item.startStr < weekStartStr,
+        continuesRight: item.endStr > weekEndStr,
+        isOtherMonthOnly,
+        startTimeLabel: item.startTimeLabel,
+      });
+    }
+
+    // 여러 날 이어지는 막대를 상단 줄에 먼저 배치해 같은 주에서 줄 높이가 흔들리지 않고
+    // 중간 날짜가 비는 현상을 최소화한다. 같은 길이면 이어짐·시작 열·종일·시작 시각 순.
+    segments.sort((a, b) => {
+      if (a.span !== b.span) return b.span - a.span;
+      if (a.continuesLeft !== b.continuesLeft) return a.continuesLeft ? -1 : 1;
+      if (a.startCol !== b.startCol) return a.startCol - b.startCol;
+      if (a.event.allDay !== b.event.allDay) return a.event.allDay ? -1 : 1;
+      const timeDiff = a.event.startAt.localeCompare(b.event.startAt);
+      if (timeDiff !== 0) return timeDiff;
+      return a.event.id - b.event.id;
+    });
+
+    const laneOccupied: boolean[][] = [];
+    const placed: WeekEventBar[] = [];
+    for (const seg of segments) {
+      let lane = 0;
+      while (true) {
+        if (!laneOccupied[lane]) laneOccupied[lane] = Array(7).fill(false);
+        let conflict = false;
+        for (let c = seg.startCol; c <= seg.endCol; c++) {
+          if (laneOccupied[lane][c]) { conflict = true; break; }
+        }
+        if (!conflict) break;
+        lane++;
+      }
+      for (let c = seg.startCol; c <= seg.endCol; c++) {
+        laneOccupied[lane][c] = true;
+      }
+      placed.push({ ...seg, lane });
+    }
+
+    const visibleBars = placed.filter(bar => bar.lane < maxLanes);
+    const hiddenCounts = Array(7).fill(0);
+    for (const bar of placed) {
+      if (bar.lane < maxLanes) continue;
+      for (let c = bar.startCol; c <= bar.endCol; c++) {
+        hiddenCounts[c]++;
+      }
+    }
+
+    weeks.push({
+      weekKey: weekStartStr,
+      days: weekDays,
+      visibleBars,
+      hiddenCounts,
+      hasOverflow: hiddenCounts.some(n => n > 0),
+    });
+  }
+
+  return weeks;
+}
+
 function getMonthDays(year: number, month: number): { date: Date; isCurrentMonth: boolean }[] {
   const firstDay = new Date(year, month, 1);
   const lastDay = new Date(year, month + 1, 0);
@@ -82,8 +274,8 @@ function getMonthDays(year: number, month: number): { date: Date; isCurrentMonth
   for (let i = 1; i <= lastDay.getDate(); i++) {
     days.push({ date: new Date(year, month, i), isCurrentMonth: true });
   }
-  const remaining = 42 - days.length;
-  for (let i = 1; i <= remaining; i++) {
+  const trailing = days.length % 7 === 0 ? 0 : 7 - (days.length % 7);
+  for (let i = 1; i <= trailing; i++) {
     days.push({ date: new Date(year, month + 1, i), isCurrentMonth: false });
   }
 
@@ -202,6 +394,29 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
   const modalRef = useRef<HTMLDivElement>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const loadedMonthRef = useRef<string>('');
+
+  const [density, setDensity] = useState<CalendarDensity>(() =>
+    typeof window !== 'undefined' ? computeCalendarDensity(window.innerWidth) : { maxLanes: 2, showTime: false },
+  );
+
+  useEffect(() => {
+    const update = () => {
+      const gridWidth = gridRef.current?.clientWidth;
+      const next = computeCalendarDensity(window.innerWidth, gridWidth);
+      setDensity(prev => (prev.maxLanes === next.maxLanes && prev.showTime === next.showTime ? prev : next));
+    };
+    update();
+    window.addEventListener('resize', update);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && gridRef.current) {
+      ro = new ResizeObserver(update);
+      ro.observe(gridRef.current);
+    }
+    return () => {
+      window.removeEventListener('resize', update);
+      ro?.disconnect();
+    };
+  }, []);
 
   const monthStr = `${year}-${pad(month + 1)}`;
 
@@ -326,6 +541,12 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
   // Calendar grid data
   const days = useMemo(() => getMonthDays(year, month), [year, month]);
 
+  // 주 단위 레이아웃 (여러 날 일정 막대 + 줄 수 제한 + +N 계산)
+  const weekLayouts = useMemo(
+    () => buildWeekLayouts(days, events, density.maxLanes),
+    [days, events, density.maxLanes],
+  );
+
   // Events grouped by date (여러 날에 걸친 일정도 각 날짜에 표시)
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>();
@@ -400,6 +621,10 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
 
   const openEditModal = useCallback((ev: CalendarEvent) => {
     const nextForm = eventToForm(ev);
+    if (users.length > 0) {
+      const selectableIds = new Set(users.map(u => u.id));
+      nextForm.participantIds = nextForm.participantIds.filter(id => selectableIds.has(id));
+    }
     initialFormSnapshotRef.current = JSON.stringify(nextForm);
     setForm(nextForm);
     setEditingEvent(ev);
@@ -407,7 +632,7 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
     setSaveError(null);
     setConfirmDiscard(false);
     setShowModal(true);
-  }, []);
+  }, [users]);
 
   const openViewModal = useCallback((ev: CalendarEvent) => {
     setViewingEvent(ev);
@@ -655,47 +880,113 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
           {/* Days Grid */}
           {loading ? (
             <div className={styles.skeleton}>
-              {Array.from({ length: 42 }).map((_, i) => (
-                <div key={i} className={styles.skeletonCell}>
-                  <div className={styles.skeletonCircle} />
-                  {i % 4 === 0 && <div className={styles.skeletonDot} />}
+              {Array.from({ length: 5 }).map((_, w) => (
+                <div key={w} className={styles.skeletonWeek}>
+                  {Array.from({ length: 7 }).map((__, c) => (
+                    <div key={c} className={styles.skeletonCell}>
+                      <div className={styles.skeletonCircle} />
+                      {(w * 7 + c) % 3 === 0 && <div className={styles.skeletonBar} />}
+                      {(w * 7 + c) % 5 === 0 && <div className={styles.skeletonBarShort} />}
+                    </div>
+                  ))}
                 </div>
               ))}
             </div>
           ) : (
-            <div className={`${styles.calendarGrid} ${slideClass}`}>
-              {days.map(({ date, isCurrentMonth: isCurrent }, i) => {
-                const dateStr = toLocalDateStr(date);
-                const isToday = dateStr === todayStr;
-                const isSelected = dateStr === selectedDate;
-                const dayEvents = eventsByDate.get(dateStr) || [];
+            <div className={`${styles.calendarGrid} ${slideClass}`} data-weeks={weekLayouts.length}>
+              {weekLayouts.map((week) => (
+                <div key={week.weekKey} className={styles.weekRow}>
+                  {/* 배경 7칸 (클릭 영역·구분선·선택 표시) */}
+                  <div className={styles.weekBg}>
+                    {week.days.map((d) => {
+                      const isToday = d.dateStr === todayStr;
+                      const isSelected = d.dateStr === selectedDate;
+                      return (
+                        <button
+                          key={d.dateStr}
+                          type="button"
+                          className={[
+                            styles.dayCell,
+                            !d.isCurrentMonth && styles.dayCellOther,
+                            isToday && styles.dayToday,
+                            isSelected && styles.daySelected,
+                          ].filter(Boolean).join(' ')}
+                          onClick={() => handleDayClick(d.date, d.isCurrentMonth)}
+                          aria-label={`${d.date.getMonth() + 1}월 ${d.date.getDate()}일`}
+                          aria-pressed={isSelected}
+                        />
+                      );
+                    })}
+                  </div>
 
-                return (
-                  <div
-                    key={`${dateStr}-${i}`}
-                    className={[
-                      styles.dayCell,
-                      !isCurrent && styles.dayCellOther,
-                      isToday && styles.dayToday,
-                      isSelected && styles.daySelected,
-                    ].filter(Boolean).join(' ')}
-                    onClick={() => handleDayClick(date, isCurrent)}
-                  >
-                    <span className={styles.dayNumber}>{date.getDate()}</span>
-                    {dayEvents.length > 0 && (
-                      <div className={styles.eventDots}>
-                        {dayEvents.slice(0, 4).map((ev, j) => (
-                          <span
-                            key={j}
-                            className={styles.eventDot}
-                            style={{ background: ev.color || EVENT_COLORS[0] }}
-                          />
+                  {/* 전경: 날짜 숫자 + 주 단위 일정 막대 + 넘침(+N) */}
+                  <div className={styles.weekContent}>
+                    <div className={styles.weekNumbers}>
+                      {week.days.map((d, col) => {
+                        const isToday = d.dateStr === todayStr;
+                        const isSelected = d.dateStr === selectedDate;
+                        return (
+                          <div
+                            key={d.dateStr}
+                            className={[
+                              styles.dayNumberSlot,
+                              col === 0 && styles.dayNumberSun,
+                              col === 6 && styles.dayNumberSat,
+                              !d.isCurrentMonth && styles.dayNumberOther,
+                              isToday && styles.dayNumberToday,
+                              isSelected && styles.dayNumberSelected,
+                            ].filter(Boolean).join(' ')}
+                          >
+                            <span className={styles.dayNumber}>{d.date.getDate()}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {week.visibleBars.length > 0 && (
+                      <div className={styles.weekBars}>
+                        {week.visibleBars.map((bar) => {
+                          const bgColor = bar.event.color || EVENT_COLORS[0];
+                          const textColor = getContrastTextColor(bgColor);
+                          const showStartTime = density.showTime && !bar.event.allDay && !bar.continuesLeft && !!bar.startTimeLabel;
+                          return (
+                            <div
+                              key={bar.key}
+                              className={[
+                                styles.eventBar,
+                                bar.continuesLeft && styles.eventBarContLeft,
+                                bar.continuesRight && styles.eventBarContRight,
+                                bar.isOtherMonthOnly && styles.eventBarOther,
+                              ].filter(Boolean).join(' ')}
+                              style={{
+                                gridColumn: `${bar.startCol + 1} / span ${bar.span}`,
+                                gridRow: bar.lane + 1,
+                                background: bgColor,
+                                color: textColor,
+                              }}
+                            >
+                              {showStartTime && (
+                                <span className={styles.eventBarTime}>{bar.startTimeLabel}</span>
+                              )}
+                              <span className={styles.eventBarTitle}>{bar.event.title}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {week.hasOverflow && (
+                      <div className={styles.weekOverflowRow}>
+                        {week.hiddenCounts.map((count, col) => (
+                          <span key={col} className={styles.moreBadge}>
+                            {count > 0 ? `+${count}` : ''}
+                          </span>
                         ))}
                       </div>
                     )}
                   </div>
-                );
-              })}
+                </div>
+              ))}
             </div>
           )}
         </div>

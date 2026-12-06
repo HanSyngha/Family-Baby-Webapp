@@ -4,7 +4,7 @@ const BASE = '/api';
 // 썸네일·파생본을 같은 파일명으로 다시 만들었을 때만 이 값을 올려 모든 기기가 새로 받게 한다.
 const MEDIA_CV = '1';
 const IS_PWA = typeof window !== 'undefined' && window.matchMedia('(display-mode: standalone)').matches;
-type RefreshResult = 'ok' | 'unauthorized' | 'error';
+type RefreshResult = 'ok' | 'unauthorized' | 'not_allowed' | 'error';
 let refreshPromise: Promise<RefreshResult> | null = null;
 
 export class ApiError extends Error {
@@ -33,9 +33,14 @@ function buildFetchOptions(fetchOptions?: RequestInit): RequestInit {
 async function refreshSession(): Promise<RefreshResult> {
   if (!refreshPromise) {
     refreshPromise = fetch(BASE + '/auth/refresh', buildFetchOptions({ method: 'POST' }))
-      .then((res): RefreshResult => {
+      .then(async (res): Promise<RefreshResult> => {
         if (res.ok) return 'ok';
-        if (res.status === 401 || res.status === 403) return 'unauthorized';
+        if (res.status === 403) {
+          const data = await res.json().catch(() => ({})) as any;
+          if (data.error === 'NotAllowed') return 'not_allowed';
+          return 'unauthorized';
+        }
+        if (res.status === 401) return 'unauthorized';
         return 'error';
       })
       .catch((): RefreshResult => 'error')
@@ -51,6 +56,11 @@ async function request<T>(url: string, options?: RequestInit & { skipAuthRedirec
     const refreshed = await refreshSession();
     if (refreshed === 'ok') {
       res = await fetch(BASE + url, buildFetchOptions(fetchOptions));
+    } else if (refreshed === 'not_allowed') {
+      if (!skipAuthRedirect && !window.location.pathname.startsWith('/login')) {
+        window.location.href = '/login?denied=1';
+      }
+      throw new ApiError('NotAllowed', 403);
     } else if (refreshed === 'error') {
       throw new ApiError('서버에 연결할 수 없어요', 0);
     }
@@ -63,6 +73,11 @@ async function request<T>(url: string, options?: RequestInit & { skipAuthRedirec
   }
   if (!res.ok) {
     const data = await res.json().catch(() => ({})) as any;
+    if (res.status === 403 && data.error === 'NotAllowed') {
+      if (!skipAuthRedirect && !window.location.pathname.startsWith('/login')) {
+        window.location.href = '/login?denied=1';
+      }
+    }
     throw new ApiError(data.error || res.statusText || `HTTP ${res.status}`, res.status, data.code);
   }
   return res.json();

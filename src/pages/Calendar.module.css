@@ -93,7 +93,7 @@
 
 /* Main Content */
 .main {
-  padding: 8px 12px 92px;
+  padding: 8px 8px 92px;
 }
 
 @media (min-width: 640px) {
@@ -101,6 +101,12 @@
     padding: 20px 24px 0;
   }
 
+  .main {
+    padding: 12px 16px 48px;
+  }
+}
+
+@media (min-width: 1024px) {
   .main {
     padding: 12px 24px 48px;
   }
@@ -308,6 +314,19 @@
 .calendarContainer {
   position: relative;
   overflow: hidden;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  --cal-week-min-h: 70px;
+  --cal-bar-h: 16px;
+  --cal-bar-gap: 2px;
+  --cal-bar-font: 10px;
+  --cal-bar-pad-x: 2.5px;
+  --cal-bar-margin-x: 1.5px;
+  --cal-num-size: 22px;
+  --cal-num-font: 12px;
+  --cal-more-font: 10px;
 }
 
 .calendarSlider {
@@ -352,16 +371,16 @@
 
 .weekHeader {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  margin-bottom: 4px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  background: var(--color-surface-hover);
 }
 
 .weekDay {
   text-align: center;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--color-text-tertiary);
-  padding: 4px 0;
+  padding: 6px 0;
   text-transform: uppercase;
 }
 
@@ -369,32 +388,42 @@
 .weekDay:last-child { color: var(--color-primary); }
 
 .calendarGrid {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 1px;
+  display: flex;
+  flex-direction: column;
+}
+
+.calendarGrid[data-weeks='6'] {
+  --cal-week-min-h: 64px;
 }
 
 /* ============================================================
-   Day Cell
+   Week Row & Day Cell (구글 캘린더 방식: 배경 7칸 + 전경 막대 레인)
    ============================================================ */
+
+.weekRow {
+  position: relative;
+  min-height: var(--cal-week-min-h);
+  border-top: 1px solid var(--color-border-light);
+}
+
+.weekBg {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
 
 .dayCell {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 3px 2px 4px;
-  min-height: 46px;
+  width: 100%;
+  height: 100%;
   cursor: pointer;
-  border-radius: var(--radius-sm);
+  border-right: 1px solid var(--color-border-light);
   transition: background var(--transition);
 }
 
-@media (min-width: 640px) {
-  .dayCell {
-    padding: 6px 2px 8px;
-    min-height: 58px;
-  }
+.dayCell:last-child {
+  border-right: none;
 }
 
 .dayCell:hover {
@@ -402,75 +431,209 @@
 }
 
 .dayCellOther {
-  opacity: 0.3;
+  background: rgba(239, 233, 222, 0.32);
 }
 
-.dayCellSelected {
+.daySelected {
   background: var(--color-primary-bg);
 }
 
-.dayNumber {
+.daySelected:hover {
+  background: var(--color-primary-bg);
+}
+
+.weekContent {
   position: relative;
+  z-index: 1;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  padding: 3px 0 3px;
+}
+
+.weekNumbers {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.dayNumberSlot {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  font-size: 13.5px;
+  min-width: 0;
+}
+
+.dayNumber {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--cal-num-size);
+  height: var(--cal-num-size);
+  font-size: var(--cal-num-font);
   font-weight: 500;
   color: var(--color-text);
   border-radius: var(--radius-full);
-  transition: all var(--transition);
-  z-index: 1;
+  font-variant-numeric: tabular-nums;
+  transition: background var(--transition), color var(--transition);
 }
 
-@media (min-width: 640px) {
-  .dayNumber {
-    width: 32px;
-    height: 32px;
-    font-size: 14px;
-  }
+.dayNumberSun .dayNumber { color: var(--color-danger); }
+.dayNumberSat .dayNumber { color: var(--color-primary); }
+
+.dayNumberOther .dayNumber {
+  color: var(--color-text-tertiary);
+  opacity: 0.45;
 }
 
-.dayCell:first-child .dayNumber { color: var(--color-danger); }
-.dayCell:nth-child(7n+1) .dayNumber { color: var(--color-danger); }
-.dayCell:nth-child(7n) .dayNumber { color: var(--color-primary); }
-
-.dayCellOther .dayNumber { color: var(--color-text-tertiary) !important; }
-
-.dayToday .dayNumber {
+.dayNumberToday .dayNumber {
   background: var(--color-primary);
-  color: #fff !important;
+  color: #fff;
+  opacity: 1;
   font-weight: 700;
 }
 
-.daySelected .dayNumber {
+.dayNumberSelected .dayNumber {
   background: var(--color-text);
-  color: #fff !important;
+  color: #fff;
+  opacity: 1;
   font-weight: 600;
 }
 
-.dayToday.daySelected .dayNumber {
+.dayNumberToday.dayNumberSelected .dayNumber {
   background: var(--color-primary);
-  color: #fff !important;
-  box-shadow: 0 0 0 3px var(--color-primary-bg);
+  color: #fff;
+  opacity: 1;
+  box-shadow: 0 0 0 2px var(--color-primary-glow);
 }
 
-/* Event Dots */
-.eventDots {
+/* 주 단위 일정 막대 레인 */
+.weekBars {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: var(--cal-bar-h);
+  row-gap: var(--cal-bar-gap);
+  margin-top: 2px;
+}
+
+.eventBar {
   display: flex;
+  align-items: center;
   gap: 3px;
-  margin-top: 3px;
-  justify-content: center;
-  flex-wrap: wrap;
-  max-width: 36px;
+  height: var(--cal-bar-h);
+  min-width: 0;
+  margin: 0 var(--cal-bar-margin-x);
+  padding: 0 var(--cal-bar-pad-x);
+  border-radius: 4px;
+  font-size: var(--cal-bar-font);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
-.eventDot {
-  width: 5px;
-  height: 5px;
-  border-radius: var(--radius-full);
+.eventBarContLeft {
+  margin-left: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.eventBarContRight {
+  margin-right: 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.eventBarOther {
+  opacity: 0.45;
+}
+
+.eventBarTime {
   flex-shrink: 0;
+  font-size: 0.9em;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.88;
+}
+
+.eventBarTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 넘침 표시 (+N) */
+.weekOverflowRow {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin-top: 2px;
+}
+
+.moreBadge {
+  display: block;
+  min-width: 0;
+  padding: 0 3px;
+  font-size: var(--cal-more-font);
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--color-text-secondary);
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 768px) {
+  .calendarContainer {
+    --cal-week-min-h: 98px;
+    --cal-bar-h: 18px;
+    --cal-bar-gap: 2px;
+    --cal-bar-font: 11px;
+    --cal-bar-pad-x: 4px;
+    --cal-bar-margin-x: 2px;
+    --cal-num-size: 24px;
+    --cal-num-font: 12.5px;
+    --cal-more-font: 10.5px;
+  }
+
+  .calendarGrid[data-weeks='6'] {
+    --cal-week-min-h: 94px;
+  }
+
+  .weekContent {
+    padding: 4px 0 4px;
+  }
+
+  .weekBars {
+    margin-top: 3px;
+  }
+
+  .moreBadge {
+    text-align: left;
+    padding: 0 5px;
+  }
+}
+
+@media (min-width: 1200px) {
+  .calendarContainer {
+    --cal-week-min-h: 126px;
+    --cal-bar-h: 20px;
+    --cal-bar-gap: 3px;
+    --cal-bar-font: 11.5px;
+    --cal-bar-pad-x: 6px;
+    --cal-bar-margin-x: 3px;
+    --cal-num-size: 26px;
+    --cal-num-font: 13px;
+    --cal-more-font: 11px;
+  }
+
+  .calendarGrid[data-weeks='6'] {
+    --cal-week-min-h: 116px;
+  }
+
+  .weekContent {
+    padding: 5px 0 5px;
+  }
 }
 
 /* ============================================================
@@ -720,7 +883,7 @@
 
 @media (max-width: 320px) {
   .pageHeader {
-    padding: 12px 12px 0;
+    padding: 12px 10px 0;
   }
 
   .pageTitle {
@@ -728,7 +891,34 @@
   }
 
   .main {
-    padding: 6px 8px 92px;
+    padding: 6px 4px 92px;
+  }
+
+  .calendarContainer {
+    border-radius: var(--radius);
+    --cal-week-min-h: 60px;
+    --cal-bar-h: 14px;
+    --cal-bar-gap: 1.5px;
+    --cal-bar-font: 9.5px;
+    --cal-bar-pad-x: 2px;
+    --cal-bar-margin-x: 1px;
+    --cal-num-size: 19px;
+    --cal-num-font: 11px;
+    --cal-more-font: 9.5px;
+  }
+
+  .calendarGrid[data-weeks='6'] {
+    --cal-week-min-h: 56px;
+  }
+
+  .weekDay {
+    font-size: 10.5px;
+    padding: 4px 0;
+  }
+
+  .eventBar {
+    border-radius: 3px;
+    letter-spacing: -0.04em;
   }
 
   .modal {
@@ -1261,43 +1451,56 @@
 
 /* Loading Skeleton */
 .skeleton {
+  display: flex;
+  flex-direction: column;
+}
+
+.skeletonWeek {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 1px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  min-height: var(--cal-week-min-h);
+  border-top: 1px solid var(--color-border-light);
 }
 
 .skeletonCell {
-  padding: 3px 2px 4px;
-  min-height: 46px;
+  padding: 4px 2px;
+  border-right: 1px solid var(--color-border-light);
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: 3px;
 }
 
-@media (min-width: 640px) {
-  .skeletonCell {
-    padding: 6px 2px 8px;
-    min-height: 58px;
-  }
+.skeletonCell:last-child {
+  border-right: none;
 }
 
 .skeletonCircle {
-  width: 32px;
-  height: 32px;
+  width: var(--cal-num-size);
+  height: var(--cal-num-size);
   border-radius: var(--radius-full);
   background: linear-gradient(90deg, var(--color-bg-secondary) 25%, var(--color-border-light) 50%, var(--color-bg-secondary) 75%);
   background-size: 400% 100%;
   animation: shimmer 1.5s infinite;
 }
 
-.skeletonDot {
-  width: 5px;
-  height: 5px;
-  border-radius: var(--radius-full);
-  margin-top: 4px;
+.skeletonBar,
+.skeletonBarShort {
+  height: var(--cal-bar-h);
+  border-radius: 4px;
   background: linear-gradient(90deg, var(--color-bg-secondary) 25%, var(--color-border-light) 50%, var(--color-bg-secondary) 75%);
   background-size: 400% 100%;
   animation: shimmer 1.5s infinite;
+}
+
+.skeletonBar {
+  width: 90%;
+}
+
+.skeletonBarShort {
+  width: 65%;
+  align-self: flex-start;
+  margin-left: 5%;
 }
 
 /* FAB (mobile only) */
@@ -1573,6 +1776,6 @@
 
 @media (min-width: 1200px) {
   .layout {
-    max-width: 900px;
+    max-width: 960px;
   }
 }

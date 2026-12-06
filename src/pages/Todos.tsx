@@ -250,14 +250,19 @@ export default function Todos({ user, embedded }: Props) {
 
   const openEditModal = useCallback((todo: Todo, e: React.MouseEvent) => {
     e.stopPropagation();
-    setForm(todoToForm(todo));
+    const nextForm = todoToForm(todo);
+    if (users.length > 0) {
+      const selectableIds = new Set(users.map(u => u.id));
+      nextForm.assigneeIds = nextForm.assigneeIds.filter(id => selectableIds.has(id));
+    }
+    setForm(nextForm);
     setEditingTodo(todo);
     setComments([]);
     setCommentText('');
     setShowModal(true);
     // 댓글 로드
     api.getTodoComments(todo.id).then(setComments).catch(() => {});
-  }, []);
+  }, [users]);
 
   const closeModal = useCallback(() => {
     setShowModal(false);

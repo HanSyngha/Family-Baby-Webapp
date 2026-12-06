@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
 import { reconcilePeanutReferences } from './peanut-sync.js';
+import { ADMIN_USER_IDS } from './admins.js';
 
 const DATA_DIR = path.resolve('data');
 const DB_PATH = path.join(DATA_DIR, 'peanut-family.db');
@@ -909,6 +910,15 @@ if (unhashed.length > 0) {
   console.log(`Backfilled hash for ${unhashed.length} existing files`);
 }
 
+// 안전장치: 관리자 목록(ADMIN_USER_IDS) 외 계정에 master role이 남아 있지 않도록 시작 시 1회 정리한다.
+// Peanut World 등 다른 앱이 family users.role='master'를 참조하므로 행은 삭제하지 않고 role만 member로 내린다.
+{
+  const placeholders = ADMIN_USER_IDS.map(() => '?').join(',');
+  const result = db.prepare(`UPDATE users SET role = 'member' WHERE role = 'master' AND id NOT IN (${placeholders})`)
+    .run(...ADMIN_USER_IDS);
+  console.log(`[DB] Admin role check: updated=${result.changes} (admins=[${ADMIN_USER_IDS.join(',')}])`);
+}
+
 // ============================================================
 // 땅콩땅콩땅콩콩땅 DB (old app) — 볼륨 마운트 시 연결
 // ============================================================
@@ -983,14 +993,15 @@ function syncFromPeanut() {
     const userCache = new Map<number, number | null>();
     function mapUser(peanutUserId: number): number | null {
       if (userCache.has(peanutUserId)) return userCache.get(peanutUserId)!;
-      const pUser = peanutDb!.prepare('SELECT provider, providerId, name, profileImage, role FROM users WHERE id = ?').get(peanutUserId) as { provider: string; providerId: string; name: string; profileImage: string | null; role: string } | undefined;
+      const pUser = peanutDb!.prepare('SELECT provider, providerId, name, profileImage FROM users WHERE id = ?').get(peanutUserId) as { provider: string; providerId: string; name: string; profileImage: string | null } | undefined;
       if (!pUser) { userCache.set(peanutUserId, null); return null; }
       let ourUser = db.prepare('SELECT id FROM users WHERE provider = ? AND providerId = ?').get(pUser.provider, pUser.providerId) as { id: number } | undefined;
       if (!ourUser) {
-        // P2에 유저 자동 생성
-        const result = db.prepare('INSERT INTO users (provider, providerId, name, profileImage, role) VALUES (?, ?, ?, ?, ?)').run(pUser.provider, pUser.providerId, pUser.name, pUser.profileImage, pUser.role);
+        // 업로더 표시(이름·프사)용 계정만 생성하며 relatives의 role은 복사하지 않고 항상 member로 둔다.
+        // 접근 권한은 ADMIN_USER_IDS로 별도 차단되어 이 계정은 땅콩패밀리에 로그인할 수 없다.
+        const result = db.prepare("INSERT INTO users (provider, providerId, name, profileImage, role) VALUES (?, ?, ?, ?, 'member')").run(pUser.provider, pUser.providerId, pUser.name, pUser.profileImage);
         ourUser = { id: result.lastInsertRowid as number };
-        console.log(`[Sync] Auto-created user: ${pUser.name} (${pUser.provider})`);
+        console.log(`[Sync] Auto-created uploader-only user (member): ${pUser.name} (${pUser.provider})`);
       }
       userCache.set(peanutUserId, ourUser.id);
       return ourUser.id;

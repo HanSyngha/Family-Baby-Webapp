@@ -1,8 +1,26 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import db from '../db.js';
 import { authenticate } from '../auth.js';
+import { isAdminUserId } from '../admins.js';
 import { chatCompletion, polishCompletionNote, polishText, nowKSTString } from '../llm-client.js';
 import { sendPushToOthers, getUserName } from '../push.js';
+
+function parseAdminAssigneeIds(raw: unknown): { ids: number[] } | { invalid: unknown[] } {
+  if (raw === undefined || raw === null) return { ids: [] };
+  if (!Array.isArray(raw)) return { invalid: [raw] };
+  const ids: number[] = [];
+  const invalid: unknown[] = [];
+  for (const item of raw) {
+    const num = typeof item === 'number' ? item : Number(item);
+    if (!isAdminUserId(num)) {
+      invalid.push(item);
+    } else if (!ids.includes(num)) {
+      ids.push(num);
+    }
+  }
+  if (invalid.length > 0) return { invalid };
+  return { ids };
+}
 
 interface TodoRow {
   id: number;
@@ -302,10 +320,16 @@ export function registerTodoRoutes(app: FastifyInstance) {
   });
 
   // 할일 생성
-  app.post('/api/todos', { preHandler: authenticate }, async (request) => {
+  app.post('/api/todos', { preHandler: authenticate }, async (request, reply) => {
     const userId = (request as any).user.userId;
     const body = request.body as any;
     const { title, description, parentId, priority, dueDate, topicName, isPrivate, sortOrder, assigneeIds } = body;
+
+    const parsedAssignees = parseAdminAssigneeIds(assigneeIds);
+    if ('invalid' in parsedAssignees) {
+      console.warn(`[Todo] Rejected non-admin assigneeIds=${JSON.stringify(parsedAssignees.invalid)} by userId=${userId}`);
+      return reply.code(400).send({ error: '관리자만 담당자로 지정할 수 있어요' });
+    }
 
     const result = db.prepare(`
       INSERT INTO todos (creatorId, parentId, title, description, priority, dueDate, topicName, isPrivate, sortOrder)
@@ -324,9 +348,9 @@ export function registerTodoRoutes(app: FastifyInstance) {
 
     const todoId = result.lastInsertRowid as number;
 
-    if (assigneeIds?.length) {
+    if (parsedAssignees.ids.length) {
       const ins = db.prepare('INSERT OR IGNORE INTO todo_assignees (todoId, userId) VALUES (?, ?)');
-      for (const aid of assigneeIds) ins.run(todoId, aid);
+      for (const aid of parsedAssignees.ids) ins.run(todoId, aid);
     }
 
     console.log(`[Todo] Created: "${title}" by userId=${userId}`);
@@ -363,6 +387,16 @@ export function registerTodoRoutes(app: FastifyInstance) {
       return reply.code(403).send({ error: 'Private todo' });
     }
 
+    let validatedAssigneeIds: number[] | undefined;
+    if (body.assigneeIds !== undefined) {
+      const parsedAssignees = parseAdminAssigneeIds(body.assigneeIds);
+      if ('invalid' in parsedAssignees) {
+        console.warn(`[Todo] Rejected non-admin assigneeIds=${JSON.stringify(parsedAssignees.invalid)} on todo=${todoId} by userId=${userId}`);
+        return reply.code(400).send({ error: '관리자만 담당자로 지정할 수 있어요' });
+      }
+      validatedAssigneeIds = parsedAssignees.ids;
+    }
+
     const fields: string[] = [];
     const values: any[] = [];
     const oldStatus = existing.status;
@@ -390,10 +424,10 @@ export function registerTodoRoutes(app: FastifyInstance) {
     }
 
     // 담당자 갱신
-    if (body.assigneeIds !== undefined) {
+    if (validatedAssigneeIds !== undefined) {
       db.prepare('DELETE FROM todo_assignees WHERE todoId = ?').run(todoId);
       const ins = db.prepare('INSERT OR IGNORE INTO todo_assignees (todoId, userId) VALUES (?, ?)');
-      for (const aid of body.assigneeIds) ins.run(todoId, aid);
+      for (const aid of validatedAssigneeIds) ins.run(todoId, aid);
     }
 
     console.log(`[Todo] Updated: id=${todoId}${newStatus && newStatus !== oldStatus ? ` status: ${oldStatus}→${newStatus}` : ''}`);

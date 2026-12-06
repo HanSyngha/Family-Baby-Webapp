@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import db from '../db.js';
 import { authenticate } from '../auth.js';
+import { ADMIN_USER_IDS } from '../admins.js';
 import { sendPushToOthers, getUserName } from '../push.js';
 import { triggerPrediction } from '../baby-predictor.js';
 import { chatCompletion, nowKSTString } from '../llm-client.js';
@@ -1297,8 +1298,9 @@ export function checkVaccinationTodos() {
           ).run(todoTitle, `예방접종: ${vacc.description} (${vacc.ageLabel})`, dueDate);
           const todoId = result.lastInsertRowid as number;
 
-          // Assign to all active users
-          const users = db.prepare('SELECT id FROM users WHERE banned = 0').all() as { id: number }[];
+          // 관리자 2명에게만 자동 배정 (동기화로 생성된 친척 계정 제외)
+          const placeholders = ADMIN_USER_IDS.map(() => '?').join(',');
+          const users = db.prepare(`SELECT id FROM users WHERE banned = 0 AND id IN (${placeholders})`).all(...ADMIN_USER_IDS) as { id: number }[];
           for (const u of users) {
             try { db.prepare('INSERT INTO todo_assignees (todoId, userId) VALUES (?, ?)').run(todoId, u.id); } catch {}
           }

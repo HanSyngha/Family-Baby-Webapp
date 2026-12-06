@@ -9,13 +9,13 @@
  */
 import db from './db.js';
 import { sendPushToUser } from './push.js';
+import { ADMIN_USER_IDS, isAdminUserId } from './admins.js';
 
-// 이민 탭을 볼 수 있는 계정: 1 = 한승하, 3 = 황하람 (2026-10-06 DB 확인).
-// role='master'로 판단하지 않는다 — master는 이름으로 부여돼 같은 이름의 새 계정도 master가 된다.
-export const IMMIGRATION_USER_IDS = [1, 3];
+// 이민 탭을 볼 수 있는 계정: server/admins.ts의 고정 관리자 목록을 그대로 재사용한다.
+export const IMMIGRATION_USER_IDS: readonly number[] = ADMIN_USER_IDS;
 
 export function canUseImmigration(userId: number | undefined): boolean {
-  return !!userId && IMMIGRATION_USER_IDS.includes(userId);
+  return isAdminUserId(userId);
 }
 
 const REMIND_AFTER_MIN = 240;

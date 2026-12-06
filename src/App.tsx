@@ -90,8 +90,8 @@ export default function App() {
       <ToastHost />
       {user && <UpdateBanner />}
       <Routes>
-        <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
-        <Route path="/*" element={user ? <AppShell user={user} onLogout={logout} /> : <Navigate to="/login" replace />} />
+        <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login denied={authError === 'denied'} />} />
+        <Route path="/*" element={user ? <AppShell user={user} onLogout={logout} /> : <Navigate to={authError === 'denied' ? '/login?denied=1' : '/login'} replace />} />
       </Routes>
     </>
   );

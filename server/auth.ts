@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import db from './db.js';
+import { isAdminUserId } from './admins.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret';
 // 토큰 발급 앱 식별(aud). relatives(peanut-share)와 같은 호스트(포트만 다름)라 쿠키 저장소를
@@ -44,6 +45,14 @@ function getTokenCookieName(request: FastifyRequest): string {
   return mode === 'pwa' ? 'fpauth' : 'fauth';
 }
 
+// 땅콩패밀리 전용 쿠키만 정리한다. 상대 앱(땅콩땅콩: auth/pauth/token/app_mode 등) 쿠키는 건드리지 않는다.
+function clearFamilyAuthCookies(reply: FastifyReply) {
+  return reply
+    .clearCookie('fauth', { path: '/' })
+    .clearCookie('fpauth', { path: '/' })
+    .clearCookie(REFRESH_COOKIE, { path: '/' });
+}
+
 // JWT 검증
 // 네이티브 앱(WebView 바깥 백그라운드)은 쿠키를 못 쓰므로 Authorization: Bearer 도 허용.
 // Bearer 경로에서는 쿠키를 건드리지 않는다(웹 세션 회귀 방지).
@@ -62,6 +71,22 @@ export function authenticate(request: FastifyRequest, reply: FastifyReply, done:
   }
   try {
     const payload = jwt.verify(token, JWT_SECRET, { audience: JWT_AUDIENCE }) as JwtPayload;
+    if (!isAdminUserId(payload.userId)) {
+      logAuth('DENIED', request, {
+        userId: payload.userId,
+        cookie: bearer ? 'bearer' : cookieName,
+        url: request.url,
+        reason: 'not_admin_token',
+      });
+      revokeNonAdminRefreshToken(request.cookies?.[REFRESH_COOKIE]);
+      if (request.url.startsWith('/api/auth/device')) {
+        db.prepare("UPDATE device_sessions SET revokedAt = datetime('now', '+9 hours') WHERE userId = ? AND revokedAt IS NULL")
+          .run(payload.userId);
+      }
+      if (bearer) reply.code(403).send({ error: 'NotAllowed' });
+      else clearFamilyAuthCookies(reply).code(403).send({ error: 'NotAllowed' });
+      return;
+    }
     const user = db.prepare('SELECT id, name, banned FROM users WHERE id = ?').get(payload.userId) as any;
     if (user?.banned) {
       logAuth('BANNED', request, { userId: payload.userId });
@@ -95,23 +120,55 @@ function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-function upsertUser(provider: string, providerId: string, name: string, profileImage: string | null) {
+// OAuth 콜백 공통 로그인 관문 (카카오·네이버 등 모든 공급자 공통).
+// 이미 users에 있고 ADMIN_USER_IDS에 포함된 계정만 로그인을 허용한다.
+// 그 외 계정(처음 보는 계정, 기존 member, 땅콩땅콩 동기화 계정)은 users에 추가하지 않고
+// 세션·쿠키도 발급하지 않은 채 /login?denied=1로 보낸다.
+function completeOAuthLogin(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  provider: string,
+  providerId: string,
+  name: string,
+  profileImage: string | null,
+) {
   // 카카오 등은 profile_image_url을 http://로 주는데 HTTPS 사이트에선 mixed-content로 차단됨 → https로 승격
   if (profileImage && profileImage.startsWith('http://')) profileImage = 'https://' + profileImage.slice(7);
-  const existing = db.prepare('SELECT id, role FROM users WHERE provider = ? AND providerId = ?').get(provider, providerId) as any;
 
-  if (existing) {
-    const MASTER_NAMES = ['황하람', '한승하'];
-    const updatedRole = MASTER_NAMES.includes(name) ? 'master' : existing.role;
-    db.prepare('UPDATE users SET name = ?, profileImage = ?, role = ? WHERE id = ?').run(name, profileImage, updatedRole, existing.id);
-    return { id: existing.id, role: updatedRole };
+  const existing = db.prepare('SELECT id FROM users WHERE provider = ? AND providerId = ?')
+    .get(provider, providerId) as { id: number } | undefined;
+
+  if (!existing || !isAdminUserId(existing.id)) {
+    logAuth('DENIED', request, {
+      provider,
+      providerId,
+      userId: existing?.id ?? null,
+      name,
+      reason: existing ? 'not_admin' : 'unknown_user',
+    });
+    return reply
+      .clearCookie('fapp_mode', { path: '/' })
+      .redirect('/login?denied=1');
   }
 
-  const MASTER_NAMES = ['황하람', '한승하'];
-  const role = MASTER_NAMES.includes(name) ? 'master' : 'member';
+  // master 권한은 이름 기반이 아니라 ADMIN_USER_IDS에 속한 계정에만 부여한다.
+  const role = 'master';
+  db.prepare('UPDATE users SET name = ?, profileImage = ?, role = ? WHERE id = ?')
+    .run(name, profileImage, role, existing.id);
 
-  const result = db.prepare('INSERT INTO users (provider, providerId, name, profileImage, role) VALUES (?, ?, ?, ?, ?)').run(provider, providerId, name, profileImage, role);
-  return { id: result.lastInsertRowid as number, role };
+  const token = generateToken(existing.id, role);
+  const refreshToken = createRefreshSession(existing.id, `web:${request.headers['user-agent'] || 'unknown'}`);
+  const cookieName = getCallbackCookieName(request);
+  const secure = BASE_URL.startsWith('https');
+
+  logAuth('LOGIN', request, { provider, userId: existing.id, name, cookie: cookieName });
+
+  revokeRefreshToken(request.cookies?.[REFRESH_COOKIE]);
+  return clearFamilyAuthCookies(reply)
+    .setCookie(cookieName, token, ACCESS_COOKIE_OPTS(secure))
+    .setCookie(REFRESH_COOKIE, refreshToken, REFRESH_COOKIE_OPTS(secure))
+    .clearCookie('fapp_mode', { path: '/' })
+    .redirect('/');
 }
 
 // OAuth 콜백에서 쿠키 이름 결정 (fapp_mode 쿠키로 판별). 'app_mode'는 relatives와 이름이 겹쳐
@@ -142,6 +199,17 @@ function revokeRefreshToken(refreshToken?: string) {
     .run(tokenHash);
 }
 
+function revokeNonAdminRefreshToken(refreshToken?: string) {
+  if (!refreshToken) return;
+  const tokenHash = hashToken(refreshToken);
+  const session = db.prepare('SELECT id, userId, revokedAt FROM device_sessions WHERE tokenHash = ?')
+    .get(tokenHash) as { id: number; userId: number; revokedAt: string | null } | undefined;
+  if (session && !session.revokedAt && !isAdminUserId(session.userId)) {
+    db.prepare("UPDATE device_sessions SET revokedAt = datetime('now', '+9 hours') WHERE id = ? AND revokedAt IS NULL")
+      .run(session.id);
+  }
+}
+
 function createRefreshSession(userId: number, deviceName: string | null) {
   const refreshToken = generateRefreshToken();
   const tokenHash = hashToken(refreshToken);
@@ -150,10 +218,24 @@ function createRefreshSession(userId: number, deviceName: string | null) {
   return refreshToken;
 }
 
-function refreshAccessToken(refreshToken: string, request: FastifyRequest) {
+function refreshAccessToken(refreshToken: string, request: FastifyRequest): string | 'rate-limited' | 'not-allowed' | null {
   const tokenHash = hashToken(refreshToken);
   const session = db.prepare('SELECT id, userId, revokedAt FROM device_sessions WHERE tokenHash = ?').get(tokenHash) as any;
-  if (!session || session.revokedAt) {
+  if (!session) {
+    logAuth('REFRESH_INVALID', request, {});
+    return null;
+  }
+
+  if (!isAdminUserId(session.userId)) {
+    if (!session.revokedAt) {
+      db.prepare("UPDATE device_sessions SET revokedAt = datetime('now', '+9 hours') WHERE id = ? AND revokedAt IS NULL")
+        .run(session.id);
+    }
+    logAuth('DENIED', request, { userId: session.userId, sessionId: session.id, reason: 'refresh_not_admin' });
+    return 'not-allowed';
+  }
+
+  if (session.revokedAt) {
     logAuth('REFRESH_INVALID', request, {});
     return null;
   }
@@ -171,7 +253,7 @@ function refreshAccessToken(refreshToken: string, request: FastifyRequest) {
   const user = db.prepare('SELECT id, role, banned FROM users WHERE id = ?').get(session.userId) as any;
   if (!user || user.banned) return null;
   db.prepare("UPDATE device_sessions SET lastUsedAt = datetime('now', '+9 hours') WHERE id = ?").run(session.id);
-  return generateToken(user.id, user.role);
+  return generateToken(user.id, 'master');
 }
 
 export function registerAuthRoutes(app: FastifyInstance) {
@@ -215,23 +297,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
       const name = userData.kakao_account?.profile?.nickname || '사용자';
       const profileImage = userData.kakao_account?.profile?.profile_image_url || null;
 
-      const user = upsertUser('kakao', String(userData.id), name, profileImage);
-      const token = generateToken(user.id, user.role);
-      const refreshToken = createRefreshSession(user.id, `web:${request.headers['user-agent'] || 'unknown'}`);
-      const cookieName = getCallbackCookieName(request);
-      const secure = BASE_URL.startsWith('https');
-
-      logAuth('LOGIN', request, { provider: 'kakao', userId: user.id, name, cookie: cookieName });
-
-      revokeRefreshToken(request.cookies?.[REFRESH_COOKIE]);
-      reply
-        .clearCookie('fauth', { path: '/' })
-        .clearCookie('fpauth', { path: '/' })
-        .clearCookie(REFRESH_COOKIE, { path: '/' })
-        .setCookie(cookieName, token, ACCESS_COOKIE_OPTS(secure))
-        .setCookie(REFRESH_COOKIE, refreshToken, REFRESH_COOKIE_OPTS(secure))
-        .clearCookie('fapp_mode', { path: '/' })
-        .redirect('/');
+      return completeOAuthLogin(request, reply, 'kakao', String(userData.id), name, profileImage);
     } catch (err) {
       request.log.error(err, 'Kakao OAuth failed');
       reply.redirect('/login?error=oauth_failed');
@@ -269,11 +335,13 @@ export function registerAuthRoutes(app: FastifyInstance) {
     const refreshToken = request.cookies?.[REFRESH_COOKIE];
     if (!refreshToken) return reply.code(401).send({ error: 'No refresh token' });
     const accessToken = refreshAccessToken(refreshToken, request);
+    if (accessToken === 'not-allowed') {
+      return clearFamilyAuthCookies(reply)
+        .code(403)
+        .send({ error: 'NotAllowed' });
+    }
     if (!accessToken) {
-      return reply
-        .clearCookie('fauth', { path: '/' })
-        .clearCookie('fpauth', { path: '/' })
-        .clearCookie(REFRESH_COOKIE, { path: '/' })
+      return clearFamilyAuthCookies(reply)
         .code(401)
         .send({ error: 'Invalid refresh token' });
     }
@@ -295,9 +363,15 @@ export function registerAuthRoutes(app: FastifyInstance) {
   // 기기 등록: 쿠키 세션으로 인증된 사용자가 호출 → refresh token 평문 1회 반환.
   // (WebView 로그인 직후 네이티브가 받아 보안 저장소에 저장)
   app.post('/api/auth/device', { preHandler: authenticate, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request, reply) => {
-    const { userId, role } = (request as any).user;
-    // 백업은 master 전용 → 기기 토큰 발급도 서버에서 master로 강제(클라 가드만으론 부족, WebView 브리지 노출 대비).
-    if (role !== 'master') return reply.code(403).send({ error: 'master only' });
+    const { userId } = (request as any).user;
+    // 관리자 고정 목록 외 계정은 발급을 거부하고 해당 기기 세션을 폐기한다.
+    if (!isAdminUserId(userId)) {
+      revokeNonAdminRefreshToken(request.cookies?.[REFRESH_COOKIE]);
+      db.prepare("UPDATE device_sessions SET revokedAt = datetime('now', '+9 hours') WHERE userId = ? AND revokedAt IS NULL")
+        .run(userId);
+      logAuth('DENIED', request, { userId, reason: 'device_not_admin' });
+      return reply.code(403).send({ error: 'NotAllowed' });
+    }
     const { deviceName } = (request.body as { deviceName?: string }) || {};
     const refreshToken = createRefreshSession(userId, deviceName || null);
     logAuth('DEVICE_REGISTERED', request, { userId, deviceName: deviceName?.slice(0, 80) });
@@ -311,6 +385,7 @@ export function registerAuthRoutes(app: FastifyInstance) {
     const { refreshToken } = (request.body as { refreshToken?: string }) || {};
     if (!refreshToken) return reply.code(400).send({ error: 'No refresh token' });
     const accessToken = refreshAccessToken(refreshToken, request);
+    if (accessToken === 'not-allowed') return reply.code(403).send({ error: 'NotAllowed' });
     if (!accessToken) return reply.code(401).send({ error: 'Invalid refresh token' });
     if (accessToken === 'rate-limited') return reply.code(429).send({ error: 'Too many token refreshes' });
     return reply.send({ accessToken, expiresIn: ACCESS_TOKEN_TTL_SEC });

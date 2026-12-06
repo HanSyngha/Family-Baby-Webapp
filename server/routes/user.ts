@@ -1,13 +1,15 @@
 import type { FastifyInstance } from 'fastify';
 import { authenticate } from '../auth.js';
+import { ADMIN_USER_IDS, isAdminUserId } from '../admins.js';
 import db from '../db.js';
 
 export function registerUserRoutes(app: FastifyInstance) {
-  // 전체 사용자 목록 + 활동 통계 (master만)
+  // 지정 가능한 사용자 목록 (일정 참여자·할 일 담당자용 — 관리자 고정 목록만 반환)
   app.get('/api/users', { preHandler: authenticate }, async (request, reply) => {
-    const { role } = (request as any).user;
-    if (role !== 'master') return reply.code(403).send({ error: 'Forbidden' });
+    const { userId } = (request as any).user;
+    if (!isAdminUserId(userId)) return reply.code(403).send({ error: 'Forbidden' });
 
+    const placeholders = ADMIN_USER_IDS.map(() => '?').join(',');
     const users = db.prepare(`
       SELECT u.id, u.name, u.profileImage, u.role, u.provider, u.createdAt, u.banned,
         (SELECT COUNT(*) FROM media WHERE uploaderId = u.id) as uploadCount,
@@ -16,8 +18,9 @@ export function registerUserRoutes(app: FastifyInstance) {
         (SELECT COUNT(*) FROM likes WHERE userId = u.id) as likeCount,
         (SELECT COUNT(*) FROM comments WHERE userId = u.id) as commentCount
       FROM users u
+      WHERE u.id IN (${placeholders})
       ORDER BY u.createdAt ASC
-    `).all();
+    `).all(...ADMIN_USER_IDS);
 
     return users;
   });

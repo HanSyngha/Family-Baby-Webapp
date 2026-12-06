@@ -1,12 +1,30 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import db from '../db.js';
 import { authenticate } from '../auth.js';
+import { isAdminUserId } from '../admins.js';
 import {
   expandRecurrence,
   formatDateTime,
   notifyCalendarEventChange,
   validateRecurrenceInput,
 } from '../calendar-notify.js';
+
+function parseAdminParticipantIds(raw: unknown): { ids: number[] } | { invalid: unknown[] } {
+  if (raw === undefined || raw === null) return { ids: [] };
+  if (!Array.isArray(raw)) return { invalid: [raw] };
+  const ids: number[] = [];
+  const invalid: unknown[] = [];
+  for (const item of raw) {
+    const num = typeof item === 'number' ? item : Number(item);
+    if (!isAdminUserId(num)) {
+      invalid.push(item);
+    } else if (!ids.includes(num)) {
+      ids.push(num);
+    }
+  }
+  if (invalid.length > 0) return { invalid };
+  return { ids };
+}
 
 interface EventRow {
   id: number;
@@ -171,6 +189,12 @@ export function registerCalendarRoutes(app: FastifyInstance) {
       if (recError) return reply.code(400).send({ error: recError });
     }
 
+    const parsedParticipants = parseAdminParticipantIds(participantIds);
+    if ('invalid' in parsedParticipants) {
+      console.warn(`[Calendar] Rejected non-admin participantIds=${JSON.stringify(parsedParticipants.invalid)} by userId=${userId}`);
+      return reply.code(400).send({ error: '관리자만 참여자로 지정할 수 있어요' });
+    }
+
     const result = db.prepare(`
       INSERT INTO calendar_events (creatorId, title, description, startAt, endAt, allDay, color, location, isPrivate)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -180,11 +204,11 @@ export function registerCalendarRoutes(app: FastifyInstance) {
 
     // 참여자
     const savedParticipantIds: number[] = [];
-    if (participantIds?.length) {
+    if (parsedParticipants.ids.length) {
       const insertParticipant = db.prepare('INSERT OR IGNORE INTO calendar_participants (eventId, userId) VALUES (?, ?)');
-      for (const pid of participantIds) {
+      for (const pid of parsedParticipants.ids) {
         insertParticipant.run(eventId, pid);
-        savedParticipantIds.push(Number(pid));
+        savedParticipantIds.push(pid);
       }
     }
 
@@ -257,6 +281,16 @@ export function registerCalendarRoutes(app: FastifyInstance) {
       if (recError) return reply.code(400).send({ error: recError });
     }
 
+    let validatedParticipantIds: number[] | undefined;
+    if (body.participantIds !== undefined) {
+      const parsedParticipants = parseAdminParticipantIds(body.participantIds);
+      if ('invalid' in parsedParticipants) {
+        console.warn(`[Calendar] Rejected non-admin participantIds=${JSON.stringify(parsedParticipants.invalid)} on event=${eventId} by userId=${userId}`);
+        return reply.code(400).send({ error: '관리자만 참여자로 지정할 수 있어요' });
+      }
+      validatedParticipantIds = parsedParticipants.ids;
+    }
+
     const fields: string[] = [];
     const values: any[] = [];
 
@@ -272,10 +306,10 @@ export function registerCalendarRoutes(app: FastifyInstance) {
     }
 
     // 참여자 갱신
-    if (body.participantIds !== undefined) {
+    if (validatedParticipantIds !== undefined) {
       db.prepare('DELETE FROM calendar_participants WHERE eventId = ?').run(eventId);
       const ins = db.prepare('INSERT OR IGNORE INTO calendar_participants (eventId, userId) VALUES (?, ?)');
-      for (const pid of body.participantIds) ins.run(eventId, pid);
+      for (const pid of validatedParticipantIds) ins.run(eventId, pid);
     }
 
     // 반복 규칙 갱신

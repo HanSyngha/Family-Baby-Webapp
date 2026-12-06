@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { api, ApiError, type User } from '../api';
 import { clearBackupAuth, syncBackupAuth } from '../lib/backup';
 
-export type AuthErrorKind = 'offline' | 'banned' | null;
+export type AuthErrorKind = 'offline' | 'banned' | 'denied' | null;
 
 const RETRY_DELAYS_MS = [2000, 4000, 8000, 15000, 30000];
 
@@ -38,6 +38,12 @@ export function useAuth() {
       if (err instanceof ApiError && err.status === 403 && err.message === 'Banned') {
         setUser(null);
         setAuthError('banned');
+        clearBackupAuth();
+        return true;
+      }
+      if (err instanceof ApiError && err.status === 403 && err.message === 'NotAllowed') {
+        setUser(null);
+        setAuthError('denied');
         clearBackupAuth();
         return true;
       }
