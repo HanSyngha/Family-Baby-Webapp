@@ -10,11 +10,13 @@ let refreshPromise: Promise<RefreshResult> | null = null;
 export class ApiError extends Error {
   status: number;
   code?: string;
-  constructor(message: string, status: number, code?: string) {
+  data?: any;
+  constructor(message: string, status: number, code?: string, data?: any) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.data = data;
   }
 }
 
@@ -78,7 +80,7 @@ async function request<T>(url: string, options?: RequestInit & { skipAuthRedirec
         window.location.href = '/login?denied=1';
       }
     }
-    throw new ApiError(data.error || res.statusText || `HTTP ${res.status}`, res.status, data.code);
+    throw new ApiError(data.error || res.statusText || `HTTP ${res.status}`, res.status, data.code, data);
   }
   return res.json();
 }
@@ -93,6 +95,7 @@ export interface User {
   profileImage: string | null;
   role: string;
   createdAt: string;
+  notesEnabled?: boolean;
 }
 
 export interface MediaItem {
@@ -129,6 +132,35 @@ export interface MediaItem {
   livePhotoGroup?: string | null;
   placeId?: number | null;
   place?: string | null;
+  hasNote?: boolean;
+}
+
+export interface NoteAuthor {
+  id: number;
+  name: string;
+}
+
+export interface NoteInfo {
+  text: string | null;
+  updatedBy?: NoteAuthor | null;
+  updatedAt?: string | null;
+  unavailable?: boolean;
+}
+
+export interface NoteRevision {
+  id: number;
+  text: string;
+  editedBy: NoteAuthor;
+  editedAt: string;
+}
+
+export interface TodayNoteSummary {
+  date: string;
+  text: string | null;
+  updatedBy: NoteAuthor | null;
+  updatedAt: string | null;
+  photoTotal: number;
+  photoNoted: number;
 }
 
 export interface TripPlace {
@@ -575,6 +607,7 @@ export interface HomeSummary {
     activeCount: number;
     overdueCount: number;
   };
+  todayNote?: TodayNoteSummary;
 }
 
 export interface LlmConfig {
@@ -1229,6 +1262,30 @@ export const api = {
     if (w) q.set('w', String(w));
     return `${BASE}/media/${id}/thumb?${q}`;
   },
+  // 한 줄 기록 (관리자 전용)
+  getMediaNote: (mediaId: number) => request<NoteInfo>(`/notes/media/${mediaId}`),
+  saveMediaNote: (mediaId: number, text: string, baseUpdatedAt?: string | null) =>
+    request<NoteInfo>(`/notes/media/${mediaId}`, {
+      method: 'PUT',
+      body: JSON.stringify(baseUpdatedAt === undefined ? { text } : { text, baseUpdatedAt }),
+    }),
+  getDayNote: (date: string) => request<NoteInfo>(`/notes/day/${encodeURIComponent(date)}`),
+  saveDayNote: (date: string, text: string, baseUpdatedAt?: string | null) =>
+    request<NoteInfo>(`/notes/day/${encodeURIComponent(date)}`, {
+      method: 'PUT',
+      body: JSON.stringify(baseUpdatedAt === undefined ? { text } : { text, baseUpdatedAt }),
+    }),
+  getDayNotes: (dates: string[]) => {
+    if (dates.length === 0) return Promise.resolve({ notes: {} as Record<string, NoteInfo> });
+    return request<{ notes: Record<string, NoteInfo> }>(`/notes/days?dates=${encodeURIComponent(dates.join(','))}`);
+  },
+  getNoteHistory: (params: { kind: 'media'; id: number } | { kind: 'day'; date: string }) => {
+    const qs = new URLSearchParams({ kind: params.kind });
+    if (params.kind === 'media') qs.set('id', String(params.id));
+    else qs.set('date', params.date);
+    return request<{ items: NoteRevision[] }>(`/notes/history?${qs}`);
+  },
+
   fileUrl: (id: number, v?: string) => `${BASE}/media/${id}/file?cv=${MEDIA_CV}${v ? `&v=${v}` : ''}`,
   hlsUrl: (id: number) => `${BASE}/media/${id}/hls/playlist.m3u8`,
   downloadUrl: (id: number) => `${BASE}/media/${id}/download`,

@@ -3,8 +3,15 @@ import db from '../db.js';
 import { authenticate } from '../auth.js';
 import { checkVaccinationTodos } from './baby.js';
 import { expandRecurrence } from '../calendar-notify.js';
+import { getNotesDb, getNotedKeys, todayKstDate } from '../notes-db.js';
+import { canUserUseNotes, getFamilyShortName, mediaNoteKeyFromRow } from '../notes-access.js';
 
 function pad(n: number) { return String(n).padStart(2, '0'); }
+
+function nextDateStr(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+}
 
 function todayKST(): string {
   const d = new Date();
@@ -198,7 +205,7 @@ export function registerHomeRoutes(app: FastifyInstance) {
       SELECT COUNT(*) as cnt FROM todos WHERE status != 'done' AND dueDate IS NOT NULL AND dueDate < date('now', '+9 hours')
     `).get() as any;
 
-    return {
+    const result: Record<string, any> = {
       family,
       upcomingBirthdays,
       todayEvents,
@@ -209,5 +216,40 @@ export function registerHomeRoutes(app: FastifyInstance) {
         overdueCount: todoOverdue.cnt,
       },
     };
+
+    // 6. 관리자 전용: 오늘 한 줄 + 오늘 공유 사진 기록 현황 (비관리자 응답에는 필드 자체 없음)
+    if (canUserUseNotes((request as any).user)) {
+      const kstToday = todayKstDate();
+      const kstTomorrow = nextDateStr(kstToday);
+      const notesDb = getNotesDb();
+      let dayRow: { text: string; updatedBy: number; updatedAt: string } | undefined;
+      if (notesDb) {
+        try {
+          dayRow = notesDb.prepare('SELECT text, updatedBy, updatedAt FROM day_notes WHERE date = ?').get(kstToday) as
+            | { text: string; updatedBy: number; updatedAt: string }
+            | undefined;
+        } catch {}
+      }
+      const todayPhotos = db.prepare(
+        "SELECT id, hash FROM media WHERE visibility = 'shared' AND createdAt >= ? AND createdAt < ?",
+      ).all(kstToday, kstTomorrow) as { id: number; hash: string | null }[];
+      const photoKeys = todayPhotos.map(r => mediaNoteKeyFromRow(r));
+      const notedSet = getNotedKeys(photoKeys);
+      let photoNoted = 0;
+      for (const k of photoKeys) {
+        if (notedSet.has(k)) photoNoted++;
+      }
+
+      result.todayNote = {
+        date: kstToday,
+        text: dayRow ? dayRow.text : null,
+        updatedBy: dayRow ? { id: dayRow.updatedBy, name: getFamilyShortName(dayRow.updatedBy) } : null,
+        updatedAt: dayRow ? dayRow.updatedAt : null,
+        photoTotal: todayPhotos.length,
+        photoNoted,
+      };
+    }
+
+    return result;
   });
 }

@@ -1,11 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { authenticate } from '../auth.js';
 import db, { peanutDb } from '../db.js';
+import { attachHasNote } from '../notes-access.js';
 
 // 앨범 미디어 공통 SELECT (그리드/라이트박스가 쓰는 필드 + 좋아요/즐겨찾기 상태).
 // 바인딩 순서: liked(userId), favorited(userId).
 const MEDIA_COLS = `
-  m.id, m.uploaderId, m.filename, m.originalName, m.mimeType, m.type, m.size,
+  m.id, m.uploaderId, m.filename, m.originalName, m.mimeType, m.type, m.size, m.hash,
   m.width, m.height, m.duration, m.createdAt, m.takenAt, m.source, m.visibility, m.ownerId,
   m.lat, m.lng, m.livePhotoGroup,
   u.name as uploaderName, u.profileImage as uploaderImage,
@@ -97,6 +98,8 @@ export function registerAlbumRoutes(app: FastifyInstance) {
       WHERE ai.albumId = ? AND m.visibility = 'shared'
       ORDER BY COALESCE(m.takenAt, m.createdAt) ASC
     `).all(userId, userId, albumId).map(mapMedia);
+
+    attachHasNote(items, (request as any).user);
 
     const byPlace = places.map(p => ({ ...p, items: items.filter((it: any) => it.placeId === p.id) }));
     const unplaced = items.filter((it: any) => it.placeId == null);

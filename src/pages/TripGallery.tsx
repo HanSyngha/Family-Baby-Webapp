@@ -175,6 +175,9 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
   const handleCommentCountChange = useCallback((id: number, count: number) => {
     applyToItem(id, it => ({ ...it, commentCount: count }));
   }, []);
+  const handleNoteChange = useCallback((id: number, hasNote: boolean) => {
+    applyToItem(id, it => ({ ...it, hasNote: hasNote || undefined }));
+  }, []);
   const handleDelete = useCallback(async (id: number) => {
     await api.deleteMedia(id);
     const activeList = shuffledItems ?? ordered;
@@ -436,6 +439,7 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
           onDateChange={handleDateChange}
           onCommentCountChange={handleCommentCountChange}
           onShareDone={handleShareDone}
+          onNoteChange={handleNoteChange}
           initialSlideshow={!!shuffledItems}
         />
       )}

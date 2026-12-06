@@ -4,6 +4,7 @@ import { api, type User, type HomeSummary } from '../api';
 import styles from './Home.module.css';
 import Icon from '../components/ui/Icon';
 import BackupProgress from '../components/home/BackupProgress';
+import NoteSheet from '../components/gallery/NoteSheet';
 
 interface Props {
   user: User;
@@ -69,6 +70,7 @@ export default function Home({ user }: Props) {
   const [data, setData] = useState<HomeSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [breastActive, setBreastActive] = useState<{ side: string; startedAt: number } | null>(null);
+  const [todayNoteOpen, setTodayNoteOpen] = useState(false);
 
   // Check if breast timer is already running
   useEffect(() => {
@@ -126,8 +128,15 @@ export default function Home({ user }: Props) {
     );
   }
 
-  const { upcomingBirthdays, todayEvents, upcomingEvents, todoSummary } = data;
+  const { upcomingBirthdays, todayEvents, upcomingEvents, todoSummary, todayNote } = data;
   const babySummaries = data.babySummaries || [];
+  const showTodayNote = !!user.notesEnabled && !!todayNote;
+  const todayNoteTime = todayNote?.updatedAt
+    ? (() => {
+        const m = todayNote.updatedAt.match(/^\d{4}-(\d{2})-(\d{2})[ T](\d{2}:\d{2})/);
+        return m ? `${m[1]}/${m[2]} ${m[3]}` : todayNote.updatedAt.slice(0, 16);
+      })()
+    : '';
 
   return (
     <div className={styles.layout}>
@@ -150,6 +159,66 @@ export default function Home({ user }: Props) {
 
       {/* 원본 백업 진행률 — 맨 위. '내 사진이 진짜 서버에 있나'가 가장 먼저 나와야 할 답이다. */}
       <BackupProgress />
+
+      {/* 관리자 전용: 오늘 한 줄 카드 (홈 위쪽, 눈에 잘 띄는 위치) */}
+      {showTodayNote && todayNote && (
+        <div
+          className={`${styles.card} ${styles.todayNoteCard} ${styles.cardStagger1}`}
+          onClick={() => setTodayNoteOpen(true)}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setTodayNoteOpen(true);
+            }
+          }}
+        >
+          <div className={styles.cardHeader}>
+            <span className={styles.todayNoteIconBadge} aria-hidden="true">✎</span>
+            <span className={styles.cardTitle}>오늘 한 줄</span>
+            <span className={styles.cardArrow}>›</span>
+          </div>
+
+          {todayNote.text ? (
+            <>
+              <p className={styles.todayNoteText}>{todayNote.text}</p>
+              {todayNote.updatedBy && todayNoteTime && (
+                <div className={styles.todayNoteMeta}>
+                  마지막: {todayNote.updatedBy.name} · {todayNoteTime}
+                </div>
+              )}
+            </>
+          ) : (
+            <button
+              type="button"
+              className={styles.todayNoteCta}
+              onClick={(e) => {
+                e.stopPropagation();
+                setTodayNoteOpen(true);
+              }}
+            >
+              <span aria-hidden="true">✎</span>
+              <span>오늘 이야기 남기기</span>
+            </button>
+          )}
+
+          <div className={styles.todayNotePhotos}>
+            {todayNote.photoTotal > 0 ? (
+              <>
+                오늘 사진 {todayNote.photoTotal}장 · {todayNote.photoNoted}장 기록
+                {todayNote.photoTotal > todayNote.photoNoted && (
+                  <span className={styles.todayNoteUnnoted}>
+                    {' '}({todayNote.photoTotal - todayNote.photoNoted}장 미기록)
+                  </span>
+                )}
+              </>
+            ) : (
+              '오늘 공유된 사진이 아직 없어요'
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Baby Summaries (youngest first, always on top) */}
       {babySummaries.map((bs) => (
@@ -326,6 +395,34 @@ export default function Home({ user }: Props) {
             : <>진행 중 {todoSummary.activeCount}개{todoSummary.overdueCount > 0 && <span className={styles.todoOverdue}> · 마감 지남 {todoSummary.overdueCount}개</span>}</>}
         </div>
       </div>
+
+      {showTodayNote && todayNote && (
+        <NoteSheet
+          open={todayNoteOpen}
+          kind="day"
+          date={todayNote.date}
+          initialNote={{
+            text: todayNote.text,
+            updatedBy: todayNote.updatedBy,
+            updatedAt: todayNote.updatedAt,
+          }}
+          onClose={() => setTodayNoteOpen(false)}
+          onSaved={(saved) => {
+            setData(prev => {
+              if (!prev || !prev.todayNote) return prev;
+              return {
+                ...prev,
+                todayNote: {
+                  ...prev.todayNote,
+                  text: saved.text,
+                  updatedBy: saved.updatedBy ?? null,
+                  updatedAt: saved.updatedAt ?? null,
+                },
+              };
+            });
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -23,8 +23,10 @@ import { registerAppRoutes } from './routes/app.js';
 import { registerBackupRoutes } from './routes/backup.js';
 import { registerImmigrationRoutes } from './routes/immigration.js';
 import { registerLedgerRoutes } from './routes/ledger.js';
+import { registerMediaNoteRoutes } from './routes/media-notes.js';
 import { startHealthCheck } from './llm-health.js';
 import { startCalendarNotifyScheduler } from './calendar-notify.js';
+import { startNoteNudgeScheduler } from './notes-notify.js';
 import db from './db.js';
 
 // Node 20 기본 requestTimeout(5분)은 국제망 대용량 영상 업로드를 강제 종료시키므로 해제한다.
@@ -75,6 +77,7 @@ registerAppRoutes(app);
 registerBackupRoutes(app);
 registerImmigrationRoutes(app);
 registerLedgerRoutes(app);
+registerMediaNoteRoutes(app);
 
 // SPA 정적 파일 서빙 (production)
 const publicDir = path.resolve('dist/public');
@@ -154,6 +157,9 @@ startHealthCheck();
 
 // 캘린더 미리 알림 / 오늘·내일 요약 스케줄러 시작 (1분 주기)
 startCalendarNotifyScheduler();
+
+// 한 줄 기록 21:00 KST 밤 알림 스케줄러 시작 (1분 주기)
+startNoteNudgeScheduler();
 
 const port = parseInt(process.env.PORT || '2290');
 await app.listen({ port, host: '0.0.0.0' });

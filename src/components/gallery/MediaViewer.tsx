@@ -1,9 +1,10 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, type ReactNode } from 'react';
 import Hls from 'hls.js';
-import { api, type GalleryEvent, type MediaItem, type User } from '../../api';
+import { api, type GalleryEvent, type MediaItem, type NoteInfo, type User } from '../../api';
 import { useBackClose } from '../../hooks/useBackClose';
 import Comments from './Comments';
 import ShareSheet from './ShareSheet';
+import NoteSheet from './NoteSheet';
 import { avatarColor, avatarInitial } from './avatar';
 import Icon from '../ui/Icon';
 import { showToast } from '../ui/Toast';
@@ -29,13 +30,14 @@ interface Props {
   onDateChange: (id: number, createdAt: string) => void | Promise<void>;
   onCommentCountChange?: (id: number, count: number) => void;
   onShareDone?: (changedIds: number[]) => void | Promise<void>;
+  onNoteChange?: (id: number, hasNote: boolean) => void;
   initialSlideshow?: boolean;
   hasMore?: boolean;
   onLoadMore?: () => void;
   active?: boolean;
 }
 
-type SheetKind = null | 'comments' | 'more' | 'share';
+type SheetKind = null | 'comments' | 'more' | 'share' | 'note';
 type SwipeHintMode = null | 'intro' | 'full';
 
 interface HeartBurst {
@@ -754,12 +756,14 @@ export default function MediaViewer({
   onDateChange,
   onCommentCountChange,
   onShareDone,
+  onNoteChange,
   initialSlideshow,
   hasMore,
   onLoadMore,
   active: viewerActive = true,
 }: Props) {
   const isMaster = user.role === 'master';
+  const canNote = !!user.notesEnabled;
   const safeInitial = Math.max(0, Math.min(index, Math.max(0, items.length - 1)));
 
   const [activeIndex, setActiveIndex] = useState(safeInitial);
@@ -781,6 +785,7 @@ export default function MediaViewer({
   const [avatarErr, setAvatarErr] = useState(false);
   const [events, setEvents] = useState<GalleryEvent[]>([]);
   const [detailMap, setDetailMap] = useState<Record<number, MediaItem>>({});
+  const [noteMap, setNoteMap] = useState<Record<number, NoteInfo>>({});
   const [editingDate, setEditingDate] = useState(false);
   const [savingDate, setSavingDate] = useState(false);
   const [dateValue, setDateValue] = useState('');
@@ -824,6 +829,9 @@ export default function MediaViewer({
   const activeVideoRef = useRef<HTMLVideoElement | null>(null);
   const viewedRef = useRef<Set<number>>(new Set());
   const detailFetchingRef = useRef<Set<number>>(new Set());
+  const noteFetchingRef = useRef<Set<number>>(new Set());
+  const noteMapRef = useRef<Record<number, NoteInfo>>({});
+  noteMapRef.current = noteMap;
   const likePendingRef = useRef<Set<number>>(new Set());
   const burstSeqRef = useRef(0);
   const likeFaceSeqRef = useRef(0);
@@ -890,6 +898,7 @@ export default function MediaViewer({
       duration: rawItem.duration !== undefined ? rawItem.duration : fetched.duration,
       width: rawItem.width !== undefined ? rawItem.width : fetched.width,
       height: rawItem.height !== undefined ? rawItem.height : fetched.height,
+      hasNote: rawItem.hasNote !== undefined ? rawItem.hasNote : fetched.hasNote,
     };
   }, [rawItem, detailMap]);
 
@@ -1085,6 +1094,27 @@ export default function MediaViewer({
       .catch(() => {})
       .finally(() => { detailFetchingRef.current.delete(rawItem.id); });
   }, [rawItem, activeSheet, activeItem?.visibility, detailMap]);
+
+  // 관리자 전용: 현재 사진 및 앞뒤 1장의 한 줄 기록 미리 불러오기
+  useEffect(() => {
+    if (!canNote || !viewerActive || items.length === 0) return;
+    const indices = [effectiveIndex, effectiveIndex - 1, effectiveIndex + 1];
+    for (const idx of indices) {
+      if (idx < 0 || idx >= items.length) continue;
+      const targetId = items[idx]?.id;
+      if (!targetId) continue;
+      if (noteMapRef.current[targetId] !== undefined || noteFetchingRef.current.has(targetId)) continue;
+      noteFetchingRef.current.add(targetId);
+      api.getMediaNote(targetId)
+        .then(info => {
+          setNoteMap(prev => ({ ...prev, [targetId]: info }));
+        })
+        .catch(() => {})
+        .finally(() => {
+          noteFetchingRef.current.delete(targetId);
+        });
+    }
+  }, [canNote, viewerActive, items, effectiveIndex]);
 
   // 끝에서 3장 이내면 추가 로드
   useEffect(() => {
@@ -2098,63 +2128,92 @@ export default function MediaViewer({
 
   return (
     <div ref={rootRef} className={styles.root} data-no-tab-swipe="">
-      {/* 위쪽 바: 닫기 ✕ + 올린이/날짜 + (관리자 공유설정) */}
+      {/* 위쪽 바: 닫기 ✕ + 올린이/날짜 + (관리자 공유설정) + (관리자 한 줄 기록) */}
       <header className={`${styles.topBar} ${chromeHidden ? styles.topHidden : ''}`}>
-        <button type="button" className={styles.closeBtn} onClick={() => { dismissLikeHint(); dismissCommentHint(); onClose(); }} aria-label="닫기">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
-            <path d="M18 6 6 18M6 6l12 12" />
-          </svg>
-        </button>
+        <div className={styles.topBarRow}>
+          <button type="button" className={styles.closeBtn} onClick={() => { dismissLikeHint(); dismissCommentHint(); onClose(); }} aria-label="닫기">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
 
-        <div className={styles.topMeta}>
-          <div
-            className={styles.topAvatar}
-            style={(!activeItem.uploaderImage || avatarErr) ? { backgroundColor: avatarColor(activeItem.uploaderId) } : undefined}
-          >
-            {activeItem.uploaderImage && !avatarErr ? (
-              <img src={activeItem.uploaderImage} alt="" onError={() => setAvatarErr(true)} />
-            ) : (
-              <span aria-hidden="true">{avatarInitial(uploaderName)}</span>
-            )}
-          </div>
-          <div className={styles.topMetaText}>
-            <span className={styles.topUploader} title={uploaderName}>{uploaderName || '…'}</span>
-            <div className={styles.topSubRow}>
-              {canEdit ? (
-                <button
-                  type="button"
-                  className={styles.topDateBtn}
-                  onClick={() => { startDateEdit(); setActiveSheet('more'); }}
-                  title="날짜 수정"
-                >
-                  <span>{dateTimeText || '—'}</span>
-                </button>
+          <div className={styles.topMeta}>
+            <div
+              className={styles.topAvatar}
+              style={(!activeItem.uploaderImage || avatarErr) ? { backgroundColor: avatarColor(activeItem.uploaderId) } : undefined}
+            >
+              {activeItem.uploaderImage && !avatarErr ? (
+                <img src={activeItem.uploaderImage} alt="" onError={() => setAvatarErr(true)} />
               ) : (
-                <span className={styles.topDate}>{dateTimeText || '—'}</span>
-              )}
-              {(slideshow || initialSlideshow) && (
-                <span className={styles.topCounter}>· {effectiveIndex + 1}/{items.length}</span>
+                <span aria-hidden="true">{avatarInitial(uploaderName)}</span>
               )}
             </div>
+            <div className={styles.topMetaText}>
+              <span className={styles.topUploader} title={uploaderName}>{uploaderName || '…'}</span>
+              <div className={styles.topSubRow}>
+                {canEdit ? (
+                  <button
+                    type="button"
+                    className={styles.topDateBtn}
+                    onClick={() => { startDateEdit(); setActiveSheet('more'); }}
+                    title="날짜 수정"
+                  >
+                    <span>{dateTimeText || '—'}</span>
+                  </button>
+                ) : (
+                  <span className={styles.topDate}>{dateTimeText || '—'}</span>
+                )}
+                {(slideshow || initialSlideshow) && (
+                  <span className={styles.topCounter}>· {effectiveIndex + 1}/{items.length}</span>
+                )}
+              </div>
+            </div>
           </div>
+
+          {isMaster && (
+            <button
+              type="button"
+              className={styles.shareSettingsBtn}
+              onClick={() => setActiveSheet('share')}
+            >
+              <Icon name="globe" size={14} strokeWidth={2.2} />
+              <span>공유설정</span>
+            </button>
+          )}
         </div>
 
-        {isMaster && (
-          <button
-            type="button"
-            className={styles.shareSettingsBtn}
-            onClick={() => setActiveSheet('share')}
-          >
-            <Icon name="globe" size={14} strokeWidth={2.2} />
-            <span>공유설정</span>
-          </button>
-        )}
+        {canNote && (() => {
+          const noteInfo = noteMap[activeItem.id];
+          if (noteInfo?.unavailable) return null;
+          const noteText = noteInfo?.text ?? null;
+          const waitingForKnownNote = noteInfo === undefined && !!activeItem.hasNote;
+          return (
+            <div className={styles.topNoteRow}>
+              <button
+                type="button"
+                className={`${styles.topNoteBtn} ${noteText ? styles.topNoteFilled : styles.topNoteEmpty}`}
+                onClick={() => setActiveSheet('note')}
+              >
+                {noteText ? (
+                  <>
+                    <span className={styles.topNoteIcon} aria-hidden="true">✎</span>
+                    <span className={styles.topNoteText}>{noteText}</span>
+                  </>
+                ) : waitingForKnownNote ? (
+                  <span className={styles.topNotePlaceholder}>✎ 불러오는 중...</span>
+                ) : (
+                  <span className={styles.topNotePlaceholder}>✎ 한 줄 남기기</span>
+                )}
+              </button>
+            </div>
+          );
+        })()}
       </header>
 
       {/* 세로 스냅 트랙 (현재 장 ±3 section만 렌더 + 위·아래 spacer로 스크롤 위치 유지) */}
       <div
         ref={trackRef}
-        className={`${styles.track} ${isZoomed ? styles.trackLocked : ''}`}
+        className={`${styles.track} ${isZoomed || activeSheet !== null ? styles.trackLocked : ''}`}
         onScroll={handleTrackScroll}
         onTouchStart={() => {
           touchingRef.current = true;
@@ -2724,6 +2783,21 @@ export default function MediaViewer({
             onDone={handleShareSheetDone}
           />
         )
+      )}
+      {canNote && activeSheet === 'note' && activeItem && (
+        <NoteSheet
+          open
+          kind="media"
+          mediaId={activeItem.id}
+          initialNote={noteMap[activeItem.id]}
+          subtitle={dateTimeText || undefined}
+          manageBackClose={false}
+          onClose={closeSheet}
+          onSaved={(saved) => {
+            setNoteMap(prev => ({ ...prev, [activeItem.id]: saved }));
+            onNoteChange?.(activeItem.id, !!saved.text);
+          }}
+        />
       )}
     </div>
   );

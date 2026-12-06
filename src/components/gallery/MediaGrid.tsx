@@ -1,7 +1,8 @@
 import { useMemo, useRef, useEffect, useState, useCallback } from 'react';
-import { api, type MediaItem, type GalleryEvent } from '../../api';
+import { api, type MediaItem, type GalleryEvent, type NoteInfo } from '../../api';
 import MediaCard from './MediaCard';
 import EventModal from './EventModal';
+import NoteSheet from './NoteSheet';
 import styles from './MediaGrid.module.css';
 import Icon, { type IconName } from '../ui/Icon';
 
@@ -21,6 +22,7 @@ interface Props {
   onSelectDay?: (ids: number[], select: boolean) => void;
   onLongPress?: (firstId: number) => void;
   isAdmin?: boolean;
+  canNote?: boolean;
   babyBirth?: string | null;
   enableEvents?: boolean;
   sectionPrefix?: string;   // 월 섹션 id 접두사. 탭(스코프)별로 달라 중복 id 방지
@@ -50,7 +52,7 @@ interface DateGroup {
   items: { item: MediaItem; globalIndex: number }[];
 }
 
-export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, loadMoreError, onRetryLoadMore, onLoadNewer, hasNewer, sort, columns, selectMode, selectedIds, onSelectDay, onLongPress, isAdmin, babyBirth, enableEvents, sectionPrefix = 'month-', markShared, active = true }: Props) {
+export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, loadMoreError, onRetryLoadMore, onLoadNewer, hasNewer, sort, columns, selectMode, selectedIds, onSelectDay, onLongPress, isAdmin, canNote, babyBirth, enableEvents, sectionPrefix = 'month-', markShared, active = true }: Props) {
   const sentinelRef = useRef<HTMLDivElement>(null);
   const topSentinelRef = useRef<HTMLDivElement>(null);
 
@@ -59,6 +61,11 @@ export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, loa
   const [editDate, setEditDate] = useState<string | null>(null);
   const refetchEvents = useCallback(() => { api.getGalleryEvents().then(setEvents).catch(() => {}); }, []);
   useEffect(() => { if (enableEvents) refetchEvents(); }, [refetchEvents, enableEvents]);
+
+  // 관리자 전용: 날짜별 하루 이야기 일괄 조회
+  const [dayNotes, setDayNotes] = useState<Record<string, NoteInfo>>({});
+  const [noteDate, setNoteDate] = useState<string | null>(null);
+  const fetchedNoteDatesRef = useRef<Set<string>>(new Set());
 
   const eventForDate = useCallback(
     (dateKey: string) => events.find(e => dateKey >= e.startDate && dateKey <= e.endDate) ?? null,
@@ -87,6 +94,24 @@ export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, loa
     });
     return Array.from(map.values());
   }, [items]);
+
+  // 화면에 보이는 날짜들의 하루 이야기를 배치 1회로 불러온다
+  useEffect(() => {
+    if (!canNote || !active || (sort && sort !== 'recent')) return;
+    const missing = groups
+      .map(g => g.dateKey)
+      .filter(d => !fetchedNoteDatesRef.current.has(d));
+    if (missing.length === 0) return;
+    for (const d of missing) fetchedNoteDatesRef.current.add(d);
+    api.getDayNotes(missing)
+      .then(res => {
+        if (!res?.notes) return;
+        setDayNotes(prev => ({ ...prev, ...res.notes }));
+      })
+      .catch(() => {
+        for (const d of missing) fetchedNoteDatesRef.current.delete(d);
+      });
+  }, [canNote, active, sort, groups]);
 
   // 월별 점프용: 같은 월의 첫 그룹에만 month id 부여
   const monthFirstKeys = useMemo(() => {
@@ -221,6 +246,26 @@ export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, loa
                 );
               })()}
               <span className={styles.dateLine} />
+              {canNote && !selectMode && (() => {
+                const dn = dayNotes[group.dateKey];
+                const firstLine = dn?.text ? dn.text.split(/\r?\n/)[0].trim() : '';
+                return (
+                  <button
+                    type="button"
+                    className={`${styles.dayNoteBtn} ${firstLine ? styles.dayNoteBtnFilled : ''}`}
+                    onPointerDown={e => e.stopPropagation()}
+                    onClick={e => { e.stopPropagation(); setNoteDate(group.dateKey); }}
+                    title={firstLine ? firstLine : '하루 이야기 남기기'}
+                    aria-label={firstLine ? `${group.label} 하루 이야기 보기` : `${group.label} 하루 이야기 남기기`}
+                  >
+                    <svg className={styles.dayNoteIcon} width="13" height="13" viewBox="0 0 24 24" fill={firstLine ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M12 20h9" />
+                      <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                    </svg>
+                    {firstLine && <span className={styles.dayNotePreview}>{firstLine}</span>}
+                  </button>
+                );
+              })()}
             </div>
             {enableEvents && (() => {
               const cap = captionFor(group.dateKey);
@@ -244,6 +289,19 @@ export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, loa
           onSaved={() => { refetchEvents(); setEditDate(null); }}
           onClose={() => setEditDate(null)}
           onShareToPeanut={async (id) => { await api.applyEventToPeanut(id); }}
+        />
+      )}
+      {canNote && (
+        <NoteSheet
+          open={noteDate !== null}
+          kind="day"
+          date={noteDate ?? undefined}
+          initialNote={noteDate ? (dayNotes[noteDate] ?? { text: null }) : undefined}
+          onClose={() => setNoteDate(null)}
+          onSaved={(saved) => {
+            if (!noteDate) return;
+            setDayNotes(prev => ({ ...prev, [noteDate]: saved }));
+          }}
         />
       )}
     </div>

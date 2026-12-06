@@ -9,6 +9,7 @@ import { pipeline } from 'stream/promises';
 import { v4 as uuidv4 } from 'uuid';
 import { ensureDerivative, parseDerivativeWidth } from '../derivatives.js';
 import { recomputeAlbum } from './album.js';
+import { attachHasNote } from '../notes-access.js';
 const DATA_DIR = path.resolve('data');
 const CHUNKS_DIR = path.join(DATA_DIR, 'chunks');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -213,6 +214,8 @@ export function registerMediaRoutes(app: FastifyInstance) {
       }
     }
 
+    attachHasNote(items, (request as any).user);
+
     const noPagination = sort === 'likes' || sort === 'views' || sort === 'favorites';
     if (!noPagination && after) {
       // 위 방향 응답: prevCursor = 이번 묶음의 가장 최근 것(더 최근이 남았을 때만)
@@ -287,6 +290,8 @@ export function registerMediaRoutes(app: FastifyInstance) {
       }
     }
 
+    attachHasNote(items, (request as any).user);
+
     return { items, nextCursor: rows.length === lim ? makeVideoCursor(rows[rows.length - 1]) : null };
   });
 
@@ -335,7 +340,9 @@ export function registerMediaRoutes(app: FastifyInstance) {
     const downloaders = isMaster && row.downloadersJson ? JSON.parse(row.downloadersJson).filter((d: any) => d.userId !== null) : [];
     const { viewersJson, downloadersJson, ...rest } = row;
     const inPeanut = !!(row.hash && peanutDb && peanutDb.prepare('SELECT 1 FROM media WHERE hash = ?').get(row.hash));
-    return { ...rest, viewCount: row.viewCount || 0, liked: !!row.liked, favorited: !!row.favorited, inTrip: !!row.inTrip, inPeanut, viewers, downloaders };
+    const item = { ...rest, viewCount: row.viewCount || 0, liked: !!row.liked, favorited: !!row.favorited, inTrip: !!row.inTrip, inPeanut, viewers, downloaders };
+    attachHasNote([item], (request as any).user);
+    return item;
   });
 
   // 업로드 전 중복 체크 (해시)

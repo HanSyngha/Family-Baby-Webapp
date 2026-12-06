@@ -27,10 +27,10 @@ interface Props {
 
 type SortMode = 'recent' | 'likes' | 'views';
 
-function sameMediaOrder(a: { id: number; createdAt: string; place?: string | null }[], b: { id: number; createdAt: string; place?: string | null }[]) {
+function sameMediaOrder(a: { id: number; createdAt: string; place?: string | null; hasNote?: boolean }[], b: { id: number; createdAt: string; place?: string | null; hasNote?: boolean }[]) {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    if (a[i].id !== b[i].id || a[i].createdAt !== b[i].createdAt || (a[i].place ?? null) !== (b[i].place ?? null)) return false;
+    if (a[i].id !== b[i].id || a[i].createdAt !== b[i].createdAt || (a[i].place ?? null) !== (b[i].place ?? null) || !!a[i].hasNote !== !!b[i].hasNote) return false;
   }
   return true;
 }
@@ -325,6 +325,14 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     setItems(patch);
     setShuffledItems(prev => (prev ? (patch(prev as unknown as MediaItem[]) as unknown as typeof prev) : prev));
   }, []);
+
+  const handleNoteChange = useCallback((id: number, hasNote: boolean) => {
+    const patch = (list: MediaItem[]) =>
+      list.map(item => (item.id === id ? { ...item, hasNote: hasNote || undefined } : item));
+    setItems(patch);
+    setShuffledItems(prev => (prev ? (patch(prev as unknown as MediaItem[]) as unknown as typeof prev) : prev));
+    onMetaUpdated?.();
+  }, [onMetaUpdated]);
 
   // 서버 기준으로 현재 구간을 다시 불러와 날짜 그룹·사진 순서·스크러버를 즉시 맞춘다.
   const refreshList = useCallback(async (opts?: { edited?: { id: number; createdAt: string }; keepItemId?: number; onlyIfChanged?: boolean }) => {
@@ -776,6 +784,7 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
             onSelectDay={selectDay}
             onLongPress={enterSelectMode}
             isAdmin={user.role === 'master'}
+            canNote={!!user.notesEnabled}
             babyBirth={isPrivate ? null : babyBirth}
             enableEvents={scope === 'shared'}
             sectionPrefix={sectionPrefix}
@@ -864,6 +873,7 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
           onDateChange={handleDateChange}
           onCommentCountChange={handleCommentCountChange}
           onShareDone={handleShareDone}
+          onNoteChange={handleNoteChange}
           initialSlideshow={!!shuffledItems}
           hasMore={!shuffledItems && !!nextCursor}
           onLoadMore={handleLoadMore}
