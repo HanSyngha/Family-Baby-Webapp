@@ -19,13 +19,24 @@ interface Props {
   scope: 'shared' | 'private';
   embedded?: boolean;
   babyBirth?: string | null;
+  active?: boolean;
+  metaVersion?: number;
+  onMetaUpdated?: () => void;
 }
 
 type SortMode = 'recent' | 'likes' | 'views' | 'favorites';
 
 const SHORTS_LAUNCH_KEY = 'peanut-family:shorts-launch:v1';
 
-export default function GalleryView({ user, scope, embedded, babyBirth }: Props) {
+function sameMediaOrder(a: { id: number; createdAt: string; place?: string | null }[], b: { id: number; createdAt: string; place?: string | null }[]) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].id !== b[i].id || a[i].createdAt !== b[i].createdAt || (a[i].place ?? null) !== (b[i].place ?? null)) return false;
+  }
+  return true;
+}
+
+export default function GalleryView({ user, scope, embedded, babyBirth, active = true, metaVersion = 0, onMetaUpdated }: Props) {
   const isPrivate = scope === 'private';
   const isMaster = user.role === 'master';
   // 공유/개인 탭이 동시에 마운트(display:none)되므로 월 섹션 id를 스코프별로 고유하게 → 중복 id 방지
@@ -53,6 +64,16 @@ export default function GalleryView({ user, scope, embedded, babyBirth }: Props)
   // 목록을 통째로 바꿀 때(처음부터·날짜 점프)마다 +1. 그 전에 나간 요청의 응답은 버린다
   // (점프 직전에 진행 중이던 '더 불러오기'가 새 목록 뒤에 붙고 커서를 옛 위치로 되돌리던 문제)
   const listGenRef = useRef(0);
+  // 현재 로드된 창의 시작 커서(맨 위면 null, 날짜 점프 후엔 그 지점). 메타 수정/복귀 리프레시 때 같은 구간을 유지한다.
+  const windowAnchorRef = useRef<string | null>(null);
+  const lastSyncAtRef = useRef(0);
+  const selfMetaVersionRef = useRef(0);
+  const lightboxIndexRef = useRef<number | null>(null);
+  lightboxIndexRef.current = lightboxIndex;
+  const shuffledItemsRef = useRef(shuffledItems);
+  shuffledItemsRef.current = shuffledItems;
+  const prevCursorRef = useRef<string | null>(null);
+  prevCursorRef.current = prevCursor;
 
   const loadMore = useCallback(async (cursor?: string | null, sortMode?: SortMode) => {
     const s = sortMode ?? sort;
@@ -64,9 +85,11 @@ export default function GalleryView({ user, scope, embedded, babyBirth }: Props)
     } else {
       setItems(data.items);
       setPrevCursor(null);
+      windowAnchorRef.current = null;
     }
     setNextCursor(data.nextCursor);
     nextCursorRef.current = data.nextCursor;
+    lastSyncAtRef.current = Date.now();
     return data.nextCursor;
   }, [sort, scope]);
 
@@ -98,10 +121,12 @@ export default function GalleryView({ user, scope, embedded, babyBirth }: Props)
     try {
       const data = await api.getMedia(cursor, 'recent', scope);
       if (gen !== listGenRef.current) return;
+      windowAnchorRef.current = cursor;
       setItems(data.items);
       setNextCursor(data.nextCursor);
       nextCursorRef.current = data.nextCursor;
       setPrevCursor(data.items.length ? `${data.items[0].createdAt}|${data.items[0].id}` : null);
+      lastSyncAtRef.current = Date.now();
       requestAnimationFrame(() => { const el = getScrollEl(); if (el) el.scrollTop = 0; });
     } catch { /* 무시 */ } finally {
       setJumping(false);
@@ -223,6 +248,11 @@ export default function GalleryView({ user, scope, embedded, babyBirth }: Props)
       const fresh = data.items.filter(i => !have.has(i.id));
       setItems(prev => [...fresh, ...prev]);
       setPrevCursor(data.prevCursor);
+      if (!data.prevCursor) {
+        windowAnchorRef.current = null;
+      } else if (fresh.length > 0) {
+        windowAnchorRef.current = `${fresh[0].createdAt}|${fresh[0].id + 1}`;
+      }
       // 라이트박스가 열려 있으면 보던 사진이 바뀌지 않게 번호를 민다(셔플 재생은 별도 목록이라 제외)
       if (!shuffledItems && fresh.length) setLightboxIndex(i => (i === null ? i : i + fresh.length));
     }).catch(() => {}).finally(() => { loadingNewerRef.current = false; });
@@ -256,9 +286,129 @@ export default function GalleryView({ user, scope, embedded, babyBirth }: Props)
     );
   }, []);
 
-  const handleDateChange = useCallback((id: number, createdAt: string) => {
-    setItems(prev => prev.map(item => item.id === id ? { ...item, createdAt } : item));
-  }, []);
+  // 서버 기준으로 현재 구간을 다시 불러와 날짜 그룹·사진 순서·스크러버를 즉시 맞춘다.
+  const refreshList = useCallback(async (opts?: { edited?: { id: number; createdAt: string }; onlyIfChanged?: boolean }) => {
+    const gen = ++listGenRef.current;
+    const idsPromise = api.getMediaIds(scope).then(d => {
+      setAllMedia(prev => (sameMediaOrder(prev, d.items) ? prev : d.items));
+    }).catch(() => {});
+
+    try {
+      let freshItems: MediaItem[] = [];
+      let freshNext: string | null = null;
+      let freshPrev: string | null = null;
+
+      if (sort !== 'recent') {
+        const data = await api.getMedia(null, sort, scope);
+        if (gen !== listGenRef.current) return;
+        freshItems = data.items;
+        freshNext = data.nextCursor;
+        freshPrev = null;
+      } else {
+        let startCursor: string | null = prevCursorRef.current ? windowAnchorRef.current : null;
+        if (startCursor && opts?.edited && startCursor.endsWith(`|${opts.edited.id + 1}`)) {
+          const other = itemsRef.current.find(i => i.id !== opts.edited!.id);
+          startCursor = other ? `${other.createdAt}|${other.id + 1}` : null;
+        }
+        const targetCount = Math.max(20, Math.min(itemsRef.current.length, 200));
+        let cur: string | null = startCursor;
+        const collected: MediaItem[] = [];
+        const seen = new Set<number>();
+
+        while (collected.length < targetCount) {
+          const pageLimit = Math.min(50, Math.max(20, targetCount - collected.length));
+          const data = await api.getMedia(cur, 'recent', scope, pageLimit);
+          if (gen !== listGenRef.current) return;
+          for (const it of data.items) {
+            if (!seen.has(it.id)) { seen.add(it.id); collected.push(it); }
+          }
+          freshNext = data.nextCursor;
+          if (!freshNext || data.items.length === 0) break;
+          cur = freshNext;
+        }
+
+        // 점프한 날짜의 사진이 모두 다른 날로 옮겨져 비면 맨 위로 복귀
+        if (collected.length === 0 && startCursor !== null) {
+          const top = await api.getMedia(null, 'recent', scope, 20);
+          if (gen !== listGenRef.current) return;
+          collected.push(...top.items);
+          freshNext = top.nextCursor;
+          startCursor = null;
+          windowAnchorRef.current = null;
+        }
+
+        freshItems = collected;
+        freshPrev = startCursor === null ? null : (collected.length ? `${collected[0].createdAt}|${collected[0].id}` : null);
+        if (startCursor !== null && collected.length > 0) {
+          windowAnchorRef.current = `${collected[0].createdAt}|${collected[0].id + 1}`;
+        }
+      }
+
+      lastSyncAtRef.current = Date.now();
+      if (opts?.onlyIfChanged && sameMediaOrder(itemsRef.current, freshItems)) {
+        await idsPromise;
+        return;
+      }
+
+      setItems(freshItems);
+      setNextCursor(freshNext);
+      nextCursorRef.current = freshNext;
+      setPrevCursor(freshPrev);
+
+      if (opts?.edited) {
+        const { id, createdAt } = opts.edited;
+        setShuffledItems(prev => prev ? prev.map(i => i.id === id ? { ...i, createdAt } : i) : prev);
+        if (!shuffledItemsRef.current && lightboxIndexRef.current !== null) {
+          const newIdx = freshItems.findIndex(i => i.id === id);
+          if (newIdx >= 0) {
+            setLightboxIndex(newIdx);
+          } else {
+            // 현재 창 밖의 날짜로 이동한 경우 라이트박스를 닫아 잘못된 사진/날짜 고정을 방지
+            setLightboxIndex(null);
+            if (history.state?.modal === 'lightbox') history.back();
+          }
+        }
+      }
+      await idsPromise;
+    } catch { /* 네트워크 일시 오류는 무시 */ }
+  }, [sort, scope]);
+
+  const handleDateChange = useCallback(async (id: number, createdAt: string) => {
+    selfMetaVersionRef.current = metaVersion + 1;
+    onMetaUpdated?.();
+    await refreshList({ edited: { id, createdAt } });
+  }, [metaVersion, onMetaUpdated, refreshList]);
+
+  // 형제 탭(공유 ↔ 개인)에서 메타데이터를 고치면 이 탭도 백그라운드에서 갱신
+  useEffect(() => {
+    if (!metaVersion || metaVersion === selfMetaVersionRef.current) return;
+    refreshList();
+  }, [metaVersion, refreshList]);
+
+  // 다른 앱(땅콩땅콩 등)에서 메타데이터를 고치고 돌아왔을 때 변경분이 있으면 자동 반영
+  useEffect(() => {
+    const checkFresh = () => {
+      if (document.visibilityState !== 'visible' || !active) return;
+      if (lightboxIndexRef.current !== null || selectMode || showUpload || showShorts || jumping) return;
+      if (itemsRef.current.length > 100) return;
+      if (Date.now() - lastSyncAtRef.current < 3000) return;
+      refreshList({ onlyIfChanged: true });
+    };
+    document.addEventListener('visibilitychange', checkFresh);
+    return () => document.removeEventListener('visibilitychange', checkFresh);
+  }, [active, selectMode, showUpload, showShorts, jumping, refreshList]);
+
+  // 탭 전환 시(공유 ↔ 개인) 마지막 동기화 이후 시간이 지났으면 변경분만 조용히 반영
+  const prevActiveRef = useRef(active);
+  useEffect(() => {
+    const becameActive = active && !prevActiveRef.current;
+    prevActiveRef.current = active;
+    if (!becameActive) return;
+    if (lightboxIndexRef.current !== null || selectMode || showUpload || showShorts || jumping) return;
+    if (itemsRef.current.length > 100) return;
+    if (Date.now() - lastSyncAtRef.current < 3000) return;
+    refreshList({ onlyIfChanged: true });
+  }, [active, selectMode, showUpload, showShorts, jumping, refreshList]);
 
   const enterSelectMode = useCallback((firstId?: number) => {
     setSelectMode(true);
@@ -647,7 +797,7 @@ export default function GalleryView({ user, scope, embedded, babyBirth }: Props)
         </div>
       )}
 
-      {lightboxIndex !== null && (
+      {lightboxIndex !== null && ((shuffledItems as any) ?? items)[lightboxIndex] && (
         <Lightbox
           items={(shuffledItems as any) ?? items}
           index={lightboxIndex}

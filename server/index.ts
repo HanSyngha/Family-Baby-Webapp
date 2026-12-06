@@ -25,12 +25,17 @@ import { registerImmigrationRoutes } from './routes/immigration.js';
 import { startHealthCheck } from './llm-health.js';
 import { startAutoSleepCheck } from './auto-sleep.js';
 
-const app = Fastify({ logger: true });
+// Node 20 기본 requestTimeout(5분)은 국제망 대용량 영상 업로드를 강제 종료시키므로 해제한다.
+const app = Fastify({ logger: true, requestTimeout: 0 });
 
 // 플러그인 등록
 await app.register(fastifyCors, { origin: true, credentials: true });
 await app.register(fastifyCookie);
 await app.register(fastifyMultipart, { limits: { fileSize: 10 * 1024 * 1024 * 1024 } }); // 10GB
+// 청크 업로드용 raw 바이너리 스트림 파서 (메모리 버퍼링 없이 디스크로 직행)
+app.addContentTypeParser('application/octet-stream', (_req, payload, done) => {
+  done(null, payload);
+});
 // 공개/민감 엔드포인트 남용 방지(라우트별 opt-in). 일반 미디어 라우트엔 영향 없음.
 // 주의: 리버스 프록시가 모든 외부 클라를 동일 내부 IP로 합쳐 보내 IP 기반 키는 사실상 전역이다.
 // 그래서 핫한 /api/auth/token은 IP 플러그인 대신 auth.ts에서 토큰별로 직접 제한한다.

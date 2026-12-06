@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { api, type User } from '../api';
 import GalleryView from './GalleryView';
 import styles from './Gallery.module.css';
@@ -15,6 +15,8 @@ export default function Gallery({ user }: Props) {
   const isMaster = user.role === 'master';
   const [tab, setTab] = useState<Tab>('seol');
   const [babyBirth, setBabyBirth] = useState<string | null>(null);
+  const [metaVersion, setMetaVersion] = useState(0);
+  const bumpMetaVersion = useCallback(() => setMetaVersion(v => v + 1), []);
 
   useEffect(() => {
     api.getBabies()
@@ -52,12 +54,12 @@ export default function Gallery({ user }: Props) {
 
       {/* 한설 = 공유 갤러리 전체 */}
       <div className={styles.tabContent} style={{ display: tab === 'seol' ? 'block' : 'none' }}>
-        <GalleryView user={user} scope="shared" embedded babyBirth={babyBirth} />
+        <GalleryView user={user} scope="shared" embedded babyBirth={babyBirth} active={tab === 'seol'} metaVersion={metaVersion} onMetaUpdated={bumpMetaVersion} />
       </div>
       {/* 개인 (관리자만) */}
       {isMaster && (
         <div className={styles.tabContent} style={{ display: tab === 'private' ? 'block' : 'none' }}>
-          <GalleryView user={user} scope="private" embedded />
+          <GalleryView user={user} scope="private" embedded active={tab === 'private'} metaVersion={metaVersion} onMetaUpdated={bumpMetaVersion} />
         </div>
       )}
     </div>

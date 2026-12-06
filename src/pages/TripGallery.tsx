@@ -153,6 +153,26 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
     setUnplaced(u => u.filter(it => it.id !== id));
     setLightboxIndex(null);
   }, []);
+  const handleDateChange = useCallback(async (id: number, createdAt: string) => {
+    try {
+      const d = await api.getAlbum(tripId);
+      setAlbum(d.album);
+      setPlaces(d.places);
+      setUnplaced(d.unplaced);
+      setShuffledItems(prev => prev ? prev.map(i => i.id === id ? { ...i, createdAt } : i) : prev);
+      if (!shuffledItems) {
+        const nextOrdered = [...d.places.flatMap(p => p.items || []), ...d.unplaced];
+        const idx = nextOrdered.findIndex(it => it.id === id);
+        if (idx >= 0) setLightboxIndex(idx);
+        else {
+          setLightboxIndex(null);
+          if (history.state?.modal === 'lightbox') history.back();
+        }
+      }
+    } catch {
+      applyToItem(id, it => ({ ...it, createdAt }));
+    }
+  }, [tripId, shuffledItems]);
 
   const openById = (id: number) => {
     const idx = ordered.findIndex(it => it.id === id);
@@ -299,7 +319,7 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
         </>
       )}
 
-      {lightboxIndex !== null && (
+      {lightboxIndex !== null && (shuffledItems ?? ordered)[lightboxIndex] && (
         <Lightbox
           items={shuffledItems ?? ordered}
           index={lightboxIndex}
@@ -309,7 +329,7 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
           onDelete={handleDelete}
           onLikeToggle={handleLikeToggle}
           onFavoriteToggle={handleFavoriteToggle}
-          onDateChange={() => {}}
+          onDateChange={handleDateChange}
           initialSlideshow={!!shuffledItems}
         />
       )}

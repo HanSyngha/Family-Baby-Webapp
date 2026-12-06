@@ -896,7 +896,7 @@ if (PEANUT_DATA_DIR) {
   if (fs.existsSync(peanutDbPath)) {
     peanutDb = new Database(peanutDbPath);
     peanutDb.pragma('journal_mode = WAL');
-    peanutDb.pragma('busy_timeout = 5000');
+    peanutDb.pragma('busy_timeout = 10000');
     console.log('[DB] Connected to peanut.db (땅콩땅콩땅콩콩땅)');
   }
 }
