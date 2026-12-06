@@ -333,7 +333,7 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
           {album && <span className={styles.detailMeta}>{formatPeriod(album)} · {ordered.length}장</span>}
         </div>
         {ordered.length > 0 && (
-          <button className={styles.delBtn} onClick={startSlideshow} aria-label="랜덤 슬라이드쇼">
+          <button className={styles.delBtn} onClick={startSlideshow} aria-label="랜덤 자동재생">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polygon points="6 4 20 12 6 20 6 4" /></svg>
           </button>
         )}

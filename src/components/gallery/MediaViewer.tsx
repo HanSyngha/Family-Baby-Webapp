@@ -64,6 +64,11 @@ interface LikeHintState {
   loaded: LoadedLikeFace;
 }
 
+interface CommentHintState {
+  itemId: number;
+  loaded: LoadedLikeFace | null;
+}
+
 // 현재 슬라이드 앞뒤 1장씩만 미디어를 마운트해 프리로드/프리버퍼링 + 메모리 절약
 const WINDOW = 1;
 // DOM에는 현재 장 앞뒤 3장(최대 7개 section)만 두고 나머지는 위·아래 spacer로 유지
@@ -101,6 +106,7 @@ let sessionIntroHintDone = false;
 const sessionCommentSeenIds = new Set<number>();
 let sessionSparklePendingId: number | null = null;
 let sessionLikeHintPending: { itemId: number; loaded: LoadedLikeFace } | null = null;
+let sessionCommentHintPending: CommentHintState | null = null;
 
 function isDesktopInput(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -771,6 +777,7 @@ export default function MediaViewer({
   const [likeFace, setLikeFace] = useState<LikeFaceOverlay | null>(null);
   const [likeFaceBurst, setLikeFaceBurst] = useState<LikeFaceBurst | null>(null);
   const [likeHint, setLikeHint] = useState<LikeHintState | null>(null);
+  const [commentHint, setCommentHint] = useState<CommentHintState | null>(null);
   const [avatarErr, setAvatarErr] = useState(false);
   const [events, setEvents] = useState<GalleryEvent[]>([]);
   const [detailMap, setDetailMap] = useState<Record<number, MediaItem>>({});
@@ -825,12 +832,16 @@ export default function MediaViewer({
   const likeFaceEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const likePopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const likeHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const commentHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const commentRailItemRef = useRef<HTMLDivElement>(null);
   const viewerActiveRef = useRef(viewerActive);
   viewerActiveRef.current = viewerActive;
   const chromeHiddenRef = useRef(chromeHidden);
   chromeHiddenRef.current = chromeHidden;
   const likeHintVisibleRef = useRef(false);
   likeHintVisibleRef.current = likeHint !== null;
+  const commentHintVisibleRef = useRef(false);
+  commentHintVisibleRef.current = commentHint !== null;
   const activeIndexRef = useRef(safeInitial);
   activeIndexRef.current = effectiveIndex;
   const windowStartRef = useRef(effectiveWindowStart);
@@ -1317,6 +1328,31 @@ export default function MediaViewer({
     setLikeHint(null);
   }, []);
 
+  const dismissCommentHint = useCallback(() => {
+    if (!commentHintVisibleRef.current && sessionCommentHintPending === null && !commentHintTimerRef.current) return;
+    sessionCommentHintPending = null;
+    if (commentHintTimerRef.current) {
+      clearTimeout(commentHintTimerRef.current);
+      commentHintTimerRef.current = null;
+    }
+    commentHintVisibleRef.current = false;
+    setCommentHint(null);
+  }, []);
+
+  const clearCommentHintFace = useCallback(() => {
+    if (sessionCommentHintPending) {
+      sessionCommentHintPending = { ...sessionCommentHintPending, loaded: null };
+    }
+    setCommentHint(cur => (cur && cur.loaded ? { ...cur, loaded: null } : cur));
+  }, []);
+
+  const openComments = useCallback(() => {
+    sessionSparklePendingId = null;
+    setCommentSparkleItemId(null);
+    dismissCommentHint();
+    setActiveSheet('comments');
+  }, [dismissCommentHint]);
+
   const clampBurstPoint = useCallback((x: number, y: number) => {
     if (typeof window === 'undefined') return { x, y };
     const pad = window.innerWidth <= 320 ? 48 : 60;
@@ -1423,6 +1459,7 @@ export default function MediaViewer({
       if (likeFaceEndTimerRef.current) clearTimeout(likeFaceEndTimerRef.current);
       if (likePopTimerRef.current) clearTimeout(likePopTimerRef.current);
       if (likeHintTimerRef.current) clearTimeout(likeHintTimerRef.current);
+      if (commentHintTimerRef.current) clearTimeout(commentHintTimerRef.current);
     };
   }, []);
 
@@ -1431,12 +1468,18 @@ export default function MediaViewer({
     if (!viewerActive) {
       sessionSparklePendingId = null;
       sessionLikeHintPending = null;
+      sessionCommentHintPending = null;
       setCommentSparkleItemId(null);
       if (likeHintTimerRef.current) {
         clearTimeout(likeHintTimerRef.current);
         likeHintTimerRef.current = null;
       }
       setLikeHint(null);
+      if (commentHintTimerRef.current) {
+        clearTimeout(commentHintTimerRef.current);
+        commentHintTimerRef.current = null;
+      }
+      setCommentHint(null);
       return;
     }
     const id = activeItem?.id;
@@ -1451,7 +1494,8 @@ export default function MediaViewer({
         !slideshowRef.current;
       if (seenCount % 10 === 0) {
         sessionSparklePendingId = null;
-        if (canShow && !chromeHiddenRef.current) {
+        sessionCommentHintPending = null;
+        if (canShow && activeSheetRef.current === null && !chromeHiddenRef.current) {
           const face = takeReadyLikeFace(true);
           sessionLikeHintPending = face ? { itemId: id, loaded: face } : null;
         } else {
@@ -1461,13 +1505,28 @@ export default function MediaViewer({
         sessionLikeHintPending = null;
         if (canShow) {
           sessionSparklePendingId = id;
+          if (activeSheetRef.current === null && !chromeHiddenRef.current) {
+            const face = takeReadyLikeFace(true);
+            sessionCommentHintPending = { itemId: id, loaded: face };
+          } else {
+            sessionCommentHintPending = null;
+          }
+        } else {
+          sessionSparklePendingId = null;
+          sessionCommentHintPending = null;
         }
       }
     }
 
     if (sessionLikeHintPending && sessionLikeHintPending.itemId === id) {
       sessionSparklePendingId = null;
+      sessionCommentHintPending = null;
       setCommentSparkleItemId(null);
+      if (commentHintTimerRef.current) {
+        clearTimeout(commentHintTimerRef.current);
+        commentHintTimerRef.current = null;
+      }
+      setCommentHint(null);
       const pending = sessionLikeHintPending;
       setLikeHint(pending);
       if (likeHintTimerRef.current) clearTimeout(likeHintTimerRef.current);
@@ -1483,29 +1542,67 @@ export default function MediaViewer({
       };
     }
 
-    if (sessionSparklePendingId === id) {
+    if (sessionSparklePendingId === id || (sessionCommentHintPending && sessionCommentHintPending.itemId === id)) {
       sessionLikeHintPending = null;
       if (likeHintTimerRef.current) {
         clearTimeout(likeHintTimerRef.current);
         likeHintTimerRef.current = null;
       }
       setLikeHint(null);
-      setCommentSparkleItemId(id);
-      const timer = setTimeout(() => {
-        if (sessionSparklePendingId === id) sessionSparklePendingId = null;
-        setCommentSparkleItemId(cur => (cur === id ? null : cur));
-      }, COMMENT_SPARKLE_MS);
-      return () => clearTimeout(timer);
+
+      let sparkleTimer: ReturnType<typeof setTimeout> | null = null;
+      if (sessionSparklePendingId === id) {
+        setCommentSparkleItemId(id);
+        sparkleTimer = setTimeout(() => {
+          if (sessionSparklePendingId === id) sessionSparklePendingId = null;
+          setCommentSparkleItemId(cur => (cur === id ? null : cur));
+        }, COMMENT_SPARKLE_MS);
+      } else {
+        setCommentSparkleItemId(null);
+      }
+
+      let hintTimer: ReturnType<typeof setTimeout> | null = null;
+      if (sessionCommentHintPending && sessionCommentHintPending.itemId === id) {
+        const pending = sessionCommentHintPending;
+        setCommentHint(pending);
+        if (commentHintTimerRef.current) clearTimeout(commentHintTimerRef.current);
+        hintTimer = setTimeout(() => {
+          commentHintTimerRef.current = null;
+          if (sessionCommentHintPending?.itemId === id) sessionCommentHintPending = null;
+          setCommentHint(cur => (cur?.itemId === id ? null : cur));
+        }, LIKE_HINT_MS);
+        commentHintTimerRef.current = hintTimer;
+      } else {
+        if (commentHintTimerRef.current) {
+          clearTimeout(commentHintTimerRef.current);
+          commentHintTimerRef.current = null;
+        }
+        setCommentHint(null);
+      }
+
+      return () => {
+        if (sparkleTimer) clearTimeout(sparkleTimer);
+        if (hintTimer) {
+          clearTimeout(hintTimer);
+          if (commentHintTimerRef.current === hintTimer) commentHintTimerRef.current = null;
+        }
+      };
     }
 
     sessionSparklePendingId = null;
     sessionLikeHintPending = null;
+    sessionCommentHintPending = null;
     setCommentSparkleItemId(null);
     if (likeHintTimerRef.current) {
       clearTimeout(likeHintTimerRef.current);
       likeHintTimerRef.current = null;
     }
     setLikeHint(null);
+    if (commentHintTimerRef.current) {
+      clearTimeout(commentHintTimerRef.current);
+      commentHintTimerRef.current = null;
+    }
+    setCommentHint(null);
   }, [viewerActive, activeItem?.id]);
 
   useEffect(() => {
@@ -1515,8 +1612,31 @@ export default function MediaViewer({
     }
     if (activeSheet !== null || swipeHintVisible || slideshow || chromeHidden) {
       dismissLikeHint();
+      dismissCommentHint();
     }
-  }, [activeSheet, swipeHintVisible, slideshow, chromeHidden, dismissLikeHint]);
+  }, [activeSheet, swipeHintVisible, slideshow, chromeHidden, dismissLikeHint, dismissCommentHint]);
+
+  useEffect(() => {
+    if (!commentHint) return;
+    const el = rootRef.current;
+    if (!el) return;
+    const dismissIfOutside = (e: Event) => {
+      const target = e.target as Node | null;
+      if (target && commentRailItemRef.current?.contains(target)) return;
+      dismissCommentHint();
+    };
+    const dismissOnWheel = () => {
+      dismissCommentHint();
+    };
+    el.addEventListener('touchstart', dismissIfOutside, { passive: true, capture: true });
+    el.addEventListener('pointerdown', dismissIfOutside, { passive: true, capture: true });
+    el.addEventListener('wheel', dismissOnWheel, { passive: true, capture: true });
+    return () => {
+      el.removeEventListener('touchstart', dismissIfOutside, { capture: true });
+      el.removeEventListener('pointerdown', dismissIfOutside, { capture: true });
+      el.removeEventListener('wheel', dismissOnWheel, { capture: true });
+    };
+  }, [commentHint, dismissCommentHint]);
 
   // 지정 인덱스로 이동
   const goTo = useCallback((target: number, source: 'manual' | 'auto' = 'auto') => {
@@ -1677,6 +1797,7 @@ export default function MediaViewer({
           setActiveSheet(null);
         } else {
           dismissLikeHint();
+          dismissCommentHint();
           onClose();
         }
         return;
@@ -1684,17 +1805,21 @@ export default function MediaViewer({
       if (activeSheet !== null) return;
       if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
         e.preventDefault();
+        dismissCommentHint();
         go(1);
       } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
         e.preventDefault();
+        dismissCommentHint();
         go(-1);
       } else if (e.key === ' ') {
         if (activeItem?.type === 'video') {
           e.preventDefault();
+          dismissCommentHint();
           setPaused(p => !p);
         }
       } else if (e.key === 'm' || e.key === 'M') {
         if (activeItem?.type === 'video') {
+          dismissCommentHint();
           const next = !muted;
           setMuted(next);
           if (!next) setAutoplayMutedHint(false);
@@ -1706,7 +1831,7 @@ export default function MediaViewer({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [viewerActive, activeSheet, activeItem?.type, go, muted, onClose, dismissLikeHint]);
+  }, [viewerActive, activeSheet, activeItem?.type, go, muted, onClose, dismissLikeHint, dismissCommentHint]);
 
   // 좋아요 (낙관적 갱신 + 실패 시 롤백)
   const applyLike = useCallback(async (
@@ -1715,6 +1840,7 @@ export default function MediaViewer({
     burstCoords?: { x: number; y: number },
   ) => {
     dismissLikeHint();
+    dismissCommentHint();
     const prevLiked = !!item.liked;
     if (forceLikeOnly && prevLiked) {
       if (burstCoords) {
@@ -1765,7 +1891,7 @@ export default function MediaViewer({
     } finally {
       likePendingRef.current.delete(item.id);
     }
-  }, [onLikeToggle, dismissLikeHint, triggerLikeFaceOrFallback, cancelLikeFace]);
+  }, [onLikeToggle, dismissLikeHint, dismissCommentHint, triggerLikeFaceOrFallback, cancelLikeFace]);
 
   // 싱글탭 = 크롬 숨기기/보이기, 더블탭 = 설이 얼굴(또는 하트) 버스트 + 좋아요
   const handleSingleTap = useCallback(() => {
@@ -1907,6 +2033,7 @@ export default function MediaViewer({
   const isLikeFaceActive = likeFace !== null && likeFace.itemId === activeItem.id && !!activeItem.liked;
   const isLikeFaceIn = isLikeFaceActive && likeFace.phase === 'in';
   const isLikeHintVisible = likeHint !== null && likeHint.itemId === activeItem.id;
+  const isCommentHintVisible = commentHint !== null && commentHint.itemId === activeItem.id;
   const viewers = activeItem.viewers ?? [];
   const downloaders = activeItem.downloaders ?? [];
   const shareCount = activeItem.shareCount ?? 0;
@@ -1973,7 +2100,7 @@ export default function MediaViewer({
     <div ref={rootRef} className={styles.root} data-no-tab-swipe="">
       {/* 위쪽 바: 닫기 ✕ + 올린이/날짜 + (관리자 공유설정) */}
       <header className={`${styles.topBar} ${chromeHidden ? styles.topHidden : ''}`}>
-        <button type="button" className={styles.closeBtn} onClick={() => { dismissLikeHint(); onClose(); }} aria-label="닫기">
+        <button type="button" className={styles.closeBtn} onClick={() => { dismissLikeHint(); dismissCommentHint(); onClose(); }} aria-label="닫기">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
@@ -2034,6 +2161,7 @@ export default function MediaViewer({
           autoScrollTargetRef.current = null;
           ignoreScrollUntilRef.current = 0;
           dismissLikeHint();
+          dismissCommentHint();
         }}
         onTouchEnd={() => { touchingRef.current = false; }}
         onTouchCancel={() => { touchingRef.current = false; }}
@@ -2041,6 +2169,7 @@ export default function MediaViewer({
           autoScrollTargetRef.current = null;
           ignoreScrollUntilRef.current = 0;
           dismissLikeHint();
+          dismissCommentHint();
         }}
       >
         <div
@@ -2262,38 +2391,54 @@ export default function MediaViewer({
         </div>
 
         {/* 2. 댓글 */}
-        <button
-          type="button"
-          className={`${styles.railBtn} ${isCommentSparkling ? styles.commentSparkle : ''}`}
-          onClick={() => {
-            sessionSparklePendingId = null;
-            setCommentSparkleItemId(null);
-            setActiveSheet('comments');
-          }}
-          aria-label="댓글"
-        >
-          <span className={styles.railIcon}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M5.5 4h13A2.5 2.5 0 0 1 21 6.5v8.5a2.5 2.5 0 0 1-2.5 2.5H8.2L3.8 21a.5.5 0 0 1-.8-.4V6.5A2.5 2.5 0 0 1 5.5 4z" />
-              <path d="M7.5 9h9" />
-              <path d="M7.5 12.8h6.2" />
-            </svg>
-            {isCommentSparkling && (
-              <>
-                <svg className={`${styles.sparkleDot} ${styles.sparkle1}`} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                  <path d="M8 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" />
-                </svg>
-                <svg className={`${styles.sparkleDot} ${styles.sparkle2}`} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                  <path d="M8 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" />
-                </svg>
-                <svg className={`${styles.sparkleDot} ${styles.sparkle3}`} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                  <path d="M8 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" />
-                </svg>
-              </>
-            )}
-          </span>
-          <span className={styles.railLabel}>{activeItem.commentCount ?? 0}</span>
-        </button>
+        <div className={styles.railItem} ref={commentRailItemRef}>
+          <button
+            type="button"
+            className={`${styles.railBtn} ${isCommentSparkling ? styles.commentSparkle : ''}`}
+            onClick={openComments}
+            aria-label="댓글"
+          >
+            <span className={styles.railIcon}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M5.5 4h13A2.5 2.5 0 0 1 21 6.5v8.5a2.5 2.5 0 0 1-2.5 2.5H8.2L3.8 21a.5.5 0 0 1-.8-.4V6.5A2.5 2.5 0 0 1 5.5 4z" />
+                <path d="M7.5 9h9" />
+                <path d="M7.5 12.8h6.2" />
+              </svg>
+              {isCommentSparkling && (
+                <>
+                  <svg className={`${styles.sparkleDot} ${styles.sparkle1}`} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <path d="M8 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" />
+                  </svg>
+                  <svg className={`${styles.sparkleDot} ${styles.sparkle2}`} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <path d="M8 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" />
+                  </svg>
+                  <svg className={`${styles.sparkleDot} ${styles.sparkle3}`} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <path d="M8 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" />
+                  </svg>
+                </>
+              )}
+            </span>
+            <span className={styles.railLabel}>{activeItem.commentCount ?? 0}</span>
+          </button>
+
+          {isCommentHintVisible && commentHint && (
+            <button
+              type="button"
+              className={`${styles.likeHintBubble} ${!commentHint.loaded ? styles.likeHintBubbleNoFace : ''}`}
+              onClick={openComments}
+              aria-label="댓글을 많이 남겨주세요"
+            >
+              {commentHint.loaded && (
+                <LikeFaceCircle
+                  loaded={commentHint.loaded}
+                  className={styles.likeHintFace}
+                  onError={clearCommentHintFace}
+                />
+              )}
+              <span className={styles.likeHintText}>댓글을 많이 남겨주세요</span>
+            </button>
+          )}
+        </div>
       </aside>
 
       {/* 아래쪽 액션 바: 다운로드 · 슬라이드쇼 · 더보기 */}
@@ -2319,7 +2464,7 @@ export default function MediaViewer({
             type="button"
             className={`${styles.bottomBtn} ${slideshow ? styles.bottomBtnActive : ''}`}
             onClick={() => setSlideshow(s => !s)}
-            aria-label={slideshow ? '슬라이드쇼 정지' : '슬라이드쇼'}
+            aria-label={slideshow ? '자동재생 정지' : '자동재생'}
             aria-pressed={slideshow}
           >
             {slideshow ? (
@@ -2332,7 +2477,7 @@ export default function MediaViewer({
                 <polygon points="6 4 20 12 6 20 6 4" />
               </svg>
             )}
-            <span className={styles.bottomLabel}>{slideshow ? '정지' : '슬라이드쇼'}</span>
+            <span className={styles.bottomLabel}>{slideshow ? '정지' : '자동재생'}</span>
           </button>
 
           <button
