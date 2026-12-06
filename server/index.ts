@@ -23,7 +23,8 @@ import { registerAppRoutes } from './routes/app.js';
 import { registerBackupRoutes } from './routes/backup.js';
 import { registerImmigrationRoutes } from './routes/immigration.js';
 import { startHealthCheck } from './llm-health.js';
-import { startAutoSleepCheck } from './auto-sleep.js';
+import { startCalendarNotifyScheduler } from './calendar-notify.js';
+import db from './db.js';
 
 // Node 20 기본 requestTimeout(5분)은 국제망 대용량 영상 업로드를 강제 종료시키므로 해제한다.
 const app = Fastify({ logger: true, requestTimeout: 0 });
@@ -97,15 +98,6 @@ if (fs.existsSync(publicDir)) {
   });
 }
 
-// 인증된 요청마다 lastActiveAt 갱신 (자동 수면 감지용)
-import db from './db.js';
-const updateLastActive = db.prepare("UPDATE users SET lastActiveAt = datetime('now', '+9 hours') WHERE id = ?");
-app.addHook('onResponse', (request, _reply, done) => {
-  const userId = (request as any).user?.userId;
-  if (userId) updateLastActive.run(userId);
-  done();
-});
-
 // 임시 파일 정리 (30분마다) - DB에 없는 고아 파일 삭제
 
 function cleanupOrphanFiles() {
@@ -158,8 +150,8 @@ if (process.env.ENABLE_ORPHAN_CLEANUP === 'true') {
 // LLM Health Check 시작 (active config 있으면 5초 주기)
 startHealthCheck();
 
-// 자동 수면 체커 시작 (60초 주기)
-startAutoSleepCheck();
+// 캘린더 미리 알림 / 오늘·내일 요약 스케줄러 시작 (1분 주기)
+startCalendarNotifyScheduler();
 
 const port = parseInt(process.env.PORT || '2290');
 await app.listen({ port, host: '0.0.0.0' });

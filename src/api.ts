@@ -395,7 +395,6 @@ export interface Sleep {
   durationSec: number | null;
   memo: string;
   createdAt: string;
-  isAutoSleep?: number;
 }
 
 export interface Diaper {
@@ -1082,10 +1081,6 @@ export const api = {
   getBabySettings: () => request<{ key: string; value: string }[]>('/baby/settings'),
   updateBabySetting: (key: string, value: string) =>
     request<{ ok: boolean }>('/baby/settings', { method: 'PUT', body: JSON.stringify({ key, value }) }),
-
-  // Baby - Auto Sleep
-  resumeAutoSleep: () =>
-    request<{ endedCount: number; endedSleeps: any[] }>('/baby/auto-sleep/resume', { method: 'POST' }),
 
   // Baby - Observations
   getObservations: (babyId: number) => request<BabyObservation[]>(`/baby/${babyId}/observations`),

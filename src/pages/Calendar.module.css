@@ -4,6 +4,7 @@
 
 .layout {
   min-height: 100%;
+  width: 100%;
 }
 
 /* Page Header */
@@ -12,7 +13,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  padding: 20px 20px 0;
+  gap: 8px;
+  padding: 14px 16px 0;
 }
 
 .brand {
@@ -23,29 +25,30 @@
 
 .brandBlock {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 1px;
+  gap: 8px;
 }
 
 .pageLogo {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   object-fit: contain;
 }
 
 .brandName {
-  font-size: 10px;
+  font-size: 15px;
   font-weight: 700;
-  color: var(--color-text-tertiary);
+  color: var(--color-primary);
   letter-spacing: -0.3px;
 }
 
 .pageTitle {
-  font-size: 28px;
-  font-weight: 700;
-  letter-spacing: -0.5px;
+  font-family: var(--font-display);
+  font-size: 23px;
+  font-weight: 800;
+  letter-spacing: -0.7px;
   color: var(--color-text);
+  margin-left: 4px;
 }
 
 .headerActions {
@@ -55,14 +58,16 @@
 }
 
 .addBtn {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  padding: 8px 16px;
+  min-height: 44px;
+  padding: 0 16px;
   background: var(--color-primary);
   color: #fff;
   border-radius: var(--radius-sm);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   transition: all var(--transition);
 }
@@ -74,8 +79,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
   transition: all var(--transition);
@@ -88,33 +93,120 @@
 
 /* Main Content */
 .main {
-  padding: 16px;
+  padding: 8px 12px 92px;
 }
 
 @media (min-width: 640px) {
-  .main { padding: 16px 24px 48px; }
+  .pageHeader {
+    padding: 20px 24px 0;
+  }
+
+  .main {
+    padding: 12px 24px 48px;
+  }
+}
+
+/* Toast / Error Banner */
+.toast {
+  margin: 10px 16px 0;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--color-text);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+  animation: fadeUp 0.2s ease;
+}
+
+.errorBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius);
+  background: rgba(255, 59, 48, 0.08);
+  border: 1px solid rgba(255, 59, 48, 0.2);
+  color: var(--color-danger);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.errorBannerText {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.retryBtn {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-danger);
+  background: rgba(255, 59, 48, 0.1);
+  transition: background var(--transition);
+}
+
+.retryBtn:hover {
+  background: rgba(255, 59, 48, 0.16);
+}
+
+.formError {
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 59, 48, 0.08);
+  border: 1px solid rgba(255, 59, 48, 0.2);
+  color: var(--color-danger);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.confirmError {
+  margin: -10px 0 14px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 59, 48, 0.08);
+  color: var(--color-danger);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
 }
 
 /* ============================================================
-   Month Navigator
+   Month Navigator — 3열 그리드로 360·280px에서도 '오늘' 버튼 겹침 방지
    ============================================================ */
 
 .monthNav {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: center;
-  position: relative;
-  gap: 20px;
-  padding: 4px 0 16px;
+  gap: 4px;
+  padding: 0 0 8px;
   user-select: none;
 }
 
-.monthNavBtn {
-  display: flex;
+.monthControls {
+  grid-column: 2;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  gap: 4px;
+}
+
+.monthNavBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
   border-radius: var(--radius-full);
   color: var(--color-text-secondary);
   transition: all var(--transition);
@@ -128,12 +220,18 @@
 .monthNavBtn:active { transform: scale(0.92); }
 
 .monthLabel {
-  font-size: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 112px;
+  padding: 0 4px;
+  font-size: 17px;
   font-weight: 700;
   color: var(--color-text);
   letter-spacing: -0.3px;
-  min-width: 140px;
   text-align: center;
+  white-space: nowrap;
   cursor: pointer;
   transition: color var(--transition);
 }
@@ -141,19 +239,33 @@
 .monthLabel:hover { color: var(--color-primary); }
 
 .todayBtn {
-  position: absolute;
-  right: 0;
+  grid-column: 3;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 2px;
+  transition: opacity var(--transition);
+}
+
+.todayBtnPill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 12px;
   font-weight: 600;
   color: var(--color-primary);
-  padding: 4px 12px;
+  padding: 5px 11px;
   border-radius: var(--radius-full);
   border: 1px solid var(--color-primary);
   background: transparent;
+  white-space: nowrap;
   transition: all var(--transition);
 }
 
-.todayBtn:hover {
+.todayBtn:hover .todayBtnPill {
   background: var(--color-primary);
   color: #fff;
 }
@@ -161,6 +273,32 @@
 .todayBtnHidden {
   opacity: 0;
   pointer-events: none;
+}
+
+@media (max-width: 359px) {
+  .monthNav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px;
+  }
+
+  .monthControls {
+    flex: 1;
+    min-width: 0;
+    gap: 0;
+  }
+
+  .monthLabel {
+    min-width: 0;
+    font-size: 15px;
+    padding: 0 2px;
+  }
+
+  .todayBtnPill {
+    padding: 4px 8px;
+    font-size: 11.5px;
+  }
 }
 
 /* ============================================================
@@ -223,7 +361,7 @@
   font-size: 12px;
   font-weight: 600;
   color: var(--color-text-tertiary);
-  padding: 8px 0;
+  padding: 4px 0;
   text-transform: uppercase;
 }
 
@@ -245,11 +383,18 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 6px 2px 8px;
-  min-height: 58px;
+  padding: 3px 2px 4px;
+  min-height: 46px;
   cursor: pointer;
   border-radius: var(--radius-sm);
   transition: background var(--transition);
+}
+
+@media (min-width: 640px) {
+  .dayCell {
+    padding: 6px 2px 8px;
+    min-height: 58px;
+  }
 }
 
 .dayCell:hover {
@@ -269,14 +414,22 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  font-size: 14px;
+  width: 30px;
+  height: 30px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--color-text);
   border-radius: var(--radius-full);
   transition: all var(--transition);
   z-index: 1;
+}
+
+@media (min-width: 640px) {
+  .dayNumber {
+    width: 32px;
+    height: 32px;
+    font-size: 14px;
+  }
 }
 
 .dayCell:first-child .dayNumber { color: var(--color-danger); }
@@ -325,15 +478,21 @@
    ============================================================ */
 
 .selectedDaySection {
-  margin-top: 20px;
+  margin-top: 12px;
   animation: fadeUp 0.3s ease;
+}
+
+@media (min-width: 640px) {
+  .selectedDaySection {
+    margin-top: 20px;
+  }
 }
 
 .selectedDayHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 
 .selectedDayTitle {
@@ -344,7 +503,16 @@
 }
 
 .addDayBtn {
-  display: flex;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0;
+}
+
+.addDayBtnPill {
+  display: inline-flex;
   align-items: center;
   gap: 4px;
   padding: 6px 12px;
@@ -357,7 +525,7 @@
   background: var(--color-surface);
 }
 
-.addDayBtn:hover {
+.addDayBtn:hover .addDayBtnPill {
   border-color: var(--color-primary);
   background: var(--color-primary-bg);
 }
@@ -409,6 +577,13 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+
+.eventTitleText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .eventPrivate {
@@ -489,7 +664,7 @@
 
 .emptyDay {
   text-align: center;
-  padding: 40px 20px;
+  padding: 24px 16px;
   color: var(--color-text-tertiary);
   font-size: 14px;
 }
@@ -512,6 +687,7 @@
   align-items: flex-end;
   justify-content: center;
   animation: fadeIn 0.15s ease;
+  overscroll-behavior: contain;
 }
 
 @media (min-width: 640px) {
@@ -526,6 +702,7 @@
   background: rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  touch-action: none;
 }
 
 .modal {
@@ -534,6 +711,7 @@
   width: 100%;
   max-height: 90dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   padding: 0;
   animation: modalSlideUp 0.35s cubic-bezier(0.4, 0, 0.2, 1);
@@ -541,12 +719,26 @@
 }
 
 @media (max-width: 320px) {
+  .pageHeader {
+    padding: 12px 12px 0;
+  }
+
+  .pageTitle {
+    font-size: 19px;
+  }
+
+  .main {
+    padding: 6px 8px 92px;
+  }
+
   .modal {
     max-height: 100dvh;
     border-radius: 0;
   }
+
   .modalHeader {
     border-radius: 0;
+    padding-top: calc(10px + env(safe-area-inset-top));
   }
 }
 
@@ -576,10 +768,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 20px 12px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--color-border-light);
   position: sticky;
-  top: env(safe-area-inset-top);
+  top: 0;
   background: var(--color-surface);
   z-index: 2;
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
@@ -587,15 +779,21 @@
 
 @media (min-width: 640px) {
   .modalHeader {
+    padding: 12px 18px;
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   }
 }
 
 .modalCancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   font-size: 15px;
   font-weight: 500;
   color: var(--color-text-secondary);
-  padding: 4px 8px;
+  padding: 0 10px;
   border-radius: var(--radius-sm);
   transition: all var(--transition);
 }
@@ -610,10 +808,15 @@
 }
 
 .modalSave {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   font-size: 15px;
   font-weight: 600;
   color: var(--color-primary);
-  padding: 4px 8px;
+  padding: 0 10px;
   border-radius: var(--radius-sm);
   transition: all var(--transition);
 }
@@ -714,14 +917,25 @@
   color: var(--color-text-secondary);
 }
 
-/* Toggle Switch */
+/* Toggle Switch — 44px 이상 터치 영역 확보 */
+.toggleBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 54px;
+  min-height: 44px;
+  padding: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
 .toggle {
   position: relative;
+  display: inline-block;
   width: 50px;
   height: 30px;
   border-radius: 15px;
   background: var(--color-border);
-  cursor: pointer;
   transition: background 0.25s ease;
   flex-shrink: 0;
 }
@@ -768,13 +982,16 @@
 
 .dateInput,
 .timeInput {
+  min-height: 44px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 14px;
   font-weight: 500;
   color: var(--color-primary);
   background: var(--color-primary-bg);
   border: none;
   border-radius: var(--radius-sm);
-  padding: 8px 12px;
+  padding: 8px 10px;
   outline: none;
   cursor: pointer;
   transition: all var(--transition);
@@ -792,31 +1009,71 @@
 }
 
 .dateInput { flex: 1; }
-.timeInput { width: 110px; }
+.timeInput { width: 118px; flex-shrink: 0; }
 
-/* Color Picker */
+/* 280px 폴드 접힘 등 좁은 화면에서 날짜·시간 입력칸 잘림 방지 */
+@media (max-width: 340px) {
+  .modalBody {
+    padding: 14px 14px 28px;
+  }
+
+  .dateTimeField {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .dateTimeLabel {
+    width: 100%;
+  }
+
+  .dateInput {
+    flex: 1 1 130px;
+    width: auto;
+    font-size: 13.5px;
+    padding: 8px;
+  }
+
+  .timeInput {
+    flex: 1 1 110px;
+    width: auto;
+    font-size: 13.5px;
+    padding: 8px;
+  }
+}
+
+/* Color Picker — 44×44 터치 영역 */
 .colorPicker {
   display: flex;
-  gap: 8px;
+  gap: 2px;
   flex-wrap: wrap;
 }
 
 .colorOption {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+}
+
+.colorSwatch {
+  display: block;
   width: 28px;
   height: 28px;
   border-radius: var(--radius-full);
-  cursor: pointer;
-  transition: all var(--transition);
   border: 2px solid transparent;
+  transition: all var(--transition);
 }
 
-.colorOption:hover {
-  transform: scale(1.15);
+.colorOption:hover .colorSwatch {
+  transform: scale(1.12);
 }
 
-.colorOptionSelected {
+.colorOptionSelected .colorSwatch {
   border-color: var(--color-text);
-  transform: scale(1.15);
+  transform: scale(1.12);
   box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-text);
 }
 
@@ -834,10 +1091,11 @@
 }
 
 .chip {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
+  min-height: 44px;
+  padding: 8px 14px;
   background: var(--color-bg-secondary);
   border-radius: var(--radius-full);
   font-size: 13px;
@@ -899,6 +1157,7 @@
 
 .selectInput {
   width: 100%;
+  min-height: 44px;
   font-size: 14px;
   font-weight: 500;
   color: var(--color-text);
@@ -935,10 +1194,11 @@
 }
 
 .reminderChip {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 7px 12px;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 14px;
   background: var(--color-bg-secondary);
   border-radius: var(--radius-full);
   font-size: 13px;
@@ -985,6 +1245,7 @@
 
 .deleteBtn {
   width: 100%;
+  min-height: 44px;
   padding: 12px;
   font-size: 15px;
   font-weight: 600;
@@ -1006,11 +1267,18 @@
 }
 
 .skeletonCell {
-  padding: 6px 2px 8px;
-  min-height: 58px;
+  padding: 3px 2px 4px;
+  min-height: 46px;
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+
+@media (min-width: 640px) {
+  .skeletonCell {
+    padding: 6px 2px 8px;
+    min-height: 58px;
+  }
 }
 
 .skeletonCircle {
@@ -1086,6 +1354,7 @@
   align-items: center;
   justify-content: center;
   animation: fadeIn 0.15s ease;
+  overscroll-behavior: contain;
 }
 
 .confirmBackdrop {
@@ -1094,6 +1363,7 @@
   background: rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  touch-action: none;
 }
 
 .confirmDialog {
@@ -1120,6 +1390,8 @@
   color: var(--color-text-secondary);
   margin-bottom: 20px;
   line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .confirmActions {
@@ -1129,6 +1401,7 @@
 
 .confirmCancel {
   flex: 1;
+  min-height: 44px;
   padding: 11px;
   font-size: 14px;
   font-weight: 600;
@@ -1142,6 +1415,7 @@
 
 .confirmDelete {
   flex: 1;
+  min-height: 44px;
   padding: 11px;
   font-size: 14px;
   font-weight: 600;
@@ -1152,6 +1426,8 @@
 }
 
 .confirmDelete:hover { opacity: 0.9; }
+.confirmDelete:disabled,
+.confirmCancel:disabled { opacity: 0.5; pointer-events: none; }
 
 /* ============================================================
    Section label
@@ -1232,6 +1508,11 @@
   font-weight: 500;
   color: var(--color-text);
   line-height: 1.5;
+  word-break: break-word;
+}
+
+.detailDesc {
+  white-space: pre-wrap;
 }
 
 .detailRowSub {
@@ -1248,6 +1529,7 @@
 
 .detailEditBtn {
   flex: 1;
+  min-height: 44px;
   padding: 11px;
   font-size: 14px;
   font-weight: 600;
@@ -1260,6 +1542,7 @@
 .detailEditBtn:hover { background: var(--color-primary-glow); }
 
 .detailDeleteBtn {
+  min-height: 44px;
   padding: 11px 20px;
   font-size: 14px;
   font-weight: 600;
@@ -1271,6 +1554,25 @@
 
 .detailDeleteBtn:hover { background: rgba(255, 59, 48, 0.12); }
 
+/* Tablet / Desktop / TV: 1920px에서도 늘어지지 않게 최대 폭 제한, 제목·일정 추가 버튼 유지 */
 @media (min-width: 768px) {
-  .brand { display: none; }
+  .layout {
+    max-width: 820px;
+    margin: 0 auto;
+  }
+
+  .brandBlock {
+    display: none;
+  }
+
+  .pageTitle {
+    margin-left: 0;
+    font-size: 26px;
+  }
+}
+
+@media (min-width: 1200px) {
+  .layout {
+    max-width: 900px;
+  }
 }

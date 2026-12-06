@@ -1,7 +1,12 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import db from '../db.js';
 import { authenticate } from '../auth.js';
-import { sendPushToOthers, getUserName } from '../push.js';
+import {
+  expandRecurrence,
+  formatDateTime,
+  notifyCalendarEventChange,
+  validateRecurrenceInput,
+} from '../calendar-notify.js';
 
 interface EventRow {
   id: number;
@@ -28,101 +33,6 @@ interface RecurrenceRow {
   monthOfYear: number | null;
   endDate: string | null;
   count: number | null;
-}
-
-// 반복 일정을 월별로 확장
-function expandRecurrence(event: EventRow, recurrence: RecurrenceRow, monthStart: Date, monthEnd: Date) {
-  const instances: any[] = [];
-  const baseStart = new Date(event.startAt);
-  const baseDuration = new Date(event.endAt).getTime() - baseStart.getTime();
-  const { type, interval, endDate, count } = recurrence;
-  const recEnd = endDate ? new Date(endDate + ' 23:59:59') : null;
-  let maxCount = count || 1000;
-  let generated = 0;
-
-  const addInstance = (date: Date) => {
-    if (date < monthStart || date > monthEnd) return false;
-    if (recEnd && date > recEnd) return false;
-    if (generated >= maxCount) return false;
-    const end = new Date(date.getTime() + baseDuration);
-    instances.push({
-      ...event,
-      allDay: !!event.allDay,
-      isPrivate: !!event.isPrivate,
-      startAt: formatKST(date),
-      endAt: formatKST(end),
-      instanceDate: formatKST(date).slice(0, 10),
-      originalEventId: event.id,
-    });
-    generated++;
-    return true;
-  };
-
-  // 기본 이벤트 날짜부터 monthEnd까지 반복
-  const cur = new Date(baseStart);
-
-  if (type === 'daily') {
-    while (cur <= monthEnd) {
-      if (cur >= monthStart) addInstance(new Date(cur));
-      cur.setDate(cur.getDate() + interval);
-      if (recEnd && cur > recEnd) break;
-      if (generated >= maxCount) break;
-    }
-  } else if (type === 'weekly') {
-    const days = recurrence.daysOfWeek ? JSON.parse(recurrence.daysOfWeek) as number[] : [cur.getDay()];
-    // 주 시작점 계산
-    const weekStart = new Date(cur);
-    weekStart.setDate(weekStart.getDate() - weekStart.getDay());
-    while (weekStart <= monthEnd) {
-      for (const day of days) {
-        const d = new Date(weekStart);
-        d.setDate(d.getDate() + day);
-        d.setHours(baseStart.getHours(), baseStart.getMinutes(), 0, 0);
-        if (d >= baseStart && d >= monthStart && d <= monthEnd) {
-          addInstance(d);
-        }
-      }
-      weekStart.setDate(weekStart.getDate() + 7 * interval);
-      if (recEnd && weekStart > recEnd) break;
-      if (generated >= maxCount) break;
-    }
-  } else if (type === 'monthly') {
-    const dayOfMonth = recurrence.dayOfMonth || baseStart.getDate();
-    while (cur <= monthEnd) {
-      const d = new Date(cur.getFullYear(), cur.getMonth(), dayOfMonth, baseStart.getHours(), baseStart.getMinutes());
-      if (d >= baseStart && d >= monthStart && d <= monthEnd) {
-        addInstance(d);
-      }
-      cur.setMonth(cur.getMonth() + interval);
-      if (recEnd && cur > recEnd) break;
-      if (generated >= maxCount) break;
-    }
-  } else if (type === 'yearly') {
-    const month = recurrence.monthOfYear ? recurrence.monthOfYear - 1 : baseStart.getMonth();
-    const day = recurrence.dayOfMonth || baseStart.getDate();
-    let year = baseStart.getFullYear();
-    while (year <= monthEnd.getFullYear() + 1) {
-      const d = new Date(year, month, day, baseStart.getHours(), baseStart.getMinutes());
-      if (d >= baseStart && d >= monthStart && d <= monthEnd) {
-        addInstance(d);
-      }
-      year += interval;
-      if (recEnd && new Date(year, month, day) > recEnd) break;
-      if (generated >= maxCount) break;
-    }
-  }
-
-  return instances;
-}
-
-function formatKST(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  const h = String(date.getHours()).padStart(2, '0');
-  const min = String(date.getMinutes()).padStart(2, '0');
-  const s = String(date.getSeconds()).padStart(2, '0');
-  return `${y}-${m}-${d} ${h}:${min}:${s}`;
 }
 
 function enrichEvent(event: EventRow) {
@@ -165,10 +75,11 @@ export function registerCalendarRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: 'month required (YYYY-MM)' });
     }
 
-    const monthStart = new Date(`${month}-01T00:00:00`);
-    const monthEnd = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0, 23, 59, 59);
-    const startStr = formatKST(monthStart);
-    const endStr = formatKST(monthEnd);
+    const [y, m] = month.split('-').map(Number);
+    const monthStart = new Date(y, m - 1, 1, 0, 0, 0);
+    const monthEnd = new Date(y, m, 0, 23, 59, 59);
+    const startStr = formatDateTime(monthStart);
+    const endStr = formatDateTime(monthEnd);
 
     // 비반복 이벤트: 해당 월에 걸치는 것
     const nonRecurring = db.prepare(`
@@ -199,18 +110,28 @@ export function registerCalendarRoutes(app: FastifyInstance) {
     for (const event of recurring) {
       const recurrence = db.prepare('SELECT * FROM calendar_recurrence WHERE eventId = ?').get(event.id) as RecurrenceRow;
       const instances = expandRecurrence(event, recurrence, monthStart, monthEnd);
+      const participants = (db.prepare(`
+        SELECT cp.userId, cp.status, u.name, u.profileImage
+        FROM calendar_participants cp JOIN users u ON cp.userId = u.id
+        WHERE cp.eventId = ?
+      `).all(event.id) as any[]);
+      const reminders = (db.prepare('SELECT minutesBefore FROM calendar_reminders WHERE eventId = ?').all(event.id) as { minutesBefore: number }[])
+        .map(r => r.minutesBefore);
       for (const inst of instances) {
-        const participants = (db.prepare(`
-          SELECT cp.userId, cp.status, u.name, u.profileImage
-          FROM calendar_participants cp JOIN users u ON cp.userId = u.id
-          WHERE cp.eventId = ?
-        `).all(event.id) as any[]);
-        const reminders = (db.prepare('SELECT minutesBefore FROM calendar_reminders WHERE eventId = ?').all(event.id) as { minutesBefore: number }[])
-          .map(r => r.minutesBefore);
-        inst.participants = participants;
-        inst.reminders = reminders;
-        inst.recurrence = { type: recurrence.type, interval: recurrence.interval };
-        results.push(inst);
+        results.push({
+          ...inst,
+          participants,
+          reminders,
+          recurrence: {
+            type: recurrence.type,
+            interval: recurrence.interval,
+            daysOfWeek: recurrence.daysOfWeek ? JSON.parse(recurrence.daysOfWeek) : undefined,
+            dayOfMonth: recurrence.dayOfMonth,
+            monthOfYear: recurrence.monthOfYear,
+            endDate: recurrence.endDate,
+            count: recurrence.count,
+          },
+        });
       }
     }
 
@@ -245,6 +166,11 @@ export function registerCalendarRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: 'title, startAt, endAt required' });
     }
 
+    if (recurrence) {
+      const recError = validateRecurrenceInput(recurrence);
+      if (recError) return reply.code(400).send({ error: recError });
+    }
+
     const result = db.prepare(`
       INSERT INTO calendar_events (creatorId, title, description, startAt, endAt, allDay, color, location, isPrivate)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -253,10 +179,12 @@ export function registerCalendarRoutes(app: FastifyInstance) {
     const eventId = result.lastInsertRowid as number;
 
     // 참여자
+    const savedParticipantIds: number[] = [];
     if (participantIds?.length) {
       const insertParticipant = db.prepare('INSERT OR IGNORE INTO calendar_participants (eventId, userId) VALUES (?, ?)');
       for (const pid of participantIds) {
         insertParticipant.run(eventId, pid);
+        savedParticipantIds.push(Number(pid));
       }
     }
 
@@ -268,7 +196,7 @@ export function registerCalendarRoutes(app: FastifyInstance) {
       `).run(
         eventId,
         recurrence.type,
-        recurrence.interval || 1,
+        recurrence.interval ?? 1,
         recurrence.daysOfWeek ? JSON.stringify(recurrence.daysOfWeek) : null,
         recurrence.dayOfMonth || null,
         recurrence.monthOfYear || null,
@@ -286,11 +214,16 @@ export function registerCalendarRoutes(app: FastifyInstance) {
     }
 
     console.log(`[Calendar] Event created: ${title} by userId=${userId}`);
-    sendPushToOthers(userId, `${getUserName(userId)}님이 일정 추가`, `"${title}" 📅`, '/calendar');
     const event = db.prepare(`
       SELECT e.*, u.name as creatorName, u.profileImage as creatorImage
       FROM calendar_events e JOIN users u ON e.creatorId = u.id WHERE e.id = ?
     `).get(eventId) as EventRow;
+    notifyCalendarEventChange({
+      action: 'create',
+      actorId: userId,
+      event,
+      participantIds: savedParticipantIds,
+    }).catch(err => console.error('[CalendarRemind] 생성 알림 오류:', err));
     return enrichEvent(event);
   });
 
@@ -301,11 +234,27 @@ export function registerCalendarRoutes(app: FastifyInstance) {
     const body = request.body as any;
 
     const userId = (request as any).user.userId;
-    const existing = db.prepare('SELECT id, isPrivate, creatorId FROM calendar_events WHERE id = ?').get(eventId) as { id: number; isPrivate: number; creatorId: number } | undefined;
+    const existing = db.prepare(
+      'SELECT id, title, startAt, endAt, allDay, location, isPrivate, creatorId FROM calendar_events WHERE id = ?'
+    ).get(eventId) as {
+      id: number;
+      title: string;
+      startAt: string;
+      endAt: string;
+      allDay: number;
+      location: string;
+      isPrivate: number;
+      creatorId: number;
+    } | undefined;
     if (!existing) return reply.code(404).send({ error: 'Event not found' });
     // 비공개 이벤트: 생성자만 수정
     if (existing.isPrivate && existing.creatorId !== userId) {
       return reply.code(403).send({ error: 'Private event' });
+    }
+
+    if (body.recurrence !== undefined && body.recurrence !== null) {
+      const recError = validateRecurrenceInput(body.recurrence);
+      if (recError) return reply.code(400).send({ error: recError });
     }
 
     const fields: string[] = [];
@@ -325,7 +274,7 @@ export function registerCalendarRoutes(app: FastifyInstance) {
     // 참여자 갱신
     if (body.participantIds !== undefined) {
       db.prepare('DELETE FROM calendar_participants WHERE eventId = ?').run(eventId);
-      const ins = db.prepare('INSERT INTO calendar_participants (eventId, userId) VALUES (?, ?)');
+      const ins = db.prepare('INSERT OR IGNORE INTO calendar_participants (eventId, userId) VALUES (?, ?)');
       for (const pid of body.participantIds) ins.run(eventId, pid);
     }
 
@@ -337,7 +286,7 @@ export function registerCalendarRoutes(app: FastifyInstance) {
           INSERT INTO calendar_recurrence (eventId, type, interval, daysOfWeek, dayOfMonth, monthOfYear, endDate, count)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
-          eventId, body.recurrence.type, body.recurrence.interval || 1,
+          eventId, body.recurrence.type, body.recurrence.interval ?? 1,
           body.recurrence.daysOfWeek ? JSON.stringify(body.recurrence.daysOfWeek) : null,
           body.recurrence.dayOfMonth || null, body.recurrence.monthOfYear || null,
           body.recurrence.endDate || null, body.recurrence.count || null,
@@ -348,7 +297,7 @@ export function registerCalendarRoutes(app: FastifyInstance) {
     // 리마인더 갱신
     if (body.reminders !== undefined) {
       db.prepare('DELETE FROM calendar_reminders WHERE eventId = ?').run(eventId);
-      const ins = db.prepare('INSERT INTO calendar_reminders (eventId, minutesBefore) VALUES (?, ?)');
+      const ins = db.prepare('INSERT OR IGNORE INTO calendar_reminders (eventId, minutesBefore) VALUES (?, ?)');
       for (const mins of body.reminders) ins.run(eventId, mins);
     }
 
@@ -357,7 +306,28 @@ export function registerCalendarRoutes(app: FastifyInstance) {
       SELECT e.*, u.name as creatorName, u.profileImage as creatorImage
       FROM calendar_events e JOIN users u ON e.creatorId = u.id WHERE e.id = ?
     `).get(eventId) as EventRow;
-    sendPushToOthers((request as any).user.userId, `${getUserName((request as any).user.userId)}님이 일정 수정`, `"${event.title}" 📅`, '/calendar');
+
+    // 시각·종일·반복이 바뀐 경우에만 해당 일정의 미리 알림 발송 기록을 비워 새 시각에 다시 발송되게 한다.
+    const timeChanged = existing.startAt !== event.startAt || !!existing.allDay !== !!event.allDay;
+    if (timeChanged || body.recurrence !== undefined) {
+      db.prepare('DELETE FROM calendar_reminder_logs WHERE eventId = ?').run(eventId);
+    }
+
+    const changes: string[] = [];
+    if (existing.title !== event.title) changes.push('제목');
+    if (existing.startAt !== event.startAt || existing.endAt !== event.endAt || !!existing.allDay !== !!event.allDay) changes.push('시간');
+    if ((existing.location || '') !== (event.location || '')) changes.push('장소');
+
+    const currentParticipants = (db.prepare('SELECT userId FROM calendar_participants WHERE eventId = ?').all(eventId) as { userId: number }[])
+      .map(p => p.userId);
+
+    notifyCalendarEventChange({
+      action: 'update',
+      actorId: userId,
+      event,
+      participantIds: currentParticipants,
+      changes,
+    }).catch(err => console.error('[CalendarRemind] 수정 알림 오류:', err));
     return enrichEvent(event);
   });
 
@@ -365,16 +335,36 @@ export function registerCalendarRoutes(app: FastifyInstance) {
   app.delete('/api/calendar/events/:id', { preHandler: authenticate }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const userId = (request as any).user.userId;
-    const eventBefore = db.prepare('SELECT title, isPrivate, creatorId FROM calendar_events WHERE id = ?').get(Number(id)) as { title: string; isPrivate: number; creatorId: number } | undefined;
+    const eventId = Number(id);
+    const eventBefore = db.prepare(
+      'SELECT id, title, startAt, endAt, allDay, location, isPrivate, creatorId FROM calendar_events WHERE id = ?'
+    ).get(eventId) as {
+      id: number;
+      title: string;
+      startAt: string;
+      endAt: string;
+      allDay: number;
+      location: string;
+      isPrivate: number;
+      creatorId: number;
+    } | undefined;
     if (!eventBefore) return reply.code(404).send({ error: 'Event not found' });
     // 비공개 이벤트: 생성자만 삭제
     if (eventBefore.isPrivate && eventBefore.creatorId !== userId) {
       return reply.code(403).send({ error: 'Private event' });
     }
-    const result = db.prepare('DELETE FROM calendar_events WHERE id = ?').run(Number(id));
+    // ON DELETE CASCADE로 지워지기 전에 참여자 목록을 읽어 둔다.
+    const participantsBefore = (db.prepare('SELECT userId FROM calendar_participants WHERE eventId = ?').all(eventId) as { userId: number }[])
+      .map(p => p.userId);
+    const result = db.prepare('DELETE FROM calendar_events WHERE id = ?').run(eventId);
     if (result.changes === 0) return reply.code(404).send({ error: 'Event not found' });
     console.log(`[Calendar] Event deleted: id=${id}`);
-    if (!eventBefore.isPrivate) sendPushToOthers(userId, `${getUserName(userId)}님이 일정 삭제`, `"${eventBefore.title}" 🗑️`, '/calendar');
+    notifyCalendarEventChange({
+      action: 'delete',
+      actorId: userId,
+      event: eventBefore,
+      participantIds: participantsBefore,
+    }).catch(err => console.error('[CalendarRemind] 삭제 알림 오류:', err));
     return { ok: true };
   });
 

@@ -7,9 +7,11 @@ import { isNativeApp } from '../../lib/backup';
 import styles from './AppShell.module.css';
 import Gallery from '../../pages/Gallery';
 import Home from '../../pages/Home';
+import Calendar from '../../pages/Calendar';
 import Trip from '../../pages/Trip';
 import Parenting from '../../pages/Parenting';
 import Life from '../../pages/Life';
+import All from '../../pages/All';
 import Settings from '../../pages/Settings';
 // 이민 탭은 두 사람만 쓰므로 별도 청크 — 다른 계정은 내려받지도 않는다.
 const Immigration = lazy(() => import('../../pages/Immigration'));
@@ -23,15 +25,31 @@ interface Props {
 // true로 바꾸면 탭이 다시 보인다.
 const SHOW_TRIP_TAB = false;
 
+export interface NavItem {
+  path: string;
+  label: string;
+  description?: string;
+  icon: (p: IconProps) => ReactElement;
+  hideNarrow?: boolean;
+  hidden?: boolean;
+  immigrationOnly?: boolean;
+  archived?: boolean;
+}
+
 // hideNarrow: 폴드 접힌 상태(≤300px)에선 바텀탭에서 숨긴다(칸당 44px 확보). 사이드바에는 그대로 남음.
 // immigrationOnly: 승하·하람만 (서버 /api/immigration/summary가 200일 때만 보인다).
-const NAV_ITEMS: { path: string; label: string; icon: (p: IconProps) => ReactElement; hideNarrow?: boolean; hidden?: boolean; immigrationOnly?: boolean }[] = [
+// archived: true로 두면 하단 탭·사이드바 대신 '전체' 화면(/all) 안에 보관된다.
+//           하단 탭·사이드바로 되돌리려면 해당 항목의 archived: true 를 지우거나 false로 바꾸면
+//           아래에 적힌 원래 자리로 그대로 돌아온다. 보관 항목이 하나도 없으면 '전체' 탭도 스스로 숨는다.
+const NAV_ITEMS: NavItem[] = [
   { path: '/home', label: '홈', icon: HomeIcon },
   { path: '/gallery', label: '갤러리', icon: GalleryIcon },
-  { path: '/immigration', label: '이민', icon: ImmigrationIcon, immigrationOnly: true },
+  { path: '/schedule', label: '일정', icon: CalendarIcon },
+  { path: '/immigration', label: '이민', description: '싱가포르 이주 안건·할 일', icon: ImmigrationIcon, immigrationOnly: true, archived: true },
   { path: '/trip', label: '여행', icon: TripIcon, hidden: !SHOW_TRIP_TAB },
-  { path: '/parenting', label: '육아', icon: ParentingIcon },
-  { path: '/life', label: '생활', icon: LifeIcon },
+  { path: '/parenting', label: '육아', description: '수유·수면·기저귀·성장 기록', icon: ParentingIcon, archived: true },
+  { path: '/life', label: '생활', description: '캘린더·할 일·노트', icon: LifeIcon, archived: true },
+  { path: '/all', label: '전체', icon: AllIcon },
   { path: '/settings', label: '설정', icon: SettingsIcon, hideNarrow: true },
 ];
 
@@ -73,8 +91,18 @@ export default function AppShell({ user, onLogout }: Props) {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [refreshImm]);
-  const navItems = NAV_ITEMS.filter(item => !item.hidden && (!item.immigrationOnly || immAccess));
-  const badgeFor = (path: string) => (path === '/immigration' ? immSummary?.pendingVotes ?? 0 : 0);
+  const accessibleItems = NAV_ITEMS.filter(item => !item.hidden && (!item.immigrationOnly || immAccess));
+  const archivedItems = accessibleItems.filter(item => item.archived);
+  const hasArchived = archivedItems.length > 0;
+  const navItems = accessibleItems.filter(item => !item.archived && (item.path !== '/all' || hasArchived));
+
+  const itemBadge = (path: string) => (path === '/immigration' ? immSummary?.pendingVotes ?? 0 : 0);
+  const archivedBadgeTotal = archivedItems.reduce((sum, item) => sum + itemBadge(item.path), 0);
+  const badgeFor = (path: string) => (path === '/all' ? archivedBadgeTotal : itemBadge(path));
+
+  const isOnArchivedRoute = archivedItems.some(item => location.pathname.startsWith(item.path));
+  const isNavActive = (path: string, routerActive: boolean) =>
+    routerActive || (path === '/all' && isOnArchivedRoute);
 
   const handleExternalClick = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
     if (!isNativeApp) return;
@@ -96,7 +124,6 @@ export default function AppShell({ user, onLogout }: Props) {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         request();
-        api.resumeAutoSleep().catch(() => {});
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -175,28 +202,45 @@ export default function AppShell({ user, onLogout }: Props) {
 
   // ── 전환 방향 ───────────────────────────────────────────────
   // 오른쪽 탭으로 가면 새 화면이 오른쪽에서, 왼쪽이면 왼쪽에서 들어온다.
-  const prevTabIdx = useRef(-1);
+  // 보관된 화면(/immigration·/parenting·/life)은 '전체' 탭의 자리로 친다.
+  const activeNavIdx = (() => {
+    const direct = navItems.findIndex(item => location.pathname.startsWith(item.path));
+    if (direct >= 0) return direct;
+    if (isOnArchivedRoute) return navItems.findIndex(item => item.path === '/all');
+    return -1;
+  })();
+
+  const prevNav = useRef<{ idx: number; archived: boolean }>({ idx: -1, archived: false });
   const [back, setBack] = useState(false);
   const [installDismissed, setInstallDismissed] = useState(() => {
     try { return localStorage.getItem('installBannerDismissed') === '1'; } catch { return false; }
   });
   useEffect(() => {
-    const idx = NAV_ITEMS.findIndex(item => location.pathname.startsWith(item.path));
-    if (prevTabIdx.current >= 0 && idx >= 0) setBack(idx < prevTabIdx.current);
-    if (idx >= 0) prevTabIdx.current = idx;
-  }, [location.pathname]);
+    if (prevNav.current.idx >= 0 && activeNavIdx >= 0) {
+      if (activeNavIdx !== prevNav.current.idx) {
+        setBack(activeNavIdx < prevNav.current.idx);
+      } else if (prevNav.current.archived && !isOnArchivedRoute) {
+        setBack(true);
+      } else {
+        setBack(false);
+      }
+    }
+    if (activeNavIdx >= 0) {
+      prevNav.current = { idx: activeNavIdx, archived: isOnArchivedRoute };
+    }
+  }, [location.pathname, activeNavIdx, isOnArchivedRoute]);
 
   const navPaths = navItems.map(item => item.path).join('|');
   const handleSwipe = useCallback((dx: number) => {
     const paths = navPaths.split('|');
-    const currentIdx = paths.findIndex(p => location.pathname.startsWith(p));
+    const currentIdx = activeNavIdx;
     if (currentIdx < 0) return;
     if (dx < 0 && currentIdx < paths.length - 1) {
       navigate(paths[currentIdx + 1]);
     } else if (dx > 0 && currentIdx > 0) {
       navigate(paths[currentIdx - 1]);
     }
-  }, [location.pathname, navigate, navPaths]);
+  }, [activeNavIdx, navigate, navPaths]);
 
   useEffect(() => {
     const el = contentRef.current;
@@ -243,16 +287,19 @@ export default function AppShell({ user, onLogout }: Props) {
               key={path}
               to={path}
               className={({ isActive }) =>
-                `${styles.navItem} ${isActive ? styles.navItemActive : ''}`
+                `${styles.navItem} ${isNavActive(path, isActive) ? styles.navItemActive : ''}`
               }
             >
-              {({ isActive }) => (
-                <>
-                  <Icon active={isActive} />
-                  <span>{label}</span>
-                  {badgeFor(path) > 0 && <span className={styles.navBadge}>{badgeFor(path)}</span>}
-                </>
-              )}
+              {({ isActive }) => {
+                const active = isNavActive(path, isActive);
+                return (
+                  <>
+                    <Icon active={active} />
+                    <span>{label}</span>
+                    {badgeFor(path) > 0 && <span className={styles.navBadge}>{badgeFor(path)}</span>}
+                  </>
+                );
+              }}
             </NavLink>
           ))}
           <a
@@ -307,6 +354,8 @@ export default function AppShell({ user, onLogout }: Props) {
           <Route index element={<Navigate to="/home" replace />} />
           <Route path="home/*" element={<Home user={user} />} />
           <Route path="gallery/*" element={<Gallery user={user} />} />
+          <Route path="schedule/*" element={<Calendar user={user} title="일정" />} />
+          <Route path="calendar/*" element={<Navigate to="/schedule" replace />} />
           <Route path="trip/*" element={<Trip user={user} />} />
           <Route
             path="immigration/*"
@@ -318,6 +367,14 @@ export default function AppShell({ user, onLogout }: Props) {
           />
           <Route path="parenting/*" element={<Parenting user={user} />} />
           <Route path="life/*" element={<Life user={user} />} />
+          <Route
+            path="all/*"
+            element={
+              !hasArchived && immAccess !== null
+                ? <Navigate to="/home" replace />
+                : <All items={archivedItems} badgeFor={itemBadge} />
+            }
+          />
           <Route path="settings/*" element={<Settings user={user} onLogout={onLogout} />} />
         </Routes>
         </div>
@@ -330,16 +387,19 @@ export default function AppShell({ user, onLogout }: Props) {
             key={path}
             to={path}
             className={({ isActive }) =>
-              `${styles.tabItem} ${isActive ? styles.tabItemActive : ''} ${hideNarrow ? styles.tabItemNarrowHide : ''}`
+              `${styles.tabItem} ${isNavActive(path, isActive) ? styles.tabItemActive : ''} ${hideNarrow ? styles.tabItemNarrowHide : ''}`
             }
           >
-            {({ isActive }) => (
-              <>
-                <Icon active={isActive} />
-                <span>{label}</span>
-                {badgeFor(path) > 0 && <span className={styles.tabBadge} aria-label={`투표 기다리는 안건 ${badgeFor(path)}건`}>{badgeFor(path)}</span>}
-              </>
-            )}
+            {({ isActive }) => {
+              const active = isNavActive(path, isActive);
+              return (
+                <>
+                  <Icon active={active} />
+                  <span>{label}</span>
+                  {badgeFor(path) > 0 && <span className={styles.tabBadge} aria-label={`투표 기다리는 안건 ${badgeFor(path)}건`}>{badgeFor(path)}</span>}
+                </>
+              );
+            }}
           </NavLink>
         ))}
         <a
@@ -405,10 +465,10 @@ function ImmigrationIcon({ active }: IconProps) {
   );
 }
 
-function CalendarIcon() {
+function CalendarIcon({ active }: IconProps) {
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="4" width="18" height="18" rx="3" />
+      <rect x="3" y="4" width="18" height="18" rx="3" {...fillIf(active)} />
       <line x1="16" y1="2" x2="16" y2="6" />
       <line x1="8" y1="2" x2="8" y2="6" />
       <line x1="3" y1="10" x2="21" y2="10" />
@@ -448,6 +508,16 @@ function ParentingIcon({ active }: IconProps) {
 }
 
 function LifeIcon({ active }: IconProps) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9 4.5H7.5a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V6.5a2 2 0 0 0-2-2H15" {...fillIf(active)} />
+      <rect x="9" y="2.5" width="6" height="4" rx="1.3" />
+      <path d="M9 11.5h6M9 15.5h4" />
+    </svg>
+  );
+}
+
+function AllIcon({ active }: IconProps) {
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <rect x="3" y="3" width="7" height="7" rx="1.5" {...fillIf(active)} />

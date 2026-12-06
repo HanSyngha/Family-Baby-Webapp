@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import db from '../db.js';
 import { authenticate } from '../auth.js';
 import { checkVaccinationTodos } from './baby.js';
+import { expandRecurrence } from '../calendar-notify.js';
 
 function pad(n: number) { return String(n).padStart(2, '0'); }
 
@@ -51,58 +52,79 @@ export function registerHomeRoutes(app: FastifyInstance) {
     // 3. Today's events + upcoming 5 events
     const todayStart = today + ' 00:00:00';
     const todayEnd = today + ' 23:59:59';
+    const todayStartDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+    const todayEndDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
 
-    const todayEvents = db.prepare(`
+    const todayEvents = (db.prepare(`
       SELECT e.id, e.title, e.startAt, e.endAt, e.allDay, e.color
       FROM calendar_events e
       WHERE e.id NOT IN (SELECT eventId FROM calendar_recurrence)
       AND e.startAt <= ? AND e.endAt >= ?
-      AND (e.isPrivate = 0 OR e.creatorId = ?)
-    `).all(todayEnd, todayStart, userId) as any[];
+      AND (e.isPrivate = 0 OR e.creatorId = ? OR EXISTS(SELECT 1 FROM calendar_participants cp WHERE cp.eventId = e.id AND cp.userId = ?))
+    `).all(todayEnd, todayStart, userId, userId) as any[]).map(e => ({ ...e, allDay: !!e.allDay }));
 
-    // All recurring events (no date filter on base — hitsDate handles it)
+    // All recurring events (calendar.ts와 동일한 expandRecurrence로 판정)
     const recurringAll = db.prepare(`
-      SELECT e.id, e.title, e.startAt, e.endAt, e.allDay, e.color,
-        cr.type as recType, cr.interval as recInterval, cr.daysOfWeek, cr.dayOfMonth, cr.monthOfYear, cr.endDate
+      SELECT e.id, e.creatorId, e.title, e.startAt, e.endAt, e.allDay, e.color, e.isPrivate,
+        cr.type as recType, cr.interval as recInterval, cr.daysOfWeek, cr.dayOfMonth, cr.monthOfYear, cr.endDate, cr.count
       FROM calendar_events e
       JOIN calendar_recurrence cr ON cr.eventId = e.id
-      WHERE (e.isPrivate = 0 OR e.creatorId = ?)
-    `).all(userId) as any[];
+      WHERE (e.isPrivate = 0 OR e.creatorId = ? OR EXISTS(SELECT 1 FROM calendar_participants cp WHERE cp.eventId = e.id AND cp.userId = ?))
+    `).all(userId, userId) as any[];
 
-    const todayDate = new Date(today);
     for (const evt of recurringAll) {
-      if (hitsDate(evt, todayDate)) {
-        todayEvents.push({ id: evt.id, title: evt.title, startAt: evt.startAt, endAt: evt.endAt, allDay: !!evt.allDay, color: evt.color });
+      const instances = expandRecurrence(evt, {
+        type: evt.recType,
+        interval: evt.recInterval,
+        daysOfWeek: evt.daysOfWeek,
+        dayOfMonth: evt.dayOfMonth,
+        monthOfYear: evt.monthOfYear,
+        endDate: evt.endDate,
+        count: evt.count,
+      }, todayStartDate, todayEndDate);
+      for (const inst of instances) {
+        todayEvents.push({ id: evt.id, title: evt.title, startAt: inst.startAt, endAt: inst.endAt, allDay: inst.allDay, color: evt.color });
       }
     }
+    todayEvents.sort((a: any, b: any) => {
+      if (a.allDay && !b.allDay) return -1;
+      if (!a.allDay && b.allDay) return 1;
+      return a.startAt.localeCompare(b.startAt);
+    });
 
     // Upcoming events (next 5 after today, including recurring)
-    const upcomingNonRec = db.prepare(`
+    const upcomingNonRec = (db.prepare(`
       SELECT e.id, e.title, e.startAt, e.endAt, e.allDay, e.color
       FROM calendar_events e
       WHERE e.id NOT IN (SELECT eventId FROM calendar_recurrence)
       AND e.startAt > ?
-      AND (e.isPrivate = 0 OR e.creatorId = ?)
+      AND (e.isPrivate = 0 OR e.creatorId = ? OR EXISTS(SELECT 1 FROM calendar_participants cp WHERE cp.eventId = e.id AND cp.userId = ?))
       ORDER BY e.startAt ASC
       LIMIT 10
-    `).all(todayEnd, userId) as any[];
+    `).all(todayEnd, userId, userId) as any[]).map(e => ({ ...e, allDay: !!e.allDay }));
 
-    // Expand recurring events for next 90 days
+    // Expand recurring events for next 90 days (calendar.ts와 동일 규칙)
     const upcomingEvents: any[] = [...upcomingNonRec];
-    const futureEnd = new Date(now.getTime() + 90 * 86400000);
+    const tomorrowStartDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0);
+    const futureEndDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 90, 23, 59, 59);
     for (const evt of recurringAll) {
-      const base = new Date(evt.startAt);
-      const baseDuration = new Date(evt.endAt).getTime() - base.getTime();
-      // Check each day from tomorrow to futureEnd
-      for (let d = new Date(todayDate.getTime() + 86400000); d <= futureEnd; d.setDate(d.getDate() + 1)) {
-        if (hitsDate(evt, d)) {
-          const instEnd = new Date(d.getTime() + baseDuration);
+      const instances = expandRecurrence(evt, {
+        type: evt.recType,
+        interval: evt.recInterval,
+        daysOfWeek: evt.daysOfWeek,
+        dayOfMonth: evt.dayOfMonth,
+        monthOfYear: evt.monthOfYear,
+        endDate: evt.endDate,
+        count: evt.count,
+      }, tomorrowStartDate, futureEndDate);
+      for (const inst of instances) {
+        if (inst.startAt > todayEnd) {
           upcomingEvents.push({
             id: evt.id,
             title: evt.title,
-            startAt: `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(base.getHours())}:${pad(base.getMinutes())}:00`,
-            endAt: `${instEnd.getFullYear()}-${pad(instEnd.getMonth()+1)}-${pad(instEnd.getDate())} ${pad(instEnd.getHours())}:${pad(instEnd.getMinutes())}:00`,
-            allDay: !!evt.allDay,
+            startAt: inst.startAt,
+            endAt: inst.endAt,
+            allDay: inst.allDay,
             color: evt.color,
           });
         }
@@ -188,33 +210,4 @@ export function registerHomeRoutes(app: FastifyInstance) {
       },
     };
   });
-}
-
-function hitsDate(evt: any, targetDate: Date): boolean {
-  const base = new Date(evt.startAt);
-  const { recType, recInterval, endDate } = evt;
-
-  if (endDate && new Date(endDate) < targetDate) return false;
-
-  if (recType === 'daily') {
-    const daysDiff = Math.floor((targetDate.getTime() - new Date(base.getFullYear(), base.getMonth(), base.getDate()).getTime()) / 86400000);
-    return daysDiff >= 0 && daysDiff % recInterval === 0;
-  } else if (recType === 'weekly') {
-    const days = evt.daysOfWeek ? JSON.parse(evt.daysOfWeek) : [base.getDay()];
-    if (!days.includes(targetDate.getDay())) return false;
-    const weeksDiff = Math.floor((targetDate.getTime() - new Date(base.getFullYear(), base.getMonth(), base.getDate()).getTime()) / (7 * 86400000));
-    return weeksDiff >= 0 && weeksDiff % recInterval === 0;
-  } else if (recType === 'monthly') {
-    const dayOfMonth = evt.dayOfMonth || base.getDate();
-    if (targetDate.getDate() !== dayOfMonth) return false;
-    const monthsDiff = (targetDate.getFullYear() - base.getFullYear()) * 12 + targetDate.getMonth() - base.getMonth();
-    return monthsDiff >= 0 && monthsDiff % recInterval === 0;
-  } else if (recType === 'yearly') {
-    const month = evt.monthOfYear ? evt.monthOfYear - 1 : base.getMonth();
-    const day = evt.dayOfMonth || base.getDate();
-    if (targetDate.getMonth() !== month || targetDate.getDate() !== day) return false;
-    const yearsDiff = targetDate.getFullYear() - base.getFullYear();
-    return yearsDiff >= 0 && yearsDiff % recInterval === 0;
-  }
-  return false;
 }

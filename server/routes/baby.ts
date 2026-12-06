@@ -4,7 +4,6 @@ import { authenticate } from '../auth.js';
 import { sendPushToOthers, getUserName } from '../push.js';
 import { triggerPrediction } from '../baby-predictor.js';
 import { chatCompletion, nowKSTString } from '../llm-client.js';
-import { endAutoSleeps } from '../auto-sleep.js';
 
 interface FeedingRow {
   id: number;
@@ -29,7 +28,6 @@ interface SleepRow {
   durationSec: number | null;
   memo: string;
   createdAt: string;
-  isAutoSleep: number;
 }
 
 interface DiaperRow {
@@ -475,14 +473,6 @@ export function registerBabyRoutes(app: FastifyInstance) {
     `).run(key, value);
     console.log(`[Baby] Setting updated: ${key}=${value}`);
     return { ok: true };
-  });
-
-  // ============================================================
-  // 자동 수면 - 앱 복귀 시 종료
-  // ============================================================
-
-  app.post('/api/baby/auto-sleep/resume', { preHandler: authenticate }, async () => {
-    return endAutoSleeps();
   });
 
   // ============================================================

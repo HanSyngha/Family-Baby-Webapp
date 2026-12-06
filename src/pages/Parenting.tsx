@@ -86,7 +86,6 @@ export default function Parenting({ user }: Props) {
   const [activeTab, setActiveTab] = useState<SubTab>('feeding');
   const [feedings, setFeedings] = useState<Feeding[]>([]);
   const [sleeps, setSleeps] = useState<Sleep[]>([]);
-  const [autoSleepEnabled, setAutoSleepEnabled] = useState(false);
   const [summary, setSummary] = useState<BabySummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [predicting, setPredicting] = useState(false);
@@ -290,14 +289,6 @@ export default function Parenting({ user }: Props) {
     setLoading(true);
     loadData();
   }, [loadData]);
-
-  // 자동 수면 설정 로드
-  useEffect(() => {
-    api.getBabySettings().then(settings => {
-      const s = settings.find(s => s.key === 'auto_sleep_enabled');
-      setAutoSleepEnabled(s?.value === 'true');
-    }).catch(() => {});
-  }, []);
 
   const loadVaccinations = useCallback(async () => {
     setVaccLoading(true);
@@ -525,16 +516,6 @@ export default function Parenting({ user }: Props) {
   // ============================================================
   // Sleep — 잠든 시간 / 깬 시간 기록
   // ============================================================
-
-  const toggleAutoSleep = useCallback(async () => {
-    const newVal = !autoSleepEnabled;
-    setAutoSleepEnabled(newVal);
-    try {
-      await api.updateBabySetting('auto_sleep_enabled', String(newVal));
-    } catch {
-      setAutoSleepEnabled(!newVal);
-    }
-  }, [autoSleepEnabled]);
 
   const openSleepModal = useCallback((type: 'sleep' | 'wake') => {
     setSleepDateTime(toDatetimeLocal());
@@ -1171,18 +1152,6 @@ export default function Parenting({ user }: Props) {
             <span className={styles.actionBtnSub}>{unmatchedSleep ? `${formatTime(unmatchedSleep.startedAt)}부터 수면 중` : '연결할 기록 없음'}</span>
           </button>
         </div>
-        <div className={styles.autoSleepToggle}>
-          <div className={styles.autoSleepInfo}>
-            <span className={styles.autoSleepLabel}>자동 수면 기록</span>
-            <span className={styles.autoSleepDesc}>부모 모두 30분 미접속 시 자동 기록</span>
-          </div>
-          <button
-            className={`${styles.toggleSwitch} ${autoSleepEnabled ? styles.toggleOn : ''}`}
-            onClick={toggleAutoSleep}
-          >
-            <span className={styles.toggleKnob} />
-          </button>
-        </div>
         {renderSleepList()}
       </>
     );
@@ -1214,7 +1183,6 @@ export default function Parenting({ user }: Props) {
                 <div className={styles.recordInfo}>
                   <div className={styles.recordTitle}>
                     {s.endedAt ? formatDuration(s.durationSec || 0) : '수면 중...'}
-                    {s.isAutoSleep ? <span className={styles.autoSleepBadge}>자동</span> : null}
                   </div>
                   <div className={styles.recordDetail}>
                     {s.endedAt ? `${formatTime(s.startedAt)} ~ ${formatTime(s.endedAt)}` : formatTime(s.startedAt)}

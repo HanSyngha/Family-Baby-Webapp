@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, type User, type CalendarEvent } from '../api';
 import { useBackClose } from '../hooks/useBackClose';
 import styles from './Calendar.module.css';
@@ -6,12 +7,13 @@ import styles from './Calendar.module.css';
 interface Props {
   user: User;
   embedded?: boolean;
+  title?: string;
 }
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
 const EVENT_COLORS = [
-  'var(--color-primary)', // Blue
+  'var(--color-primary)', // Peanut Primary
   '#FF3B30', // Red
   '#FF9F0A', // Orange
   '#FFCC00', // Yellow
@@ -38,6 +40,14 @@ const REMINDER_OPTIONS: { value: number; label: string }[] = [
 
 function pad(n: number) { return n.toString().padStart(2, '0'); }
 
+/** "YYYY-MM-DD HH:MM:SS" / "YYYY-MM-DD"를 iOS Safari에서도 안전하게 로컬 Date로 파싱 */
+function parseDateTime(str: string): Date {
+  const [datePart, timePart = '00:00:00'] = str.trim().split(/[ T]/);
+  const [y, m, d] = datePart.split('-').map(Number);
+  const [hh = 0, mm = 0, ss = 0] = timePart.split(':').map(Number);
+  return new Date(y, m - 1, d, hh, mm, ss);
+}
+
 function toLocalDateStr(d: Date) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
@@ -47,12 +57,12 @@ function toLocalTimeStr(d: Date) {
 }
 
 function formatDateKR(dateStr: string) {
-  const d = new Date(dateStr);
+  const d = parseDateTime(dateStr);
   return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEKDAYS[d.getDay()]})`;
 }
 
 function formatTimeKR(dateStr: string) {
-  const d = new Date(dateStr);
+  const d = parseDateTime(dateStr);
   const h = d.getHours();
   const m = d.getMinutes();
   const ampm = h < 12 ? '오전' : '오후';
@@ -66,18 +76,12 @@ function getMonthDays(year: number, month: number): { date: Date; isCurrentMonth
   const startDay = firstDay.getDay();
   const days: { date: Date; isCurrentMonth: boolean }[] = [];
 
-  // Previous month fill
   for (let i = startDay - 1; i >= 0; i--) {
-    const d = new Date(year, month, -i);
-    days.push({ date: d, isCurrentMonth: false });
+    days.push({ date: new Date(year, month, -i), isCurrentMonth: false });
   }
-
-  // Current month
   for (let i = 1; i <= lastDay.getDate(); i++) {
     days.push({ date: new Date(year, month, i), isCurrentMonth: true });
   }
-
-  // Next month fill to complete grid (always 6 rows)
   const remaining = 42 - days.length;
   for (let i = 1; i <= remaining; i++) {
     days.push({ date: new Date(year, month + 1, i), isCurrentMonth: false });
@@ -110,6 +114,8 @@ function makeDefaultForm(selectedDate?: string): EventFormData {
   nextHour.setHours(nextHour.getHours() + 1, 0, 0, 0);
   const endHour = new Date(nextHour);
   endHour.setHours(endHour.getHours() + 1);
+  // 23시→다음날 00시로 넘어갈 때 같은 날 23:59로 자연스럽게 보정
+  const wrapsDay = nextHour.getDate() !== endHour.getDate();
 
   return {
     title: '',
@@ -117,7 +123,7 @@ function makeDefaultForm(selectedDate?: string): EventFormData {
     startDate: dateStr,
     startTime: toLocalTimeStr(nextHour),
     endDate: dateStr,
-    endTime: toLocalTimeStr(endHour),
+    endTime: wrapsDay ? '23:59' : toLocalTimeStr(endHour),
     allDay: false,
     point: false,
     color: EVENT_COLORS[0],
@@ -130,8 +136,8 @@ function makeDefaultForm(selectedDate?: string): EventFormData {
 }
 
 function eventToForm(ev: CalendarEvent): EventFormData {
-  const start = new Date(ev.startAt);
-  const end = new Date(ev.endAt);
+  const start = parseDateTime(ev.startAt);
+  const end = parseDateTime(ev.endAt);
   return {
     title: ev.title,
     description: ev.description || '',
@@ -150,69 +156,168 @@ function eventToForm(ev: CalendarEvent): EventFormData {
   };
 }
 
-export default function Calendar({ user, embedded }: Props) {
+function isValidDateParam(s: string | null): s is string {
+  return !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
+}
+
+export default function Calendar({ user, embedded, title = '일정' }: Props) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const today = useMemo(() => new Date(), []);
   const todayStr = useMemo(() => toLocalDateStr(today), [today]);
 
-  const [year, setYear] = useState(today.getFullYear());
-  const [month, setMonth] = useState(today.getMonth());
-  const [selectedDate, setSelectedDate] = useState<string>(todayStr);
+  const initialDateParam = searchParams.get('date');
+  const initialDate = isValidDateParam(initialDateParam) ? initialDateParam : todayStr;
+  const initialParsed = parseDateTime(initialDate);
+
+  const [yearMonth, setYearMonth] = useState(() => ({
+    year: initialParsed.getFullYear(),
+    month: initialParsed.getMonth(),
+  }));
+  const { year, month } = yearMonth;
+
+  const [selectedDate, setSelectedDate] = useState<string>(initialDate);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [loading, setLoading] = useState(true);
-  const [slideDir, setSlideDir] = useState<'left' | 'right' | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [slideDir, setSlideDir] = useState<'left' | 'right' | 'slideInLeft' | 'slideInRight' | null>(null);
+
   const [showModal, setShowModal] = useState(false);
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
   const [viewingEvent, setViewingEvent] = useState<CalendarEvent | null>(null);
-  const [form, setForm] = useState<EventFormData>(makeDefaultForm());
+  const [form, setForm] = useState<EventFormData>(() => makeDefaultForm(initialDate));
+  const initialFormSnapshotRef = useRef<string>('');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [users, setUsers] = useState<User[]>([]);
+
   const [confirmDelete, setConfirmDelete] = useState<CalendarEvent | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  const [toast, setToast] = useState<string | null>(null);
+  const [pendingLink, setPendingLink] = useState<{ eventId: number; date?: string } | null>(null);
+
   const gridRef = useRef<HTMLDivElement>(null);
-  const touchStartX = useRef<number | null>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const loadedMonthRef = useRef<string>('');
 
   const monthStr = `${year}-${pad(month + 1)}`;
 
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 3500);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  // 알림 주소 쿼리 처리: /schedule?date=YYYY-MM-DD&event=ID
+  const paramDate = searchParams.get('date');
+  const paramEvent = searchParams.get('event');
+  useEffect(() => {
+    if (!paramDate && !paramEvent) return;
+    let validDate: string | undefined;
+    if (isValidDateParam(paramDate)) {
+      const d = parseDateTime(paramDate);
+      if (!Number.isNaN(d.getTime())) {
+        validDate = paramDate;
+        setYearMonth({ year: d.getFullYear(), month: d.getMonth() });
+        setSelectedDate(paramDate);
+      }
+    }
+    const parsedId = paramEvent ? Number(paramEvent) : NaN;
+    if (Number.isInteger(parsedId) && parsedId > 0) {
+      setPendingLink({ eventId: parsedId, date: validDate });
+    }
+    // 소비한 쿼리는 깔끔하게 정리해 새로고침/닫기 때 다시 열리지 않게 한다.
+    setSearchParams({}, { replace: true });
+  }, [paramDate, paramEvent, setSearchParams]);
+
   // Load events for current month
   const loadEvents = useCallback(async (m?: string) => {
+    const targetMonth = m || monthStr;
+    setLoadError(null);
     try {
-      const data = await api.getCalendarEvents(m || monthStr);
+      const data = await api.getCalendarEvents(targetMonth);
       setEvents(data);
+      loadedMonthRef.current = targetMonth;
     } catch (e) {
       console.error('Failed to load events:', e);
+      setLoadError(e instanceof Error && e.message ? `일정을 불러오지 못했어요 (${e.message})` : '일정을 불러오지 못했어요.');
     }
   }, [monthStr]);
 
   useEffect(() => {
     setLoading(true);
-    loadEvents().finally(() => setLoading(false));
-  }, [monthStr]); // eslint-disable-line react-hooks/exhaustive-deps
+    loadEvents(monthStr).finally(() => setLoading(false));
+  }, [monthStr, loadEvents]);
 
   // Load users for participant picker
   useEffect(() => {
     api.getUsers().then(setUsers).catch(() => {});
   }, []);
 
+  // 알림 딥링크(?date=...&event=ID)로 들어온 일정 상세 자동 열기
+  useEffect(() => {
+    if (!pendingLink || loading) return;
+    const { eventId, date } = pendingLink;
+    if (date && loadedMonthRef.current !== date.slice(0, 7)) return;
+
+    const match = events.find(ev =>
+      (ev.id === eventId || ev.originalEventId === eventId) &&
+      (!date || (ev.instanceDate || ev.startAt.slice(0, 10)) === date),
+    ) || events.find(ev => ev.id === eventId || ev.originalEventId === eventId);
+
+    if (match) {
+      setViewingEvent(match);
+      setPendingLink(null);
+      return;
+    }
+
+    let cancelled = false;
+    api.getCalendarEvent(eventId)
+      .then(ev => {
+        if (cancelled) return;
+        const evDate = ev.startAt.slice(0, 10);
+        if (isValidDateParam(evDate)) {
+          const d = parseDateTime(evDate);
+          setYearMonth({ year: d.getFullYear(), month: d.getMonth() });
+          setSelectedDate(evDate);
+        }
+        setViewingEvent(ev);
+      })
+      .catch(() => {
+        if (!cancelled) showToast('해당 일정을 찾을 수 없어요.');
+      })
+      .finally(() => {
+        if (!cancelled) setPendingLink(null);
+      });
+    return () => { cancelled = true; };
+  }, [pendingLink, loading, events, showToast]);
+
   // Month navigation
   const navigateMonth = useCallback((dir: -1 | 1) => {
     setSlideDir(dir === 1 ? 'left' : 'right');
     setTimeout(() => {
-      setMonth(prev => {
-        let newMonth = prev + dir;
-        let newYear = year;
+      setYearMonth(prev => {
+        let newMonth = prev.month + dir;
+        let newYear = prev.year;
         if (newMonth < 0) { newMonth = 11; newYear--; }
         if (newMonth > 11) { newMonth = 0; newYear++; }
-        setYear(newYear);
-        return newMonth;
+        return { year: newYear, month: newMonth };
       });
-      setSlideDir(dir === 1 ? 'slideInLeft' as any : 'slideInRight' as any);
+      setSlideDir(dir === 1 ? 'slideInLeft' : 'slideInRight');
       setTimeout(() => setSlideDir(null), 300);
-    }, 250);
-  }, [year]);
+    }, 220);
+  }, []);
 
   const goToToday = useCallback(() => {
     const t = new Date();
-    setYear(t.getFullYear());
-    setMonth(t.getMonth());
+    setYearMonth({ year: t.getFullYear(), month: t.getMonth() });
     setSelectedDate(toLocalDateStr(t));
   }, []);
 
@@ -221,48 +326,86 @@ export default function Calendar({ user, embedded }: Props) {
   // Calendar grid data
   const days = useMemo(() => getMonthDays(year, month), [year, month]);
 
-  // Events grouped by date
+  // Events grouped by date (여러 날에 걸친 일정도 각 날짜에 표시)
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>();
+    const gridStart = days.length > 0 ? toLocalDateStr(days[0].date) : '';
+    const gridEnd = days.length > 0 ? toLocalDateStr(days[days.length - 1].date) : '';
+
+    const pushTo = (dateKey: string, ev: CalendarEvent) => {
+      const arr = map.get(dateKey);
+      if (arr) arr.push(ev);
+      else map.set(dateKey, [ev]);
+    };
+
     for (const ev of events) {
-      const dateKey = ev.instanceDate || toLocalDateStr(new Date(ev.startAt));
-      const arr = map.get(dateKey) || [];
-      arr.push(ev);
-      map.set(dateKey, arr);
+      const startKey = ev.instanceDate || toLocalDateStr(parseDateTime(ev.startAt));
+      const endKey = toLocalDateStr(parseDateTime(ev.endAt));
+      if (!endKey || endKey <= startKey) {
+        pushTo(startKey, ev);
+        continue;
+      }
+      const clampedStart = gridStart && startKey < gridStart ? gridStart : startKey;
+      const clampedEnd = gridEnd && endKey > gridEnd ? gridEnd : endKey;
+      const cur = parseDateTime(clampedStart);
+      const last = parseDateTime(clampedEnd);
+      let guard = 0;
+      while (cur <= last && guard < 45) {
+        pushTo(toLocalDateStr(cur), ev);
+        cur.setDate(cur.getDate() + 1);
+        guard++;
+      }
     }
     return map;
-  }, [events]);
+  }, [events, days]);
 
-  // Events for selected date
+  // Events for selected date (memoized sorted copy — 원본 배열 불변 유지)
   const selectedEvents = useMemo(() => {
-    return eventsByDate.get(selectedDate) || [];
+    const list = eventsByDate.get(selectedDate) || [];
+    return [...list].sort((a, b) => {
+      if (a.allDay && !b.allDay) return -1;
+      if (!a.allDay && b.allDay) return 1;
+      return parseDateTime(a.startAt).getTime() - parseDateTime(b.startAt).getTime();
+    });
   }, [eventsByDate, selectedDate]);
 
-  // Touch swipe for month navigation
+  // Touch swipe for month navigation (세로 스크롤 오작동 방지)
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
-    touchStartX.current = e.touches[0].clientX;
+    touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
   }, []);
 
   const handleTouchEnd = useCallback((e: React.TouchEvent) => {
-    if (touchStartX.current === null) return;
-    const diff = e.changedTouches[0].clientX - touchStartX.current;
-    touchStartX.current = null;
-    if (Math.abs(diff) > 60) {
-      navigateMonth(diff > 0 ? -1 : 1);
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start) return;
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      navigateMonth(dx > 0 ? -1 : 1);
     }
   }, [navigateMonth]);
 
   // Modal management
+  const isDirty = showModal && JSON.stringify(form) !== initialFormSnapshotRef.current;
+
   const openCreateModal = useCallback((date?: string) => {
-    setForm(makeDefaultForm(date || selectedDate));
+    const nextForm = makeDefaultForm(date || selectedDate);
+    initialFormSnapshotRef.current = JSON.stringify(nextForm);
+    setForm(nextForm);
     setEditingEvent(null);
+    setSaveError(null);
+    setConfirmDiscard(false);
     setShowModal(true);
   }, [selectedDate]);
 
   const openEditModal = useCallback((ev: CalendarEvent) => {
-    setForm(eventToForm(ev));
+    const nextForm = eventToForm(ev);
+    initialFormSnapshotRef.current = JSON.stringify(nextForm);
+    setForm(nextForm);
     setEditingEvent(ev);
     setViewingEvent(null);
+    setSaveError(null);
+    setConfirmDiscard(false);
     setShowModal(true);
   }, []);
 
@@ -270,39 +413,50 @@ export default function Calendar({ user, embedded }: Props) {
     setViewingEvent(ev);
   }, []);
 
-  const closeModal = useCallback(() => {
+  const forceCloseModal = useCallback(() => {
+    setConfirmDiscard(false);
     setShowModal(false);
     setEditingEvent(null);
     setViewingEvent(null);
+    setSaveError(null);
   }, []);
 
+  const requestCloseModal = useCallback(() => {
+    if (showModal && isDirty) {
+      setConfirmDiscard(true);
+      return;
+    }
+    forceCloseModal();
+  }, [showModal, isDirty, forceCloseModal]);
+
   // 상세→편집 전환은 같은 history 칸을 이어 써야 한 번의 뒤로가기로 닫힌다.
-  useBackClose(showModal || viewingEvent !== null, closeModal, 'calendar');
-  useBackClose(confirmDelete !== null, () => setConfirmDelete(null), 'calendar-confirm');
+  // 작성 중 변경사항이 있는 채로 뒤로가기 시 discard 확인창이 최상단 칸을 이어받아 보호한다.
+  useBackClose((showModal && !confirmDiscard) || viewingEvent !== null, requestCloseModal, 'calendar');
+  useBackClose(confirmDiscard, () => setConfirmDiscard(false), 'calendar-discard');
+  useBackClose(confirmDelete !== null, () => { setConfirmDelete(null); setDeleteError(null); }, 'calendar-confirm');
 
   // Form handlers
   const updateForm = useCallback(<K extends keyof EventFormData>(key: K, value: EventFormData[K]) => {
+    setSaveError(null);
     setForm(prev => {
       const next = { ...prev, [key]: value };
-      // Auto-adjust end date/time when start changes
       if (key === 'startDate' && next.endDate < next.startDate) {
         next.endDate = next.startDate;
       }
-      if (key === 'startDate' && next.startDate === next.endDate && next.startTime >= next.endTime) {
-        const [h, m] = (next.startTime).split(':').map(Number);
-        const endH = h + 1;
-        next.endTime = `${pad(endH > 23 ? 23 : endH)}:${pad(m)}`;
-      }
-      if (key === 'startTime' && next.startDate === next.endDate && next.startTime >= next.endTime) {
-        const [h, m] = (value as string).split(':').map(Number);
-        const endH = h + 1;
-        next.endTime = `${pad(endH > 23 ? 23 : endH)}:${pad(m)}`;
+      if ((key === 'startDate' || key === 'startTime') && next.startDate === next.endDate && next.startTime >= next.endTime) {
+        const [h, m] = next.startTime.split(':').map(Number);
+        if (h < 23) {
+          next.endTime = `${pad(h + 1)}:${pad(m)}`;
+        } else {
+          next.endTime = '23:59';
+        }
       }
       return next;
     });
   }, []);
 
   const toggleReminder = useCallback((val: number) => {
+    setSaveError(null);
     setForm(prev => ({
       ...prev,
       reminders: prev.reminders.includes(val)
@@ -312,6 +466,7 @@ export default function Calendar({ user, embedded }: Props) {
   }, []);
 
   const toggleParticipant = useCallback((userId: number) => {
+    setSaveError(null);
     setForm(prev => ({
       ...prev,
       participantIds: prev.participantIds.includes(userId)
@@ -323,17 +478,24 @@ export default function Calendar({ user, embedded }: Props) {
   // Save event
   const handleSave = useCallback(async () => {
     if (!form.title.trim() || saving) return;
-    setSaving(true);
-    try {
-      const startAt = form.allDay
-        ? `${form.startDate} 00:00:00`
-        : `${form.startDate} ${form.startTime}:00`;
-      const endAt = form.point
-        ? startAt
-        : form.allDay
-          ? `${form.endDate} 23:59:59`
-          : `${form.endDate} ${form.endTime}:00`;
+    const startAt = form.allDay
+      ? `${form.startDate} 00:00:00`
+      : `${form.startDate} ${form.startTime}:00`;
+    const endAt = form.point
+      ? startAt
+      : form.allDay
+        ? `${form.endDate} 23:59:59`
+        : `${form.endDate} ${form.endTime}:00`;
 
+    if (!form.point && parseDateTime(endAt).getTime() < parseDateTime(startAt).getTime()) {
+      setSaveError('종료 시각은 시작 시각 이후로 설정해 주세요.');
+      modalRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    setSaving(true);
+    setSaveError(null);
+    try {
       const payload = {
         title: form.title.trim(),
         description: form.description.trim(),
@@ -356,33 +518,50 @@ export default function Calendar({ user, embedded }: Props) {
         await api.createCalendarEvent(payload);
       }
 
-      closeModal();
+      forceCloseModal();
       await loadEvents();
     } catch (e) {
       console.error('Failed to save event:', e);
+      const msg = e instanceof Error && e.message ? `저장하지 못했어요 (${e.message})` : '저장하지 못했어요. 다시 시도해 주세요.';
+      setSaveError(msg);
+      modalRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setSaving(false);
     }
-  }, [form, saving, editingEvent, closeModal, loadEvents]);
+  }, [form, saving, editingEvent, forceCloseModal, loadEvents]);
 
   // Delete event
   const handleDelete = useCallback(async (ev: CalendarEvent) => {
+    if (deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
     try {
       await api.deleteCalendarEvent(ev.id);
       setConfirmDelete(null);
-      setViewingEvent(null);
-      setShowModal(false);
+      forceCloseModal();
       await loadEvents();
     } catch (e) {
       console.error('Failed to delete event:', e);
+      setDeleteError(e instanceof Error && e.message ? `삭제하지 못했어요 (${e.message})` : '삭제하지 못했어요. 다시 시도해 주세요.');
+    } finally {
+      setDeleting(false);
     }
-  }, [loadEvents]);
+  }, [deleting, forceCloseModal, loadEvents]);
+
+  // Day cell click (다른 달 날짜를 누르면 해당 달로 함께 이동)
+  const handleDayClick = useCallback((date: Date, isCurrent: boolean) => {
+    const dateStr = toLocalDateStr(date);
+    setSelectedDate(dateStr);
+    if (!isCurrent) {
+      setYearMonth({ year: date.getFullYear(), month: date.getMonth() });
+    }
+  }, []);
 
   // Grid slide animation class
   const slideClass = slideDir === 'left' ? styles.slideLeft
     : slideDir === 'right' ? styles.slideRight
-    : slideDir === ('slideInLeft' as any) ? styles.slideInLeft
-    : slideDir === ('slideInRight' as any) ? styles.slideInRight
+    : slideDir === 'slideInLeft' ? styles.slideInLeft
+    : slideDir === 'slideInRight' ? styles.slideInRight
     : '';
 
   return (
@@ -395,10 +574,10 @@ export default function Calendar({ user, embedded }: Props) {
               <img src="/icons/logo-web.png" alt="" className={styles.pageLogo} />
               <span className={styles.brandName}>땅콩패밀리</span>
             </div>
-            <h1 className={styles.pageTitle}>캘린더</h1>
+            <h1 className={styles.pageTitle}>{title}</h1>
           </div>
           <div className={styles.headerActions}>
-            <button className={styles.addBtn} onClick={() => openCreateModal()}>
+            <button type="button" className={styles.addBtn} onClick={() => openCreateModal()}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
                 <path d="M12 5v14M5 12h14" />
               </svg>
@@ -408,34 +587,61 @@ export default function Calendar({ user, embedded }: Props) {
         </div>
       )}
 
+      {toast && (
+        <div className={styles.toast} role="status">{toast}</div>
+      )}
+
       <div className={styles.main}>
         {/* Month Navigator */}
         <div className={styles.monthNav}>
-          <button className={styles.monthNavBtn} onClick={() => navigateMonth(-1)} aria-label="이전 달">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M15 18l-6-6 6-6" />
-            </svg>
-          </button>
-          <button className={styles.monthLabel} onClick={goToToday}>
-            {year}년 {month + 1}월
-          </button>
-          <button className={styles.monthNavBtn} onClick={() => navigateMonth(1)} aria-label="다음 달">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M9 18l6-6-6-6" />
-            </svg>
-          </button>
+          <div className={styles.monthControls}>
+            <button type="button" className={styles.monthNavBtn} onClick={() => navigateMonth(-1)} aria-label="이전 달">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M15 18l-6-6 6-6" />
+              </svg>
+            </button>
+            <button type="button" className={styles.monthLabel} onClick={goToToday}>
+              {year}년 {month + 1}월
+            </button>
+            <button type="button" className={styles.monthNavBtn} onClick={() => navigateMonth(1)} aria-label="다음 달">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 18l6-6-6-6" />
+              </svg>
+            </button>
+          </div>
           <button
+            type="button"
             className={`${styles.todayBtn} ${isCurrentMonth ? styles.todayBtnHidden : ''}`}
             onClick={goToToday}
+            tabIndex={isCurrentMonth ? -1 : 0}
+            aria-hidden={isCurrentMonth}
           >
-            오늘
+            <span className={styles.todayBtnPill}>오늘</span>
           </button>
         </div>
+
+        {/* Load Error Banner */}
+        {loadError && (
+          <div className={styles.errorBanner} role="alert">
+            <span className={styles.errorBannerText}>{loadError}</span>
+            <button
+              type="button"
+              className={styles.retryBtn}
+              onClick={() => {
+                setLoading(true);
+                loadEvents().finally(() => setLoading(false));
+              }}
+            >
+              다시 시도
+            </button>
+          </div>
+        )}
 
         {/* Calendar Grid */}
         <div
           className={styles.calendarContainer}
           ref={gridRef}
+          data-no-tab-swipe
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
         >
@@ -473,7 +679,7 @@ export default function Calendar({ user, embedded }: Props) {
                       isToday && styles.dayToday,
                       isSelected && styles.daySelected,
                     ].filter(Boolean).join(' ')}
-                    onClick={() => setSelectedDate(dateStr)}
+                    onClick={() => handleDayClick(date, isCurrent)}
                   >
                     <span className={styles.dayNumber}>{date.getDate()}</span>
                     {dayEvents.length > 0 && (
@@ -500,94 +706,96 @@ export default function Calendar({ user, embedded }: Props) {
             <div className={styles.selectedDayHeader}>
               <span className={styles.selectedDayTitle}>
                 {(() => {
-                  const d = new Date(selectedDate + 'T00:00:00');
+                  const d = parseDateTime(selectedDate);
                   return `${d.getMonth() + 1}월 ${d.getDate()}일 ${WEEKDAYS[d.getDay()]}요일`;
                 })()}
               </span>
-              <button className={styles.addDayBtn} onClick={() => openCreateModal(selectedDate)}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
-                추가
+              <button type="button" className={styles.addDayBtn} onClick={() => openCreateModal(selectedDate)}>
+                <span className={styles.addDayBtnPill}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                  추가
+                </span>
               </button>
             </div>
 
             {selectedEvents.length === 0 ? (
-              <div className={styles.emptyDay}>
-                <div className={styles.emptyDayIcon}>
-                  <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                    <line x1="16" y1="2" x2="16" y2="6" />
-                    <line x1="8" y1="2" x2="8" y2="6" />
-                    <line x1="3" y1="10" x2="21" y2="10" />
-                  </svg>
+              loadError ? null : (
+                <div className={styles.emptyDay}>
+                  <div className={styles.emptyDayIcon}>
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                      <line x1="16" y1="2" x2="16" y2="6" />
+                      <line x1="8" y1="2" x2="8" y2="6" />
+                      <line x1="3" y1="10" x2="21" y2="10" />
+                    </svg>
+                  </div>
+                  <div>일정이 없습니다</div>
                 </div>
-                <div>일정이 없습니다</div>
-              </div>
+              )
             ) : (
               <div className={styles.eventList}>
-                {selectedEvents
-                  .sort((a, b) => {
-                    if (a.allDay && !b.allDay) return -1;
-                    if (!a.allDay && b.allDay) return 1;
-                    return new Date(a.startAt).getTime() - new Date(b.startAt).getTime();
-                  })
-                  .map((ev, i) => (
-                    <div
-                      key={ev.id + '-' + i}
-                      className={styles.eventCard}
-                      style={{ animationDelay: `${i * 0.05}s` }}
-                      onClick={() => openViewModal(ev)}
-                    >
-                      <div className={styles.eventColorBar} style={{ background: ev.color || EVENT_COLORS[0] }} />
-                      <div className={styles.eventCardContent}>
-                        <div className={styles.eventTitle}>
-                          {ev.title}
-                          {ev.isPrivate && (
-                            <span className={styles.eventPrivate}>
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                              </svg>
-                            </span>
-                          )}
-                          {ev.recurrence && (
-                            <span className={styles.recurrenceBadge}>
-                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-                                <path d="M17 1l4 4-4 4" />
-                                <path d="M3 11V9a4 4 0 0 1 4-4h14" />
-                                <path d="M7 23l-4-4 4-4" />
-                                <path d="M21 13v2a4 4 0 0 1-4 4H3" />
-                              </svg>
-                            </span>
-                          )}
-                        </div>
-                        <div className={styles.eventTime}>
-                          {ev.allDay ? '종일' : ev.startAt === ev.endAt ? formatTimeKR(ev.startAt) : `${formatTimeKR(ev.startAt)} — ${formatTimeKR(ev.endAt)}`}
-                        </div>
-                        {ev.location && (
-                          <div className={styles.eventLocation}>
-                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                              <circle cx="12" cy="10" r="3" />
+                {selectedEvents.map((ev, i) => (
+                  <div
+                    key={`${ev.id}-${ev.instanceDate || ev.startAt}-${i}`}
+                    className={styles.eventCard}
+                    style={{ animationDelay: `${i * 0.04}s` }}
+                    onClick={() => openViewModal(ev)}
+                  >
+                    <div className={styles.eventColorBar} style={{ background: ev.color || EVENT_COLORS[0] }} />
+                    <div className={styles.eventCardContent}>
+                      <div className={styles.eventTitle}>
+                        <span className={styles.eventTitleText}>{ev.title}</span>
+                        {ev.isPrivate && (
+                          <span className={styles.eventPrivate} aria-label="비공개">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
                             </svg>
-                            {ev.location}
-                          </div>
+                          </span>
                         )}
-                        {ev.participants.length > 0 && (
-                          <div className={styles.eventParticipants}>
-                            {ev.participants.slice(0, 5).map(p => (
-                              p.profileImage ? (
-                                <img key={p.userId} src={p.profileImage} alt={p.name} className={styles.eventAvatar} />
-                              ) : (
-                                <span key={p.userId} className={styles.eventAvatarFallback}>{p.name[0]}</span>
-                              )
-                            ))}
-                          </div>
+                        {ev.recurrence && (
+                          <span className={styles.recurrenceBadge} aria-label="반복 일정">
+                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+                              <path d="M17 1l4 4-4 4" />
+                              <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+                              <path d="M7 23l-4-4 4-4" />
+                              <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+                            </svg>
+                          </span>
                         )}
                       </div>
+                      <div className={styles.eventTime}>
+                        {ev.allDay
+                          ? '종일'
+                          : ev.startAt === ev.endAt
+                            ? formatTimeKR(ev.startAt)
+                            : `${formatTimeKR(ev.startAt)} — ${formatTimeKR(ev.endAt)}`}
+                      </div>
+                      {ev.location && (
+                        <div className={styles.eventLocation}>
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                            <circle cx="12" cy="10" r="3" />
+                          </svg>
+                          {ev.location}
+                        </div>
+                      )}
+                      {ev.participants.length > 0 && (
+                        <div className={styles.eventParticipants}>
+                          {ev.participants.slice(0, 5).map(p => (
+                            p.profileImage ? (
+                              <img key={p.userId} src={p.profileImage} alt={p.name} className={styles.eventAvatar} />
+                            ) : (
+                              <span key={p.userId} className={styles.eventAvatarFallback}>{p.name[0]}</span>
+                            )
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  ))}
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -595,7 +803,7 @@ export default function Calendar({ user, embedded }: Props) {
       </div>
 
       {/* Mobile FAB */}
-      <button className={styles.fab} onClick={() => openCreateModal()}>
+      <button type="button" className={styles.fab} onClick={() => openCreateModal()} aria-label="일정 추가">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round">
           <path d="M12 5v14M5 12h14" />
         </svg>
@@ -603,13 +811,13 @@ export default function Calendar({ user, embedded }: Props) {
 
       {/* Event Detail View */}
       {viewingEvent && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalBackdrop} onClick={closeModal} />
+        <div className={styles.modalOverlay} data-no-tab-swipe>
+          <div className={styles.modalBackdrop} onClick={forceCloseModal} />
           <div className={styles.modal}>
             <div className={styles.modalHeader}>
-              <button className={styles.modalCancel} onClick={closeModal}>닫기</button>
+              <button type="button" className={styles.modalCancel} onClick={forceCloseModal}>닫기</button>
               <span className={styles.modalTitle}>일정 상세</span>
-              <button className={styles.modalSave} onClick={() => openEditModal(viewingEvent)}>편집</button>
+              <button type="button" className={styles.modalSave} onClick={() => openEditModal(viewingEvent)}>편집</button>
             </div>
             <div className={styles.modalBody}>
               <div className={styles.detailSection}>
@@ -637,12 +845,12 @@ export default function Calendar({ user, embedded }: Props) {
                     </div>
                     {!viewingEvent.allDay && viewingEvent.startAt !== viewingEvent.endAt && (
                       <div className={styles.detailRowSub}>
-                        ~ {toLocalDateStr(new Date(viewingEvent.startAt)) !== toLocalDateStr(new Date(viewingEvent.endAt))
+                        ~ {toLocalDateStr(parseDateTime(viewingEvent.startAt)) !== toLocalDateStr(parseDateTime(viewingEvent.endAt))
                           ? formatDateKR(viewingEvent.endAt) + ' '
                           : ''}{formatTimeKR(viewingEvent.endAt)}
                       </div>
                     )}
-                    {viewingEvent.allDay && toLocalDateStr(new Date(viewingEvent.startAt)) !== toLocalDateStr(new Date(viewingEvent.endAt)) && (
+                    {viewingEvent.allDay && toLocalDateStr(parseDateTime(viewingEvent.startAt)) !== toLocalDateStr(parseDateTime(viewingEvent.endAt)) && (
                       <div className={styles.detailRowSub}>
                         ~ {formatDateKR(viewingEvent.endAt)}
                       </div>
@@ -681,7 +889,7 @@ export default function Calendar({ user, embedded }: Props) {
                       </svg>
                     </span>
                     <div className={styles.detailRowContent}>
-                      <div className={styles.detailRowTitle}>{viewingEvent.description}</div>
+                      <div className={`${styles.detailRowTitle} ${styles.detailDesc}`}>{viewingEvent.description}</div>
                     </div>
                   </div>
                 </div>
@@ -752,8 +960,8 @@ export default function Calendar({ user, embedded }: Props) {
               {(viewingEvent.creatorId === user.id || user.role === 'master') && (
                 <div className={styles.detailSection}>
                   <div className={styles.detailActions}>
-                    <button className={styles.detailEditBtn} onClick={() => openEditModal(viewingEvent)}>편집</button>
-                    <button className={styles.detailDeleteBtn} onClick={() => setConfirmDelete(viewingEvent)}>삭제</button>
+                    <button type="button" className={styles.detailEditBtn} onClick={() => openEditModal(viewingEvent)}>편집</button>
+                    <button type="button" className={styles.detailDeleteBtn} onClick={() => { setDeleteError(null); setConfirmDelete(viewingEvent); }}>삭제</button>
                   </div>
                 </div>
               )}
@@ -764,13 +972,14 @@ export default function Calendar({ user, embedded }: Props) {
 
       {/* Create/Edit Modal */}
       {showModal && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalBackdrop} onClick={closeModal} />
-          <div className={styles.modal}>
+        <div className={styles.modalOverlay} data-no-tab-swipe>
+          <div className={styles.modalBackdrop} onClick={requestCloseModal} />
+          <div className={styles.modal} ref={modalRef}>
             <div className={styles.modalHeader}>
-              <button className={styles.modalCancel} onClick={closeModal}>취소</button>
+              <button type="button" className={styles.modalCancel} onClick={requestCloseModal}>취소</button>
               <span className={styles.modalTitle}>{editingEvent ? '일정 편집' : '새 일정'}</span>
               <button
+                type="button"
                 className={styles.modalSave}
                 onClick={handleSave}
                 disabled={!form.title.trim() || saving}
@@ -780,6 +989,10 @@ export default function Calendar({ user, embedded }: Props) {
             </div>
 
             <div className={styles.modalBody}>
+              {saveError && (
+                <div className={styles.formError} role="alert">{saveError}</div>
+              )}
+
               {/* Title */}
               <div className={styles.formSection}>
                 <input
@@ -788,7 +1001,7 @@ export default function Calendar({ user, embedded }: Props) {
                   placeholder="제목"
                   value={form.title}
                   onChange={e => updateForm('title', e.target.value)}
-                  autoFocus
+                  autoFocus={!editingEvent}
                 />
                 <textarea
                   className={styles.descInput}
@@ -821,7 +1034,7 @@ export default function Calendar({ user, embedded }: Props) {
                 </div>
               </div>
 
-              {/* All Day Toggle */}
+              {/* All Day / Point Toggles */}
               <div className={styles.formSection}>
                 <div className={styles.formRow}>
                   <span className={styles.formRowLabel}>
@@ -833,12 +1046,18 @@ export default function Calendar({ user, embedded }: Props) {
                     </span>
                     종일
                   </span>
-                  <div
-                    className={`${styles.toggle} ${form.allDay ? styles.toggleActive : ''}`}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={form.allDay}
+                    aria-label="종일"
+                    className={styles.toggleBtn}
                     onClick={() => { const next = !form.allDay; updateForm('allDay', next); if (next) updateForm('point', false); }}
                   >
-                    <div className={styles.toggleKnob} />
-                  </div>
+                    <span className={`${styles.toggle} ${form.allDay ? styles.toggleActive : ''}`}>
+                      <span className={styles.toggleKnob} />
+                    </span>
+                  </button>
                 </div>
                 <div className={styles.formRow}>
                   <span className={styles.formRowLabel}>
@@ -849,12 +1068,18 @@ export default function Calendar({ user, embedded }: Props) {
                     </span>
                     단발성 (시작 시각만)
                   </span>
-                  <div
-                    className={`${styles.toggle} ${form.point ? styles.toggleActive : ''}`}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={form.point}
+                    aria-label="단발성 (시작 시각만)"
+                    className={styles.toggleBtn}
                     onClick={() => { const next = !form.point; updateForm('point', next); if (next) updateForm('allDay', false); }}
                   >
-                    <div className={styles.toggleKnob} />
-                  </div>
+                    <span className={`${styles.toggle} ${form.point ? styles.toggleActive : ''}`}>
+                      <span className={styles.toggleKnob} />
+                    </span>
+                  </button>
                 </div>
 
                 {/* Date/Time Pickers */}
@@ -877,24 +1102,24 @@ export default function Calendar({ user, embedded }: Props) {
                     )}
                   </div>
                   {!form.point && (
-                  <div className={styles.dateTimeField}>
-                    <span className={styles.dateTimeLabel}>종료</span>
-                    <input
-                      className={styles.dateInput}
-                      type="date"
-                      value={form.endDate}
-                      min={form.startDate}
-                      onChange={e => updateForm('endDate', e.target.value)}
-                    />
-                    {!form.allDay && (
+                    <div className={styles.dateTimeField}>
+                      <span className={styles.dateTimeLabel}>종료</span>
                       <input
-                        className={styles.timeInput}
-                        type="time"
-                        value={form.endTime}
-                        onChange={e => updateForm('endTime', e.target.value)}
+                        className={styles.dateInput}
+                        type="date"
+                        value={form.endDate}
+                        min={form.startDate}
+                        onChange={e => updateForm('endDate', e.target.value)}
                       />
-                    )}
-                  </div>
+                      {!form.allDay && (
+                        <input
+                          className={styles.timeInput}
+                          type="time"
+                          value={form.endTime}
+                          onChange={e => updateForm('endTime', e.target.value)}
+                        />
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
@@ -912,12 +1137,15 @@ export default function Calendar({ user, embedded }: Props) {
                 <div className={styles.colorPicker}>
                   {EVENT_COLORS.map(c => (
                     <button
+                      type="button"
                       key={c}
                       className={`${styles.colorOption} ${form.color === c ? styles.colorOptionSelected : ''}`}
-                      style={{ background: c }}
                       onClick={() => updateForm('color', c)}
                       aria-label={`색상 ${c}`}
-                    />
+                      aria-pressed={form.color === c}
+                    >
+                      <span className={styles.colorSwatch} style={{ background: c }} />
+                    </button>
                   ))}
                 </div>
               </div>
@@ -939,6 +1167,7 @@ export default function Calendar({ user, embedded }: Props) {
                   <div className={styles.chipList}>
                     {users.map(u => (
                       <button
+                        type="button"
                         key={u.id}
                         className={`${styles.chip} ${form.participantIds.includes(u.id) ? styles.chipSelected : ''}`}
                         onClick={() => toggleParticipant(u.id)}
@@ -1007,6 +1236,7 @@ export default function Calendar({ user, embedded }: Props) {
                 <div className={styles.reminderList}>
                   {REMINDER_OPTIONS.map(opt => (
                     <button
+                      type="button"
                       key={opt.value}
                       className={`${styles.reminderChip} ${form.reminders.includes(opt.value) ? styles.reminderChipActive : ''}`}
                       onClick={() => toggleReminder(opt.value)}
@@ -1036,19 +1266,25 @@ export default function Calendar({ user, embedded }: Props) {
                     </span>
                     비공개
                   </span>
-                  <div
-                    className={`${styles.toggle} ${form.isPrivate ? styles.toggleActive : ''}`}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={form.isPrivate}
+                    aria-label="비공개"
+                    className={styles.toggleBtn}
                     onClick={() => updateForm('isPrivate', !form.isPrivate)}
                   >
-                    <div className={styles.toggleKnob} />
-                  </div>
+                    <span className={`${styles.toggle} ${form.isPrivate ? styles.toggleActive : ''}`}>
+                      <span className={styles.toggleKnob} />
+                    </span>
+                  </button>
                 </div>
               </div>
 
               {/* Delete button for editing */}
               {editingEvent && (editingEvent.creatorId === user.id || user.role === 'master') && (
                 <div className={styles.deleteSection}>
-                  <button className={styles.deleteBtn} onClick={() => setConfirmDelete(editingEvent)}>
+                  <button type="button" className={styles.deleteBtn} onClick={() => { setDeleteError(null); setConfirmDelete(editingEvent); }}>
                     일정 삭제
                   </button>
                 </div>
@@ -1058,18 +1294,40 @@ export default function Calendar({ user, embedded }: Props) {
         </div>
       )}
 
+      {/* Confirm Discard Dialog */}
+      {confirmDiscard && (
+        <div className={styles.confirmOverlay} data-no-tab-swipe>
+          <div className={styles.confirmBackdrop} onClick={() => setConfirmDiscard(false)} />
+          <div className={styles.confirmDialog}>
+            <div className={styles.confirmTitle}>작성 중인 내용을 버릴까요?</div>
+            <div className={styles.confirmMessage}>
+              저장하지 않은 변경 내용이 사라집니다.
+            </div>
+            <div className={styles.confirmActions}>
+              <button type="button" className={styles.confirmCancel} onClick={() => setConfirmDiscard(false)}>계속 작성</button>
+              <button type="button" className={styles.confirmDelete} onClick={forceCloseModal}>버리기</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Confirm Delete Dialog */}
       {confirmDelete && (
-        <div className={styles.confirmOverlay}>
-          <div className={styles.confirmBackdrop} onClick={() => setConfirmDelete(null)} />
+        <div className={styles.confirmOverlay} data-no-tab-swipe>
+          <div className={styles.confirmBackdrop} onClick={() => { if (!deleting) { setConfirmDelete(null); setDeleteError(null); } }} />
           <div className={styles.confirmDialog}>
             <div className={styles.confirmTitle}>일정을 삭제할까요?</div>
             <div className={styles.confirmMessage}>
               '{confirmDelete.title}' 일정이 삭제됩니다.{'\n'}이 작업은 되돌릴 수 없습니다.
             </div>
+            {deleteError && (
+              <div className={styles.confirmError} role="alert">{deleteError}</div>
+            )}
             <div className={styles.confirmActions}>
-              <button className={styles.confirmCancel} onClick={() => setConfirmDelete(null)}>취소</button>
-              <button className={styles.confirmDelete} onClick={() => handleDelete(confirmDelete)}>삭제</button>
+              <button type="button" className={styles.confirmCancel} onClick={() => { setConfirmDelete(null); setDeleteError(null); }} disabled={deleting}>취소</button>
+              <button type="button" className={styles.confirmDelete} onClick={() => handleDelete(confirmDelete)} disabled={deleting}>
+                {deleting ? '삭제 중...' : '삭제'}
+              </button>
             </div>
           </div>
         </div>

@@ -852,6 +852,30 @@ try {
   `);
 } catch (e) { console.error('[DB] immigration schema error:', e); }
 
+// ============================================================
+// 캘린더 미리 알림 / 오늘·내일 요약 발송 기록 (중복 발송 방지)
+// 기존 캘린더 테이블은 변경하지 않고 발송 로그 테이블만 추가한다.
+// ============================================================
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS calendar_reminder_logs (
+      eventId INTEGER NOT NULL REFERENCES calendar_events(id) ON DELETE CASCADE,
+      instanceDate TEXT NOT NULL,
+      minutesBefore INTEGER NOT NULL,
+      sentAt TEXT DEFAULT (datetime('now', '+9 hours')),
+      PRIMARY KEY (eventId, instanceDate, minutesBefore)
+    );
+
+    CREATE TABLE IF NOT EXISTS calendar_digest_logs (
+      digestDate TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('today', 'tomorrow')),
+      userId INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      sentAt TEXT DEFAULT (datetime('now', '+9 hours')),
+      PRIMARY KEY (digestDate, kind, userId)
+    );
+  `);
+} catch (e) { console.error('[DB] calendar notify schema error:', e); }
+
 // 기존 파일들의 해시를 채워넣기 (quick hash: head+tail+size)
 import crypto from 'crypto';
 const CHUNK = 4 * 1024 * 1024;
