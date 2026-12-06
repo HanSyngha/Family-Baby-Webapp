@@ -134,10 +134,12 @@ async function processNext() {
       recentResults.push({ filename: item.filename, originalName: item.originalName, status: 'done', elapsed: elapsedSec });
       if (recentResults.length > MAX_RECENT) recentResults.shift();
 
-      const uploader = db.prepare('SELECT name FROM users WHERE id = ?').get(item.uploaderId) as any;
-      const uploaderName = uploader?.name || '누군가';
-      const typeLabel = item.type === 'image' ? '사진' : '영상';
-      sendPushToOthers(item.uploaderId, `${uploaderName}님의 새로운 ${typeLabel}`, `${uploaderName}님이 올리신 새로운 땅콩땅콩 ${typeLabel}을 확인하세요! 🥜`);
+      if ((item.visibility ?? 'shared') !== 'private') {
+        const uploader = db.prepare('SELECT name FROM users WHERE id = ?').get(item.uploaderId) as any;
+        const uploaderName = uploader?.name || '누군가';
+        const typeLabel = item.type === 'image' ? '사진' : '영상';
+        sendPushToOthers(item.uploaderId, `${uploaderName}님의 새로운 ${typeLabel}`, `${uploaderName}님이 올리신 새로운 땅콩땅콩 ${typeLabel}을 확인하세요! 🥜`);
+      }
     }
   } catch (err) {
     const elapsed = (Date.now() - start) / 1000;

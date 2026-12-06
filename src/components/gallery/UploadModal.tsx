@@ -29,9 +29,9 @@ export default function UploadModal({ uploadQueue, onClose }: Props) {
   const allDone = files.length > 0 && activeCount === 0;
 
   return (
-    <div className={styles.overlay}>
+    <div className={styles.overlay} data-no-tab-swipe>
       <div className={styles.backdrop} onClick={allDone || files.length === 0 ? onClose : onClose} />
-      <div className={styles.modal}>
+      <div className={styles.modal} role="dialog" aria-modal="true" aria-label="사진/영상 올리기">
         <div className={styles.header}>
           <h2>사진/영상 올리기</h2>
           <button onClick={onClose} className={styles.closeBtn}>

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { api, type User, type Todo, type TodoComment } from '../api';
 import { useBackClose } from '../hooks/useBackClose';
+import { showToast } from '../components/ui/Toast';
 import styles from './Todos.module.css';
 import Icon, { type IconName } from '../components/ui/Icon';
 
@@ -231,7 +232,10 @@ export default function Todos({ user, embedded }: Props) {
         loadTodos();
       }
       loadCounts();
-    }).catch(() => {});
+    }).catch(() => {
+      showToast('상태를 변경하지 못했어요');
+      loadTodos();
+    });
   }, [status, loadTodos, loadCounts]);
 
   // ============================================================
@@ -286,6 +290,7 @@ export default function Todos({ user, embedded }: Props) {
       loadCounts();
     } catch (e) {
       console.error('Failed to save todo:', e);
+      showToast('할 일을 저장하지 못했어요');
     } finally {
       setSaving(false);
     }
@@ -305,6 +310,7 @@ export default function Todos({ user, embedded }: Props) {
       loadCounts();
     } catch (e) {
       console.error('Failed to delete todo:', e);
+      showToast('할 일을 삭제하지 못했어요');
     }
   }, [confirmDelete, closeModal, loadTodos, loadCounts]);
 
@@ -342,6 +348,7 @@ export default function Todos({ user, embedded }: Props) {
       loadTodos(); // commentCount 갱신
     } catch (e) {
       console.error('Failed to add comment:', e);
+      showToast('댓글을 등록하지 못했어요');
     } finally {
       setCommentLoading(false);
     }
@@ -354,6 +361,7 @@ export default function Todos({ user, embedded }: Props) {
       loadTodos(); // commentCount 갱신
     } catch (e) {
       console.error('Failed to delete comment:', e);
+      showToast('댓글을 삭제하지 못했어요');
     }
   }, [loadTodos]);
 
@@ -461,9 +469,9 @@ export default function Todos({ user, embedded }: Props) {
 
       {/* Create / Edit Modal */}
       {showModal && (
-        <div className={styles.modalOverlay}>
+        <div className={styles.modalOverlay} data-no-tab-swipe>
           <div className={styles.modalBackdrop} onClick={closeModal} />
-          <div className={styles.modal}>
+          <div className={styles.modal} role="dialog" aria-modal="true" aria-label="할일">
             <div className={styles.modalHeader}>
               <button className={styles.modalCancel} onClick={closeModal}>취소</button>
               <span className={styles.modalTitle}>
@@ -671,9 +679,9 @@ export default function Todos({ user, embedded }: Props) {
 
       {/* Confirm Delete Dialog */}
       {confirmDelete && (
-        <div className={styles.confirmOverlay}>
+        <div className={styles.confirmOverlay} data-no-tab-swipe>
           <div className={styles.confirmBackdrop} onClick={() => setConfirmDelete(null)} />
-          <div className={styles.confirmDialog}>
+          <div className={styles.confirmDialog} role="alertdialog" aria-modal="true" aria-label="할일 삭제">
             <div className={styles.confirmTitle}>할일 삭제</div>
             <div className={styles.confirmMessage}>
               "{confirmDelete.title}"을(를) 삭제할까요?

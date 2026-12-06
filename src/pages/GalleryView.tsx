@@ -12,6 +12,7 @@ import ShareSheet from '../components/gallery/ShareSheet';
 import DateScrubber from '../components/gallery/DateScrubber';
 import type { GalleryEvent } from '../api';
 import Icon from '../components/ui/Icon';
+import { showToast } from '../components/ui/Toast';
 import styles from './Gallery.module.css';
 
 interface Props {
@@ -24,7 +25,7 @@ interface Props {
   onMetaUpdated?: () => void;
 }
 
-type SortMode = 'recent' | 'likes' | 'views' | 'favorites';
+type SortMode = 'recent' | 'likes' | 'views';
 
 function sameMediaOrder(a: { id: number; createdAt: string; place?: string | null }[], b: { id: number; createdAt: string; place?: string | null }[]) {
   if (a.length !== b.length) return false;
@@ -43,6 +44,8 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [prevCursor, setPrevCursor] = useState<string | null>(null); // 날짜 점프 후 위(더 최근)로 이어 불러올 커서
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [showUpload, setShowUpload] = useState(false);
   const [sort, setSort] = useState<SortMode>('recent');
@@ -56,6 +59,8 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
   const initialLoad = useRef(false);
   const nextCursorRef = useRef<string | null>(null);
   const [allMedia, setAllMedia] = useState<{ id: number; filename: string; type: string; createdAt: string }[]>([]);
+  const allMediaRef = useRef(allMedia);
+  allMediaRef.current = allMedia;
   const [jumping, setJumping] = useState(false);
   // 목록을 통째로 바꿀 때(처음부터·날짜 점프)마다 +1. 그 전에 나간 요청의 응답은 버린다
   // (점프 직전에 진행 중이던 '더 불러오기'가 새 목록 뒤에 붙고 커서를 옛 위치로 되돌리던 문제)
@@ -71,22 +76,42 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
   const prevCursorRef = useRef<string | null>(null);
   prevCursorRef.current = prevCursor;
 
-  const loadMore = useCallback(async (cursor?: string | null, sortMode?: SortMode) => {
+  const loadMore = useCallback(async (cursor?: string | null, sortMode?: SortMode, opts?: { silent?: boolean }) => {
     const s = sortMode ?? sort;
     const gen = cursor ? listGenRef.current : ++listGenRef.current;
-    const data = await api.getMedia(cursor, s, scope);
-    if (gen !== listGenRef.current) return null;
     if (cursor) {
-      setItems(prev => [...prev, ...data.items]);
-    } else {
-      setItems(data.items);
-      setPrevCursor(null);
-      windowAnchorRef.current = null;
+      setLoadMoreError(false);
+    } else if (!opts?.silent) {
+      setLoadError(false);
+      setLoadMoreError(false);
     }
-    setNextCursor(data.nextCursor);
-    nextCursorRef.current = data.nextCursor;
-    lastSyncAtRef.current = Date.now();
-    return data.nextCursor;
+    try {
+      const data = await api.getMedia(cursor, s, scope);
+      if (gen !== listGenRef.current) return null;
+      if (cursor) {
+        setItems(prev => [...prev, ...data.items]);
+      } else {
+        setItems(data.items);
+        setPrevCursor(null);
+        windowAnchorRef.current = null;
+        setLoadError(false);
+      }
+      setLoadMoreError(false);
+      setNextCursor(data.nextCursor);
+      nextCursorRef.current = data.nextCursor;
+      lastSyncAtRef.current = Date.now();
+      return data.nextCursor;
+    } catch {
+      if (gen !== listGenRef.current) return null;
+      if (cursor) {
+        setLoadMoreError(true);
+      } else if (!opts?.silent) {
+        setLoadError(true);
+      } else {
+        showToast('목록을 새로고침하지 못했어요');
+      }
+      return null;
+    }
   }, [sort, scope]);
 
   // 전체 미디어 날짜(달) — 날짜 이동 달력이 '아직 안 불러온 과거 달'도 보여주도록
@@ -122,9 +147,13 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
       setNextCursor(data.nextCursor);
       nextCursorRef.current = data.nextCursor;
       setPrevCursor(data.items.length ? `${data.items[0].createdAt}|${data.items[0].id}` : null);
+      setLoadError(false);
+      setLoadMoreError(false);
       lastSyncAtRef.current = Date.now();
       requestAnimationFrame(() => { const el = getScrollEl(); if (el) el.scrollTop = 0; });
-    } catch { /* 무시 */ } finally {
+    } catch {
+      showToast('날짜로 이동하지 못했어요');
+    } finally {
       setJumping(false);
     }
     // getScrollEl은 stable(useCallback [])이라 deps 생략
@@ -135,11 +164,11 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
   const jumpToDay = useCallback((day: string) => jumpToDate(`${day} 99`), [jumpToDate]);
 
   const [pollingActive, setPollingActive] = useState(false);
-  const processing = useProcessingStatus(pollingActive);
+  const processing = useProcessingStatus(pollingActive && active);
 
   const handleUploaded = useCallback(() => {
     setPollingActive(true);
-    setTimeout(() => loadMore(null, sort), 1500);
+    setTimeout(() => loadMore(null, sort, { silent: true }), 1500);
   }, [loadMore, sort]);
 
   const uploadQueue = useUploadQueue(handleUploaded, isPrivate ? 'private' : undefined);
@@ -184,17 +213,29 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
 
   useEffect(() => {
     if (processing.justFinished) {
-      loadMore(null, sort);
+      loadMore(null, sort, { silent: true });
       setPollingActive(false);
     }
   }, [processing.justFinished, loadMore, sort]);
 
+  const handleRetryLoad = useCallback(() => {
+    setLoading(true);
+    setLoadError(false);
+    if (allMediaRef.current.length === 0) {
+      api.getMediaIds(scope).then(d => setAllMedia(d.items)).catch(() => {});
+    }
+    if (scope === 'shared' && events.length === 0) {
+      api.getGalleryEvents().then(setEvents).catch(() => {});
+    }
+    loadMore(null, sort).finally(() => setLoading(false));
+  }, [loadMore, scope, sort, events.length]);
+
   const handleSortChange = useCallback((newSort: SortMode) => {
-    if (newSort === sort) return;
+    if (newSort === sort && !loadError) return;
     setSort(newSort);
     setLoading(true);
     loadMore(null, newSort).finally(() => setLoading(false));
-  }, [sort, loadMore]);
+  }, [sort, loadError, loadMore]);
 
   const loadingMoreRef = useRef(false);
   const handleLoadMore = useCallback(() => {
@@ -239,7 +280,9 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
       }
       // 라이트박스가 열려 있으면 보던 사진이 바뀌지 않게 번호를 민다(셔플 재생은 별도 목록이라 제외)
       if (!shuffledItems && fresh.length) setLightboxIndex(i => (i === null ? i : i + fresh.length));
-    }).catch(() => {}).finally(() => { loadingNewerRef.current = false; });
+    }).catch(() => {
+      showToast('이전 사진을 불러오지 못했어요');
+    }).finally(() => { loadingNewerRef.current = false; });
     // getScrollEl은 stable(useCallback [])이라 deps 생략
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prevCursor, scope, shuffledItems]);
@@ -276,15 +319,6 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     setShuffledItems(prev => (prev ? (patch(prev as unknown as MediaItem[]) as unknown as typeof prev) : prev));
   }, []);
 
-  const handleFavoriteToggle = useCallback((id: number, favorited: boolean) => {
-    const patch = (list: MediaItem[]) =>
-      list.map(item =>
-        item.id === id ? { ...item, favorited } : item
-      );
-    setItems(patch);
-    setShuffledItems(prev => (prev ? (patch(prev as unknown as MediaItem[]) as unknown as typeof prev) : prev));
-  }, []);
-
   const handleCommentCountChange = useCallback((id: number, count: number) => {
     const patch = (list: MediaItem[]) =>
       list.map(item => (item.id === id ? { ...item, commentCount: count } : item));
@@ -295,11 +329,25 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
   // 서버 기준으로 현재 구간을 다시 불러와 날짜 그룹·사진 순서·스크러버를 즉시 맞춘다.
   const refreshList = useCallback(async (opts?: { edited?: { id: number; createdAt: string }; keepItemId?: number; onlyIfChanged?: boolean }) => {
     const gen = ++listGenRef.current;
-    const idsPromise = api.getMediaIds(scope).then(d => {
-      setAllMedia(prev => (sameMediaOrder(prev, d.items) ? prev : d.items));
-    }).catch(() => {});
 
     try {
+      // 변경분만 조용히 반영(onlyIfChanged): 먼저 가벼운 /api/media/ids만 확인해
+      // 목록 변화가 없으면 /api/media를 재요청하지 않는다(깊은 스크롤·탭 복귀 포함).
+      if (opts?.onlyIfChanged && sort === 'recent' && itemsRef.current.length > 0 && allMediaRef.current.length > 0) {
+        const idsData = await api.getMediaIds(scope);
+        if (gen !== listGenRef.current) return;
+        lastSyncAtRef.current = Date.now();
+        if (sameMediaOrder(allMediaRef.current, idsData.items)) {
+          return;
+        }
+        setAllMedia(idsData.items);
+      }
+
+      const idsPromise = opts?.onlyIfChanged && sort === 'recent' && itemsRef.current.length > 0 && allMediaRef.current.length > 0
+        ? Promise.resolve()
+        : api.getMediaIds(scope).then(d => {
+            setAllMedia(prev => (sameMediaOrder(prev, d.items) ? prev : d.items));
+          }).catch(() => {});
       let freshItems: MediaItem[] = [];
       let freshNext: string | null = null;
       let freshPrev: string | null = null;
@@ -403,7 +451,6 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     const checkFresh = () => {
       if (document.visibilityState !== 'visible' || !active) return;
       if (lightboxIndexRef.current !== null || selectMode || showUpload || jumping) return;
-      if (itemsRef.current.length > 100) return;
       if (Date.now() - lastSyncAtRef.current < 3000) return;
       refreshList({ onlyIfChanged: true });
     };
@@ -411,14 +458,13 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     return () => document.removeEventListener('visibilitychange', checkFresh);
   }, [active, selectMode, showUpload, jumping, refreshList]);
 
-  // 탭 전환 시(공유 ↔ 개인) 마지막 동기화 이후 시간이 지났으면 변경분만 조용히 반영
+  // 탭 전환 시(다른 탭 ↔ 갤러리, 공유 ↔ 개인) 마지막 동기화 이후 시간이 지났으면 변경분만 조용히 반영
   const prevActiveRef = useRef(active);
   useEffect(() => {
     const becameActive = active && !prevActiveRef.current;
     prevActiveRef.current = active;
     if (!becameActive) return;
     if (lightboxIndexRef.current !== null || selectMode || showUpload || jumping) return;
-    if (itemsRef.current.length > 100) return;
     if (Date.now() - lastSyncAtRef.current < 3000) return;
     refreshList({ onlyIfChanged: true });
   }, [active, selectMode, showUpload, jumping, refreshList]);
@@ -480,6 +526,7 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
         Array.from(selectedIds).map(async (id) => {
           const item = items.find(i => i.id === id)!;
           const res = await fetch(api.fileUrl(id, item.filename), { credentials: 'include' });
+          if (!res.ok) throw new Error('fetch failed');
           const blob = await res.blob();
           return new File([blob], item.originalName, { type: item.mimeType });
         })
@@ -487,7 +534,7 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
       await navigator.share({ files } as any);
       Array.from(selectedIds).forEach(id => api.recordShare(id).catch(() => {}));
     } catch (e: any) {
-      if (e.name !== 'AbortError') console.error('Share failed:', e);
+      if (e?.name !== 'AbortError') showToast('공유하지 못했어요');
     } finally {
       setSharing(false);
     }
@@ -504,16 +551,20 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
   }, []);
 
   const startRandomSlideshow = useCallback(async () => {
-    const arr = allMedia.length ? allMedia.slice() : (await api.getMediaIds(scope)).items;
-    if (arr.length === 0) return;
-    for (let round = 0; round < 3; round++) {
-      for (let i = arr.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [arr[i], arr[j]] = [arr[j], arr[i]];
+    try {
+      const arr = allMedia.length ? allMedia.slice() : (await api.getMediaIds(scope)).items;
+      if (arr.length === 0) return;
+      for (let round = 0; round < 3; round++) {
+        for (let i = arr.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [arr[i], arr[j]] = [arr[j], arr[i]];
+        }
       }
+      setShuffledItems(arr);
+      setLightboxIndex(0);
+    } catch {
+      showToast('랜덤 재생을 시작하지 못했어요');
     }
-    setShuffledItems(arr);
-    setLightboxIndex(0);
   }, [scope, allMedia]);
 
   const playSelected = useCallback(() => {
@@ -554,7 +605,7 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     setShuffledItems(prev => prev ? prev.filter(m => !okIds.has(m.id)) : prev);
     setDeleting(false);
     exitSelectMode();
-    if (failed > 0) alert(`${failed}장 삭제에 실패했어요.`);
+    if (failed > 0) showToast(`${failed}장을 삭제하지 못했어요`);
   }, [selectedIds, exitSelectMode]);
 
   const openUpload = useCallback(() => {
@@ -593,17 +644,33 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
         {/* 툴바: 정렬(왼쪽) + 액션 아이콘(오른쪽) — 한 줄로 */}
         {!loading && (items.length > 0 || sort !== 'recent') && (
           <div className={styles.toolbar}>
-            <div className={styles.sortBar}>
-              {(['recent', 'likes', 'views', 'favorites'] as SortMode[]).map(s => (
+            <div className={styles.sortBar} role="tablist" aria-label="정렬">
+              {(['recent', 'likes', 'views'] as SortMode[]).map(s => (
                 <button
                   key={s}
+                  role="tab"
+                  aria-selected={sort === s}
                   className={`${styles.sortBtn} ${sort === s ? styles.sortActive : ''}`}
                   onClick={() => handleSortChange(s)}
                 >
-                  {s === 'recent' && '최신'}
-                  {s === 'likes' && '좋아요'}
-                  {s === 'views' && '조회'}
-                  {s === 'favorites' && '즐겨찾기'}
+                  {s === 'recent' && (
+                    <svg className={styles.sortIcon} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" />
+                      <polyline points="12 7 12 12 15.5 14" />
+                    </svg>
+                  )}
+                  {s === 'likes' && (
+                    <svg className={styles.sortIcon} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+                    </svg>
+                  )}
+                  {s === 'views' && (
+                    <svg className={styles.sortIcon} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  )}
+                  <span>{s === 'recent' ? '최신순' : s === 'likes' ? '좋아요순' : '조회순'}</span>
                 </button>
               ))}
             </div>
@@ -674,10 +741,23 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
         {/* Grid */}
         {loading ? (
           <div className={styles.empty}>불러오는 중...</div>
+        ) : loadError ? (
+          <div className="app-error-state" role="alert">
+            <div className="app-error-icon" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+            </div>
+            <p className="app-error-title">불러오지 못했어요</p>
+            <p className="app-error-desc">잠시 후 다시 시도해 주세요</p>
+            <button type="button" className="app-error-retry" onClick={handleRetryLoad}>다시 시도</button>
+          </div>
         ) : items.length === 0 ? (
           <div className={styles.empty}>
-            <p>{isPrivate ? '내가 올린 사진이 없어요' : sort === 'favorites' ? '즐겨찾기한 사진이 없어요' : '아직 공유된 사진이 없어요'}</p>
-            {isPrivate && sort !== 'favorites' && <button className={styles.emptyBtn} onClick={() => openUpload()}>사진 올리기</button>}
+            <p>{isPrivate ? '내가 올린 사진이 없어요' : '아직 공유된 사진이 없어요'}</p>
+            {isPrivate && <button className={styles.emptyBtn} onClick={() => openUpload()}>사진 올리기</button>}
           </div>
         ) : (
           <MediaGrid
@@ -685,6 +765,8 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
             onItemClick={handleItemClick}
             onLoadMore={handleLoadMore}
             hasMore={!!nextCursor}
+            loadMoreError={loadMoreError}
+            onRetryLoadMore={handleLoadMore}
             onLoadNewer={handleLoadNewer}
             hasNewer={sort === 'recent' && !!prevCursor}
             sort={sort}
@@ -693,12 +775,12 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
             selectedIds={selectedIds}
             onSelectDay={selectDay}
             onLongPress={enterSelectMode}
-           
             isAdmin={user.role === 'master'}
             babyBirth={isPrivate ? null : babyBirth}
             enableEvents={scope === 'shared'}
             sectionPrefix={sectionPrefix}
             markShared={isPrivate}
+            active={active}
           />
         )}
       </div>
@@ -779,13 +861,13 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
           onNavigate={setLightboxIndex}
           onDelete={handleDelete}
           onLikeToggle={handleLikeToggle}
-          onFavoriteToggle={handleFavoriteToggle}
           onDateChange={handleDateChange}
           onCommentCountChange={handleCommentCountChange}
           onShareDone={handleShareDone}
           initialSlideshow={!!shuffledItems}
           hasMore={!shuffledItems && !!nextCursor}
           onLoadMore={handleLoadMore}
+          active={active}
         />
       )}
 

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { api, type User, type NoteTopic, type Note } from '../api';
 import { useBackClose } from '../hooks/useBackClose';
+import { showToast } from '../components/ui/Toast';
 import styles from './Notes.module.css';
 import Icon, { type IconName } from '../components/ui/Icon';
 
@@ -258,6 +259,7 @@ export default function Notes({ user, embedded }: Props) {
       setTopicModal(null);
     } catch (e) {
       console.error('Failed to save topic', e);
+      showToast('주제를 저장하지 못했어요');
     }
   }, [topicModal, topicModalName, topicModalIcon, loadTopics]);
 
@@ -276,6 +278,7 @@ export default function Notes({ user, embedded }: Props) {
           await loadTopics();
         } catch (e) {
           console.error('Failed to delete topic', e);
+          showToast('주제를 삭제하지 못했어요');
         }
         setConfirmDialog(null);
       },
@@ -320,6 +323,7 @@ export default function Notes({ user, embedded }: Props) {
       }, 400);
     } catch (e) {
       console.error('Failed to create note', e);
+      showToast('노트를 만들지 못했어요');
     }
   }, [selectedTopicId, loadNotes, loadTopics, selectNote]);
 
@@ -346,6 +350,7 @@ export default function Notes({ user, embedded }: Props) {
       } catch (e) {
         console.error('Failed to save note', e);
         setSaveStatus('idle');
+        showToast('노트를 저장하지 못했어요');
       }
     }, AUTOSAVE_DELAY);
   }, []);
@@ -385,6 +390,7 @@ export default function Notes({ user, embedded }: Props) {
           setMobileScreen('notes');
         } catch (e) {
           console.error('Failed to delete note', e);
+          showToast('노트를 삭제하지 못했어요');
         }
         setConfirmDialog(null);
       },
@@ -420,7 +426,9 @@ export default function Notes({ user, embedded }: Props) {
         }).then(() => {
           if (selectedTopicId != null) loadNotes(selectedTopicId);
           loadTopics();
-        }).catch(() => {});
+        }).catch(() => {
+          showToast('노트를 저장하지 못했어요');
+        });
       }
     }
 
@@ -752,9 +760,9 @@ export default function Notes({ user, embedded }: Props) {
     const isEdit = topicModal.mode === 'edit';
 
     return (
-      <div className={styles.modalOverlay}>
+      <div className={styles.modalOverlay} data-no-tab-swipe>
         <div className={styles.modalBackdrop} onClick={() => setTopicModal(null)} />
-        <div className={styles.modal}>
+        <div className={styles.modal} role="dialog" aria-modal="true" aria-label="주제">
           <div className={styles.modalHeader}>
             <button className={styles.modalCancel} onClick={() => setTopicModal(null)}>
               취소
@@ -822,9 +830,9 @@ export default function Notes({ user, embedded }: Props) {
   const renderConfirmDialog = () => {
     if (!confirmDialog) return null;
     return (
-      <div className={styles.confirmOverlay}>
+      <div className={styles.confirmOverlay} data-no-tab-swipe>
         <div className={styles.confirmBackdrop} onClick={() => setConfirmDialog(null)} />
-        <div className={styles.confirmDialog}>
+        <div className={styles.confirmDialog} role="alertdialog" aria-modal="true" aria-label={confirmDialog.title}>
           <div className={styles.confirmTitle}>{confirmDialog.title}</div>
           <div className={styles.confirmMessage}>{confirmDialog.message}</div>
           <div className={styles.confirmActions}>

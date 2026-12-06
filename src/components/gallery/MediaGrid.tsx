@@ -10,6 +10,8 @@ interface Props {
   onItemClick: (index: number) => void;
   onLoadMore: () => void;
   hasMore: boolean;
+  loadMoreError?: boolean;
+  onRetryLoadMore?: () => void;
   onLoadNewer?: () => void; // 날짜 점프 후 맨 위 근처에서 더 최근 것 불러오기
   hasNewer?: boolean;
   sort?: string;
@@ -23,6 +25,7 @@ interface Props {
   enableEvents?: boolean;
   sectionPrefix?: string;   // 월 섹션 id 접두사. 탭(스코프)별로 달라 중복 id 방지
   markShared?: boolean;     // 개인탭에서 이미 공유된 사진에 "공유됨" 배지
+  active?: boolean;         // 숨김 유지 중에는 IntersectionObserver를 멈춘다
 }
 
 function formatDateHeader(dateStr: string): string {
@@ -47,7 +50,7 @@ interface DateGroup {
   items: { item: MediaItem; globalIndex: number }[];
 }
 
-export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, onLoadNewer, hasNewer, sort, columns, selectMode, selectedIds, onSelectDay, onLongPress, isAdmin, babyBirth, enableEvents, sectionPrefix = 'month-', markShared }: Props) {
+export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, loadMoreError, onRetryLoadMore, onLoadNewer, hasNewer, sort, columns, selectMode, selectedIds, onSelectDay, onLongPress, isAdmin, babyBirth, enableEvents, sectionPrefix = 'month-', markShared, active = true }: Props) {
   const sentinelRef = useRef<HTMLDivElement>(null);
   const topSentinelRef = useRef<HTMLDivElement>(null);
 
@@ -102,14 +105,25 @@ export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, onL
   const loadMoreRef = useRef(onLoadMore);
   loadMoreRef.current = onLoadMore;
 
+  // 실제로 스크롤되는 부모(768px 이상에선 AppShell .content)를 root로 잡아야 rootMargin 선로딩이 먹는다.
+  const findScrollRoot = useCallback((el: HTMLElement): HTMLElement | null => {
+    let root = el.parentElement;
+    while (root && !(/(auto|scroll)/.test(getComputedStyle(root).overflowY) && root.scrollHeight > root.clientHeight)) {
+      root = root.parentElement;
+    }
+    return root;
+  }, []);
+
   useEffect(() => {
-    if (!hasMore || !sentinelRef.current) return;
+    const target = sentinelRef.current;
+    if (!active || !hasMore || loadMoreError || !target) return;
+    const root = findScrollRoot(target);
     const obs = new IntersectionObserver(([e]) => {
       if (e.isIntersecting) loadMoreRef.current();
-    }, { rootMargin: '400px' });
-    obs.observe(sentinelRef.current);
+    }, { root, rootMargin: '400px' });
+    obs.observe(target);
     return () => obs.disconnect();
-  }, [hasMore, items.length]);
+  }, [active, hasMore, loadMoreError, items.length, findScrollRoot]);
 
   const loadNewerRef = useRef(onLoadNewer);
   loadNewerRef.current = onLoadNewer;
@@ -118,15 +132,14 @@ export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, onL
   // overflow:auto여도 높이 제한이 없으면(문서 전체가 스크롤) 센티넬이 늘 '보임'이라 끝없이 불러오므로 건너뛴다 → 없으면 뷰포트.
   useEffect(() => {
     const target = topSentinelRef.current;
-    if (!hasNewer || !target) return;
-    let root = target.parentElement;
-    while (root && !(/(auto|scroll)/.test(getComputedStyle(root).overflowY) && root.scrollHeight > root.clientHeight)) root = root.parentElement;
+    if (!active || !hasNewer || !target) return;
+    const root = findScrollRoot(target);
     const obs = new IntersectionObserver(([e]) => {
       if (e.isIntersecting) loadNewerRef.current?.();
     }, { root, rootMargin: '800px 0px 0px 0px' });
     obs.observe(target);
     return () => obs.disconnect();
-  }, [hasNewer, items.length]);
+  }, [active, hasNewer, items.length, findScrollRoot]);
 
   const gridStyle = columns ? { '--grid-cols': columns } as React.CSSProperties : undefined;
 
@@ -148,13 +161,25 @@ export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, onL
     />
   );
 
-  // 좋아요순/조회순/즐겨찾기: 날짜 그룹 없이 flat 그리드
+  const loadMoreFooter = loadMoreError ? (
+    <div className="app-loadmore-error" role="alert">
+      <span>더 불러오지 못했어요</span>
+      <button type="button" className="app-loadmore-btn" onClick={onRetryLoadMore ?? onLoadMore}>
+        다시 시도
+      </button>
+    </div>
+  ) : hasMore ? (
+    <div ref={sentinelRef} className={styles.sentinel} />
+  ) : null;
+
+  // 좋아요순/조회순: 날짜 그룹 없이 flat 그리드
   if (sort && sort !== 'recent') {
     return (
       <div className={styles.container}>
         <div className={styles.grid} style={gridStyle}>
           {items.map((item, idx) => renderCard(item, idx, idx))}
         </div>
+        {loadMoreFooter}
       </div>
     );
   }
@@ -211,7 +236,7 @@ export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, onL
           </section>
         );
       })}
-      {hasMore && <div ref={sentinelRef} className={styles.sentinel} />}
+      {loadMoreFooter}
       {isAdmin && enableEvents && editDate && (
         <EventModal
           date={editDate}

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api, type GalleryEvent } from '../../api';
 import { useBackClose } from '../../hooks/useBackClose';
+import { showToast } from '../ui/Toast';
 
 const COLORS = ['#C98A2B', '#A24B20', '#3E7A50', '#B33B2C', '#7B4FA8', '#D08A1E', '#2F6FD0', '#B8336A'];
 
@@ -31,19 +32,41 @@ export default function EventModal({ date, event, onSaved, onClose, onApply, onS
       let savedId = event?.id;
       if (event) await api.updateGalleryEvent(event.id, input);
       else { const created = await api.createGalleryEvent(input); savedId = created.id; }
-      if (shareToPeanut && savedId && onShareToPeanut) await onShareToPeanut(savedId);
+      if (shareToPeanut && savedId && onShareToPeanut) {
+        try {
+          await onShareToPeanut(savedId);
+        } catch {
+          showToast('땅콩땅콩에 자막을 적용하지 못했어요');
+        }
+      }
       onSaved();
-    } catch { setBusy(false); }
+    } catch {
+      showToast('자막을 저장하지 못했어요');
+      setBusy(false);
+    }
   };
   const remove = async () => {
     if (!event || busy || !confirm('이 자막을 삭제할까요?')) return;
     setBusy(true);
-    try { await api.deleteGalleryEvent(event.id); onSaved(); } catch { setBusy(false); }
+    try {
+      await api.deleteGalleryEvent(event.id);
+      onSaved();
+    } catch {
+      showToast('자막을 삭제하지 못했어요');
+      setBusy(false);
+    }
   };
   const apply = async () => {
     if (!event || !onApply || busy) return;
     setBusy(true);
-    try { await onApply(event.id); setApplied(true); } finally { setBusy(false); }
+    try {
+      await onApply(event.id);
+      setApplied(true);
+    } catch {
+      showToast('자막을 적용하지 못했어요');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const box = { fontFamily: 'var(--font-body)' };
@@ -51,8 +74,8 @@ export default function EventModal({ date, event, onSaved, onClose, onApply, onS
   const input = { width: '100%', padding: '11px 13px', border: '1px solid var(--color-border)', borderRadius: 12, fontSize: 15, color: 'var(--color-text)', background: 'var(--color-surface)', outline: 'none' } as const;
 
   return (
-    <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(20,18,15,0.45)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', animation: 'fadeIn 0.2s ease' }}>
-      <div onClick={e => e.stopPropagation()} style={{ ...box, width: '100%', maxWidth: 440, background: 'var(--color-surface)', borderRadius: '22px 22px 0 0', padding: '22px 20px calc(20px + env(safe-area-inset-bottom))', boxShadow: 'var(--shadow-xl)', animation: 'slideUp 0.32s cubic-bezier(0.22,1,0.36,1)' }}>
+    <div onClick={onClose} data-no-tab-swipe style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(20,18,15,0.45)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', animation: 'fadeIn 0.2s ease' }}>
+      <div role="dialog" aria-modal="true" aria-label={event ? '자막 수정' : '자막 추가'} onClick={e => e.stopPropagation()} style={{ ...box, width: '100%', maxWidth: 440, background: 'var(--color-surface)', borderRadius: '22px 22px 0 0', padding: '22px 20px calc(20px + env(safe-area-inset-bottom))', boxShadow: 'var(--shadow-xl)', animation: 'slideUp 0.32s cubic-bezier(0.22,1,0.36,1)' }}>
         <div style={{ width: 38, height: 4, borderRadius: 2, background: 'var(--color-border)', margin: '0 auto 14px' }} />
         <h3 style={{ fontFamily: 'var(--font-display)', fontSize: 19, fontWeight: 800, color: 'var(--color-text)', letterSpacing: '-0.5px' }}>{event ? '자막 수정' : '자막 추가'}</h3>
 

@@ -6,6 +6,16 @@ import Comments from './Comments';
 import ShareSheet from './ShareSheet';
 import { avatarColor, avatarInitial } from './avatar';
 import Icon from '../ui/Icon';
+import { showToast } from '../ui/Toast';
+import {
+  calcLikeFaceImgStyle,
+  isLikeFaceDisabled,
+  markLikeFaceFailed,
+  prepareNextLikeFace,
+  takeReadyLikeFace,
+  waitLikeFace,
+  type LoadedLikeFace,
+} from '../../likeFace';
 import styles from './MediaViewer.module.css';
 
 interface Props {
@@ -16,21 +26,42 @@ interface Props {
   onNavigate: (index: number) => void;
   onDelete: (id: number) => void | Promise<void>;
   onLikeToggle: (id: number, liked: boolean) => void;
-  onFavoriteToggle: (id: number, favorited: boolean) => void;
   onDateChange: (id: number, createdAt: string) => void | Promise<void>;
   onCommentCountChange?: (id: number, count: number) => void;
   onShareDone?: (changedIds: number[]) => void | Promise<void>;
   initialSlideshow?: boolean;
   hasMore?: boolean;
   onLoadMore?: () => void;
+  active?: boolean;
 }
 
 type SheetKind = null | 'comments' | 'more' | 'share';
+type SwipeHintMode = null | 'intro' | 'full';
 
 interface HeartBurst {
   id: number;
   x: number;
   y: number;
+}
+
+interface LikeFaceOverlay {
+  itemId: number;
+  seq: number;
+  loaded: LoadedLikeFace;
+  phase: 'in' | 'out';
+}
+
+interface LikeFaceBurst {
+  id: number;
+  x: number;
+  y: number;
+  loaded: LoadedLikeFace;
+  phase: 'in' | 'out';
+}
+
+interface LikeHintState {
+  itemId: number;
+  loaded: LoadedLikeFace;
 }
 
 // 현재 슬라이드 앞뒤 1장씩만 미디어를 마운트해 프리로드/프리버퍼링 + 메모리 절약
@@ -43,8 +74,14 @@ const WINDOW_SPAN = WINDOW_HALF * 2;
 const WINDOW_REBASE_MARGIN = 200;
 const WINDOW_IMMEDIATE_MARGIN = 10;
 const SLIDESHOW_MS = 4000;
+const SWIPE_HINT_INTRO_DELAY_MS = 800;
+const SWIPE_HINT_INTRO_DURATION_MS = 2500;
 const SWIPE_HINT_PHOTO_DELAY_MS = 20_000;
 const SWIPE_HINT_DURATION_MS = 3600;
+const COMMENT_SPARKLE_MS = 2100;
+const LIKE_FACE_HOLD_MS = 1480;
+const LIKE_FACE_EXIT_MS = 280;
+const LIKE_HINT_MS = 3200;
 
 function calcWindowStart(center: number, total: number): number {
   if (total <= WINDOW_SPAN + 1) return 0;
@@ -57,9 +94,13 @@ function getTrackHeight(track: HTMLElement): number {
   return track.clientHeight;
 }
 
-// 이번 페이지 실행(메모리) 동안의 넘김 안내 상태 — 새로고침 시 초기화
+// 이번 페이지 실행(메모리) 동안의 넘김 안내·댓글 반짝임·좋아요 얼굴 안내 누적 상태 — 새로고침 시 초기화
 let sessionNavigated = false;
 let sessionLastHintItemId: number | null = null;
+let sessionIntroHintDone = false;
+const sessionCommentSeenIds = new Set<number>();
+let sessionSparklePendingId: number | null = null;
+let sessionLikeHintPending: { itemId: number; loaded: LoadedLikeFace } | null = null;
 
 function isDesktopInput(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -68,10 +109,12 @@ function isDesktopInput(): boolean {
   return !window.matchMedia('(pointer: coarse)').matches;
 }
 
-function formatShortDate(item: MediaItem): string {
+function formatDateTime(item: MediaItem): string {
   const raw = item.takenAt || item.createdAt || '';
   if (raw.length < 10) return '';
-  return raw.slice(2, 10).replace(/-/g, '.');
+  const date = raw.slice(2, 10).replace(/-/g, '.');
+  const timeMatch = raw.match(/[T ](\d{2}:\d{2})/);
+  return timeMatch ? `${date} ${timeMatch[1]}` : date;
 }
 
 function formatTime(sec: number): string {
@@ -636,6 +679,61 @@ function VideoSlide({
 }
 
 // ============================================================
+// LikeFaceCircle — 원형 영역 안에 설이 얼굴을 비율 기반으로 여백 없이 크롭
+// ============================================================
+
+function LikeFaceCircle({
+  loaded,
+  className,
+  onError,
+}: {
+  loaded: LoadedLikeFace;
+  className?: string;
+  onError?: () => void;
+}) {
+  const [dims, setDims] = useState<{ w: number; h: number }>({
+    w: loaded.natW,
+    h: loaded.natH,
+  });
+
+  useEffect(() => {
+    setDims({ w: loaded.natW, h: loaded.natH });
+  }, [loaded.url, loaded.natW, loaded.natH]);
+
+  const imgStyle = dims.w > 0 && dims.h > 0
+    ? calcLikeFaceImgStyle(loaded.face, dims.w, dims.h)
+    : undefined;
+
+  return (
+    <span className={`${styles.likeFaceFrame} ${className ?? ''}`} aria-hidden="true">
+      <span className={styles.likeFaceClip}>
+        <img
+          src={loaded.url}
+          alt=""
+          draggable={false}
+          className={styles.likeFaceImg}
+          style={imgStyle ? { ...imgStyle, opacity: 1 } : { opacity: 0 }}
+          onLoad={e => {
+            const img = e.currentTarget;
+            if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+              setDims(prev =>
+                prev.w === img.naturalWidth && prev.h === img.naturalHeight
+                  ? prev
+                  : { w: img.naturalWidth, h: img.naturalHeight },
+              );
+            }
+          }}
+          onError={() => {
+            markLikeFaceFailed(loaded.face.mediaId);
+            onError?.();
+          }}
+        />
+      </span>
+    </span>
+  );
+}
+
+// ============================================================
 // MediaViewer — 메인 쇼츠형 뷰어
 // ============================================================
 
@@ -647,13 +745,13 @@ export default function MediaViewer({
   onNavigate,
   onDelete,
   onLikeToggle,
-  onFavoriteToggle,
   onDateChange,
   onCommentCountChange,
   onShareDone,
   initialSlideshow,
   hasMore,
   onLoadMore,
+  active: viewerActive = true,
 }: Props) {
   const isMaster = user.role === 'master';
   const safeInitial = Math.max(0, Math.min(index, Math.max(0, items.length - 1)));
@@ -670,6 +768,9 @@ export default function MediaViewer({
   const [isZoomed, setIsZoomed] = useState(false);
   const [heartBursts, setHeartBursts] = useState<HeartBurst[]>([]);
   const [likePopId, setLikePopId] = useState<number | null>(null);
+  const [likeFace, setLikeFace] = useState<LikeFaceOverlay | null>(null);
+  const [likeFaceBurst, setLikeFaceBurst] = useState<LikeFaceBurst | null>(null);
+  const [likeHint, setLikeHint] = useState<LikeHintState | null>(null);
   const [avatarErr, setAvatarErr] = useState(false);
   const [events, setEvents] = useState<GalleryEvent[]>([]);
   const [detailMap, setDetailMap] = useState<Record<number, MediaItem>>({});
@@ -681,7 +782,10 @@ export default function MediaViewer({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [swipeHintVisible, setSwipeHintVisible] = useState(false);
+  const [swipeHintMode, setSwipeHintMode] = useState<SwipeHintMode>(null);
+  const swipeHintVisible = swipeHintMode !== null;
+  const isIntroSwipeHint = swipeHintMode === 'intro';
+  const [commentSparkleItemId, setCommentSparkleItemId] = useState<number | null>(null);
   const [desktopInput, setDesktopInput] = useState(() => isDesktopInput());
 
   const maxIndex = Math.max(0, items.length - 1);
@@ -714,8 +818,19 @@ export default function MediaViewer({
   const viewedRef = useRef<Set<number>>(new Set());
   const detailFetchingRef = useRef<Set<number>>(new Set());
   const likePendingRef = useRef<Set<number>>(new Set());
-  const favPendingRef = useRef<Set<number>>(new Set());
   const burstSeqRef = useRef(0);
+  const likeFaceSeqRef = useRef(0);
+  const likeFaceTokenRef = useRef(0);
+  const likeFaceHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const likeFaceEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const likePopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const likeHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const viewerActiveRef = useRef(viewerActive);
+  viewerActiveRef.current = viewerActive;
+  const chromeHiddenRef = useRef(chromeHidden);
+  chromeHiddenRef.current = chromeHidden;
+  const likeHintVisibleRef = useRef(false);
+  likeHintVisibleRef.current = likeHint !== null;
   const activeIndexRef = useRef(safeInitial);
   activeIndexRef.current = effectiveIndex;
   const windowStartRef = useRef(effectiveWindowStart);
@@ -741,7 +856,7 @@ export default function MediaViewer({
     if (!rawItem) return undefined;
     const fetched = detailMap[rawItem.id];
     if (!fetched) return rawItem;
-    // 부모 목록의 최신 반응(liked/likeCount/favorited/commentCount/createdAt)이 있으면 우선 유지
+    // 부모 목록의 최신 반응(liked/likeCount/commentCount/createdAt)이 있으면 우선 유지
     return {
       ...fetched,
       ...rawItem,
@@ -752,7 +867,6 @@ export default function MediaViewer({
       likeCount: rawItem.likeCount ?? fetched.likeCount,
       commentCount: rawItem.commentCount ?? fetched.commentCount,
       liked: rawItem.liked ?? fetched.liked,
-      favorited: rawItem.favorited ?? fetched.favorited,
       viewers: rawItem.viewers ?? fetched.viewers,
       downloaders: rawItem.downloaders ?? fetched.downloaders,
       shareCount: rawItem.shareCount ?? fetched.shareCount,
@@ -768,7 +882,11 @@ export default function MediaViewer({
     };
   }, [rawItem, detailMap]);
 
-  const closeSheet = useCallback(() => setActiveSheet(null), []);
+  const closeSheet = useCallback(() => {
+    setActiveSheet(null);
+    setEditingDate(false);
+    setConfirmDelete(false);
+  }, []);
   useBackClose(activeSheet !== null, closeSheet, 'viewer-sheet');
 
   // 이벤트 캡션 로드
@@ -776,12 +894,13 @@ export default function MediaViewer({
     api.getGalleryEvents().then(setEvents).catch(() => {});
   }, []);
 
-  // body 스크롤 잠금
+  // body 스크롤 잠금 (숨김 유지 중에는 다른 탭 스크롤을 막지 않도록 해제)
   useEffect(() => {
+    if (!viewerActive) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = prev; };
-  }, []);
+  }, [viewerActive]);
 
   // 전체화면 상태 동기화
   useEffect(() => {
@@ -933,6 +1052,15 @@ export default function MediaViewer({
     };
   }, [hasActiveItem, syncTrackScrollTo]);
 
+  // 갤러리 숨김(display:none)에서 돌아오면 브라우저가 트랙 scrollTop을 0으로 초기화 → 현재 슬라이드 위치 즉시 복원
+  const prevViewerActiveRef = useRef(viewerActive);
+  useLayoutEffect(() => {
+    const becameActive = viewerActive && !prevViewerActiveRef.current;
+    prevViewerActiveRef.current = viewerActive;
+    if (!becameActive) return;
+    syncTrackScrollTo(activeIndexRef.current, windowStartRef.current);
+  }, [viewerActive, syncTrackScrollTo]);
+
   // 랜덤 슬라이드쇼 등 메타가 빠진 항목은 상세 API로 보강
   useEffect(() => {
     if (!rawItem) return;
@@ -967,7 +1095,7 @@ export default function MediaViewer({
 
   // 다른 항목으로 바뀌면 넘김 안내 표시 상태와 같은 장 반복 방지 기준 초기화
   useEffect(() => {
-    setSwipeHintVisible(false);
+    setSwipeHintMode(null);
     if (activeItem?.id !== undefined && sessionLastHintItemId !== null && sessionLastHintItemId !== activeItem.id) {
       sessionLastHintItemId = null;
     }
@@ -976,8 +1104,13 @@ export default function MediaViewer({
   // 넘김 안내 조건용 최신 상태 참조
   const hasNext = effectiveIndex < items.length - 1;
   const nextItem = hasNext ? items[effectiveIndex + 1] : undefined;
+  const initialItemIdRef = useRef<number | undefined>(items[safeInitial]?.id);
+  const openedWithSlideshowRef = useRef(!!initialSlideshow);
+  const introHintPendingRef = useRef(false);
   const activeItemIdRef = useRef<number | undefined>(activeItem?.id);
   activeItemIdRef.current = activeItem?.id;
+  const activeLikedRef = useRef<boolean>(!!activeItem?.liked);
+  activeLikedRef.current = !!activeItem?.liked;
   const slideshowRef = useRef(slideshow);
   slideshowRef.current = slideshow;
   const activeSheetRef = useRef(activeSheet);
@@ -991,7 +1124,31 @@ export default function MediaViewer({
 
   const markManualNavigated = useCallback(() => {
     sessionNavigated = true;
-    setSwipeHintVisible(false);
+    sessionIntroHintDone = true;
+    introHintPendingRef.current = false;
+    setSwipeHintMode(null);
+  }, []);
+
+  const triggerIntroSwipeHint = useCallback(() => {
+    introHintPendingRef.current = false;
+    const id = activeItemIdRef.current;
+    if (
+      !viewerActiveRef.current ||
+      id === undefined ||
+      id !== initialItemIdRef.current ||
+      sessionIntroHintDone ||
+      sessionNavigated ||
+      swipeHintVisibleRef.current ||
+      openedWithSlideshowRef.current ||
+      slideshowRef.current ||
+      activeSheetRef.current !== null ||
+      isZoomedRef.current ||
+      !hasNextRef.current
+    ) {
+      return;
+    }
+    sessionIntroHintDone = true;
+    setSwipeHintMode('intro');
   }, []);
 
   const triggerSwipeHint = useCallback(() => {
@@ -1009,7 +1166,9 @@ export default function MediaViewer({
       return;
     }
     sessionLastHintItemId = id;
-    setSwipeHintVisible(true);
+    sessionIntroHintDone = true;
+    introHintPendingRef.current = false;
+    setSwipeHintMode('full');
   }, []);
 
   const handleVideoCycleEnd = useCallback(() => {
@@ -1017,9 +1176,62 @@ export default function MediaViewer({
     triggerSwipeHint();
   }, [triggerSwipeHint]);
 
+  // 앱 시작 후 뷰어 첫 열기 시 첫 장에서 짧은 넘김 안내 1회 표시 (0.8초 뒤 시작, 1회 빼꼼 후 2.5초 뒤 사라짐)
+  useEffect(() => {
+    if (
+      !viewerActive ||
+      sessionIntroHintDone ||
+      sessionNavigated ||
+      openedWithSlideshowRef.current ||
+      !activeItem ||
+      activeItem.id !== initialItemIdRef.current ||
+      slideshow ||
+      activeSheet !== null ||
+      isZoomed ||
+      !hasNext
+    ) {
+      introHintPendingRef.current = false;
+      return;
+    }
+    introHintPendingRef.current = true;
+    let cancelled = false;
+    const el = rootRef.current;
+    const detach = () => {
+      el?.removeEventListener('touchstart', cancelBeforeShow, { capture: true });
+      el?.removeEventListener('pointerdown', cancelBeforeShow, { capture: true });
+      el?.removeEventListener('wheel', cancelBeforeShow, { capture: true });
+      window.removeEventListener('keydown', cancelBeforeShow, { capture: true });
+    };
+    const cancelBeforeShow = () => {
+      if (cancelled) return;
+      cancelled = true;
+      clearTimeout(timer);
+      detach();
+      introHintPendingRef.current = false;
+      sessionIntroHintDone = true;
+    };
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      cancelled = true;
+      detach();
+      triggerIntroSwipeHint();
+    }, SWIPE_HINT_INTRO_DELAY_MS);
+    el?.addEventListener('touchstart', cancelBeforeShow, { passive: true, capture: true });
+    el?.addEventListener('pointerdown', cancelBeforeShow, { passive: true, capture: true });
+    el?.addEventListener('wheel', cancelBeforeShow, { passive: true, capture: true });
+    window.addEventListener('keydown', cancelBeforeShow, { capture: true });
+    return () => {
+      cancelled = true;
+      introHintPendingRef.current = false;
+      clearTimeout(timer);
+      detach();
+    };
+  }, [viewerActive, activeItem?.id, slideshow, activeSheet, isZoomed, hasNext, triggerIntroSwipeHint]);
+
   // 사진에서 20초 이상 머무르면 넘김 안내 1회 표시
   useEffect(() => {
     if (
+      !viewerActive ||
       sessionNavigated ||
       !activeItem ||
       activeItem.type === 'video' ||
@@ -1035,19 +1247,20 @@ export default function MediaViewer({
       triggerSwipeHint();
     }, SWIPE_HINT_PHOTO_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [activeItem?.id, activeItem?.type, slideshow, activeSheet, isZoomed, hasNext, triggerSwipeHint]);
+  }, [viewerActive, activeItem?.id, activeItem?.type, slideshow, activeSheet, isZoomed, hasNext, triggerSwipeHint]);
 
   // 안내 표시 중 조건이 깨지거나 시간이 끝나면 종료, 사용자가 화면을 건드리면 즉시 사라짐
   useEffect(() => {
-    if (swipeHintVisible && (slideshow || activeSheet !== null || isZoomed || !hasNext)) {
-      setSwipeHintVisible(false);
+    if (swipeHintMode && (!viewerActive || slideshow || activeSheet !== null || isZoomed || !hasNext)) {
+      setSwipeHintMode(null);
     }
-  }, [swipeHintVisible, slideshow, activeSheet, isZoomed, hasNext]);
+  }, [viewerActive, swipeHintMode, slideshow, activeSheet, isZoomed, hasNext]);
 
   useEffect(() => {
-    if (!swipeHintVisible) return;
-    const timer = setTimeout(() => setSwipeHintVisible(false), SWIPE_HINT_DURATION_MS);
-    const dismiss = () => setSwipeHintVisible(false);
+    if (!swipeHintMode) return;
+    const duration = swipeHintMode === 'intro' ? SWIPE_HINT_INTRO_DURATION_MS : SWIPE_HINT_DURATION_MS;
+    const timer = setTimeout(() => setSwipeHintMode(null), duration);
+    const dismiss = () => setSwipeHintMode(null);
     const el = rootRef.current;
     el?.addEventListener('touchstart', dismiss, { passive: true, capture: true });
     el?.addEventListener('pointerdown', dismiss, { passive: true, capture: true });
@@ -1060,10 +1273,11 @@ export default function MediaViewer({
       el?.removeEventListener('wheel', dismiss, { capture: true });
       window.removeEventListener('keydown', dismiss, { capture: true });
     };
-  }, [swipeHintVisible]);
+  }, [swipeHintMode]);
 
   // 조회 기록 (빠르게 스쳐 지나가는 슬라이드 중복 호출 방지)
   useEffect(() => {
+    if (!viewerActive) return;
     const id = activeItem?.id;
     if (!id || viewedRef.current.has(id)) return;
     const timer = setTimeout(() => {
@@ -1072,7 +1286,237 @@ export default function MediaViewer({
       api.recordView(id).catch(() => {});
     }, 300);
     return () => clearTimeout(timer);
-  }, [activeItem?.id]);
+  }, [viewerActive, activeItem?.id]);
+
+  const clearLikeFaceTimers = useCallback(() => {
+    if (likeFaceHoldTimerRef.current) {
+      clearTimeout(likeFaceHoldTimerRef.current);
+      likeFaceHoldTimerRef.current = null;
+    }
+    if (likeFaceEndTimerRef.current) {
+      clearTimeout(likeFaceEndTimerRef.current);
+      likeFaceEndTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelLikeFace = useCallback(() => {
+    likeFaceTokenRef.current += 1;
+    clearLikeFaceTimers();
+    setLikeFace(null);
+    setLikeFaceBurst(null);
+  }, [clearLikeFaceTimers]);
+
+  const dismissLikeHint = useCallback(() => {
+    if (!likeHintVisibleRef.current && sessionLikeHintPending === null && !likeHintTimerRef.current) return;
+    sessionLikeHintPending = null;
+    if (likeHintTimerRef.current) {
+      clearTimeout(likeHintTimerRef.current);
+      likeHintTimerRef.current = null;
+    }
+    likeHintVisibleRef.current = false;
+    setLikeHint(null);
+  }, []);
+
+  const clampBurstPoint = useCallback((x: number, y: number) => {
+    if (typeof window === 'undefined') return { x, y };
+    const pad = window.innerWidth <= 320 ? 48 : 60;
+    return {
+      x: Math.max(pad, Math.min(window.innerWidth - pad, x)),
+      y: Math.max(pad, Math.min(window.innerHeight - pad, y)),
+    };
+  }, []);
+
+  const spawnHeartBurst = useCallback((x: number, y: number) => {
+    const id = ++burstSeqRef.current;
+    setHeartBursts(prev => [...prev, { id, x, y }]);
+    setTimeout(() => {
+      setHeartBursts(prev => prev.filter(b => b.id !== id));
+    }, 750);
+  }, []);
+
+  const triggerLikePop = useCallback((itemId: number) => {
+    if (likePopTimerRef.current) clearTimeout(likePopTimerRef.current);
+    setLikePopId(itemId);
+    likePopTimerRef.current = setTimeout(() => {
+      likePopTimerRef.current = null;
+      setLikePopId(cur => (cur === itemId ? null : cur));
+    }, 380);
+  }, []);
+
+  const playLikeFace = useCallback((
+    itemId: number,
+    loaded: LoadedLikeFace,
+    burstCoords?: { x: number; y: number },
+  ) => {
+    clearLikeFaceTimers();
+    if (likePopTimerRef.current) {
+      clearTimeout(likePopTimerRef.current);
+      likePopTimerRef.current = null;
+    }
+    setLikePopId(null);
+    const seq = ++likeFaceSeqRef.current;
+    setLikeFace({ itemId, seq, loaded, phase: 'in' });
+    if (burstCoords) {
+      const pos = clampBurstPoint(burstCoords.x, burstCoords.y);
+      setLikeFaceBurst({ id: seq, x: pos.x, y: pos.y, loaded, phase: 'in' });
+    } else {
+      setLikeFaceBurst(null);
+    }
+    likeFaceHoldTimerRef.current = setTimeout(() => {
+      likeFaceHoldTimerRef.current = null;
+      setLikeFace(cur => (cur && cur.seq === seq ? { ...cur, phase: 'out' } : cur));
+      setLikeFaceBurst(cur => (cur && cur.id === seq ? { ...cur, phase: 'out' } : cur));
+      likeFaceEndTimerRef.current = setTimeout(() => {
+        likeFaceEndTimerRef.current = null;
+        setLikeFace(cur => (cur && cur.seq === seq ? null : cur));
+        setLikeFaceBurst(cur => (cur && cur.id === seq ? null : cur));
+      }, LIKE_FACE_EXIT_MS);
+    }, LIKE_FACE_HOLD_MS);
+  }, [clearLikeFaceTimers, clampBurstPoint]);
+
+  const triggerLikeFaceOrFallback = useCallback((
+    itemId: number,
+    burstCoords?: { x: number; y: number },
+  ) => {
+    const token = ++likeFaceTokenRef.current;
+    const ready = takeReadyLikeFace(false);
+    if (ready) {
+      playLikeFace(itemId, ready, burstCoords);
+      return;
+    }
+    if (isLikeFaceDisabled()) {
+      triggerLikePop(itemId);
+      if (burstCoords) spawnHeartBurst(burstCoords.x, burstCoords.y);
+      return;
+    }
+    triggerLikePop(itemId);
+    void waitLikeFace(450).then(loaded => {
+      if (likeFaceTokenRef.current !== token) return;
+      if (!viewerActiveRef.current || activeItemIdRef.current !== itemId || !activeLikedRef.current) return;
+      if (loaded) {
+        playLikeFace(itemId, loaded, burstCoords);
+      } else if (burstCoords) {
+        spawnHeartBurst(burstCoords.x, burstCoords.y);
+      }
+    });
+  }, [playLikeFace, spawnHeartBurst, triggerLikePop]);
+
+  // 뷰어가 열리면 다음에 쓸 설이 얼굴 1장을 미리 불러 둔다
+  useEffect(() => {
+    if (!viewerActive) {
+      cancelLikeFace();
+      return;
+    }
+    void prepareNextLikeFace();
+  }, [viewerActive, cancelLikeFace]);
+
+  // 다른 항목으로 넘어가면 진행 중이던 좋아요 얼굴 연출 정리
+  useEffect(() => {
+    cancelLikeFace();
+  }, [activeItem?.id, cancelLikeFace]);
+
+  // 언마운트 시 좋아요 얼굴/말풍선 타이머 정리
+  useEffect(() => {
+    return () => {
+      likeFaceTokenRef.current += 1;
+      if (likeFaceHoldTimerRef.current) clearTimeout(likeFaceHoldTimerRef.current);
+      if (likeFaceEndTimerRef.current) clearTimeout(likeFaceEndTimerRef.current);
+      if (likePopTimerRef.current) clearTimeout(likePopTimerRef.current);
+      if (likeHintTimerRef.current) clearTimeout(likeHintTimerRef.current);
+    };
+  }, []);
+
+  // 댓글 유도(5·15·25…) + 설이 얼굴 안내(10·20·30…): 이번 페이지 로드 동안 새 미디어 본 수 공유 카운터
+  useEffect(() => {
+    if (!viewerActive) {
+      sessionSparklePendingId = null;
+      sessionLikeHintPending = null;
+      setCommentSparkleItemId(null);
+      if (likeHintTimerRef.current) {
+        clearTimeout(likeHintTimerRef.current);
+        likeHintTimerRef.current = null;
+      }
+      setLikeHint(null);
+      return;
+    }
+    const id = activeItem?.id;
+    if (id === undefined) return;
+    if (!sessionCommentSeenIds.has(id)) {
+      sessionCommentSeenIds.add(id);
+      const seenCount = sessionCommentSeenIds.size;
+      const canShow =
+        activeSheetRef.current !== 'comments' &&
+        !swipeHintVisibleRef.current &&
+        !introHintPendingRef.current &&
+        !slideshowRef.current;
+      if (seenCount % 10 === 0) {
+        sessionSparklePendingId = null;
+        if (canShow && !chromeHiddenRef.current) {
+          const face = takeReadyLikeFace(true);
+          sessionLikeHintPending = face ? { itemId: id, loaded: face } : null;
+        } else {
+          sessionLikeHintPending = null;
+        }
+      } else if (seenCount % 5 === 0) {
+        sessionLikeHintPending = null;
+        if (canShow) {
+          sessionSparklePendingId = id;
+        }
+      }
+    }
+
+    if (sessionLikeHintPending && sessionLikeHintPending.itemId === id) {
+      sessionSparklePendingId = null;
+      setCommentSparkleItemId(null);
+      const pending = sessionLikeHintPending;
+      setLikeHint(pending);
+      if (likeHintTimerRef.current) clearTimeout(likeHintTimerRef.current);
+      const timer = setTimeout(() => {
+        likeHintTimerRef.current = null;
+        if (sessionLikeHintPending?.itemId === id) sessionLikeHintPending = null;
+        setLikeHint(cur => (cur?.itemId === id ? null : cur));
+      }, LIKE_HINT_MS);
+      likeHintTimerRef.current = timer;
+      return () => {
+        clearTimeout(timer);
+        if (likeHintTimerRef.current === timer) likeHintTimerRef.current = null;
+      };
+    }
+
+    if (sessionSparklePendingId === id) {
+      sessionLikeHintPending = null;
+      if (likeHintTimerRef.current) {
+        clearTimeout(likeHintTimerRef.current);
+        likeHintTimerRef.current = null;
+      }
+      setLikeHint(null);
+      setCommentSparkleItemId(id);
+      const timer = setTimeout(() => {
+        if (sessionSparklePendingId === id) sessionSparklePendingId = null;
+        setCommentSparkleItemId(cur => (cur === id ? null : cur));
+      }, COMMENT_SPARKLE_MS);
+      return () => clearTimeout(timer);
+    }
+
+    sessionSparklePendingId = null;
+    sessionLikeHintPending = null;
+    setCommentSparkleItemId(null);
+    if (likeHintTimerRef.current) {
+      clearTimeout(likeHintTimerRef.current);
+      likeHintTimerRef.current = null;
+    }
+    setLikeHint(null);
+  }, [viewerActive, activeItem?.id]);
+
+  useEffect(() => {
+    if (activeSheet === 'comments' || swipeHintVisible || slideshow) {
+      sessionSparklePendingId = null;
+      setCommentSparkleItemId(null);
+    }
+    if (activeSheet !== null || swipeHintVisible || slideshow || chromeHidden) {
+      dismissLikeHint();
+    }
+  }, [activeSheet, swipeHintVisible, slideshow, chromeHidden, dismissLikeHint]);
 
   // 지정 인덱스로 이동
   const goTo = useCallback((target: number, source: 'manual' | 'auto' = 'auto') => {
@@ -1186,11 +1630,11 @@ export default function MediaViewer({
     return () => track.removeEventListener('wheel', onWheel);
   }, [activeSheet, isZoomed, go]);
 
-  // 슬라이드쇼: 사진 4초마다 다음 장 (시트 열림·확대 중 일시 멈춤)
+  // 슬라이드쇼: 사진 4초마다 다음 장 (숨김·시트 열림·확대 중 일시 멈춤)
   const isVideo = activeItem?.type === 'video';
   const hasMultiple = items.length > 1;
   useEffect(() => {
-    if (!slideshow || isVideo || activeSheet !== null || isZoomed || !hasMultiple) return;
+    if (!viewerActive || !slideshow || isVideo || activeSheet !== null || isZoomed || !hasMultiple) return;
     const timer = setInterval(() => {
       const total = itemsLenRef.current;
       if (total <= 1) return;
@@ -1198,7 +1642,7 @@ export default function MediaViewer({
       goTo(next);
     }, SLIDESHOW_MS);
     return () => clearInterval(timer);
-  }, [slideshow, isVideo, activeSheet, isZoomed, hasMultiple, goTo]);
+  }, [viewerActive, slideshow, isVideo, activeSheet, isZoomed, hasMultiple, goTo]);
 
   const handleVideoSlideshowEnded = useCallback(() => {
     const total = itemsLenRef.current;
@@ -1222,8 +1666,9 @@ export default function MediaViewer({
 
   const noopZoomChange = useCallback(() => {}, []);
 
-  // 키보드 조작 (PC·TV): input/textarea/contenteditable·한글 조합 중 제외
+  // 키보드 조작 (PC·TV): 숨김 유지 중·input/textarea/contenteditable·한글 조합 중 제외
   useEffect(() => {
+    if (!viewerActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (isEditableEvent(e)) return;
       if (e.key === 'Escape') {
@@ -1231,6 +1676,7 @@ export default function MediaViewer({
         if (activeSheet !== null) {
           setActiveSheet(null);
         } else {
+          dismissLikeHint();
           onClose();
         }
         return;
@@ -1260,19 +1706,37 @@ export default function MediaViewer({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeSheet, activeItem?.type, go, muted, onClose]);
+  }, [viewerActive, activeSheet, activeItem?.type, go, muted, onClose, dismissLikeHint]);
 
   // 좋아요 (낙관적 갱신 + 실패 시 롤백)
-  const applyLike = useCallback(async (item: MediaItem, forceLikeOnly = false) => {
+  const applyLike = useCallback(async (
+    item: MediaItem,
+    forceLikeOnly = false,
+    burstCoords?: { x: number; y: number },
+  ) => {
+    dismissLikeHint();
     const prevLiked = !!item.liked;
-    if (forceLikeOnly && prevLiked) return;
+    if (forceLikeOnly && prevLiked) {
+      if (burstCoords) {
+        triggerLikeFaceOrFallback(item.id, burstCoords);
+      }
+      return;
+    }
     if (likePendingRef.current.has(item.id)) return;
 
     const nextLiked = !prevLiked;
     likePendingRef.current.add(item.id);
+    activeLikedRef.current = nextLiked;
+
     if (nextLiked) {
-      setLikePopId(item.id);
-      setTimeout(() => setLikePopId(cur => (cur === item.id ? null : cur)), 380);
+      triggerLikeFaceOrFallback(item.id, burstCoords);
+    } else {
+      cancelLikeFace();
+      if (likePopTimerRef.current) {
+        clearTimeout(likePopTimerRef.current);
+        likePopTimerRef.current = null;
+      }
+      setLikePopId(null);
     }
 
     onLikeToggle(item.id, nextLiked);
@@ -1283,55 +1747,35 @@ export default function MediaViewer({
     try {
       const res = await api.toggleLike(item.id);
       if (res.liked !== nextLiked) {
+        activeLikedRef.current = res.liked;
+        if (!res.liked) cancelLikeFace();
         onLikeToggle(item.id, res.liked);
         setDetailMap(prev => prev[item.id]
           ? { ...prev, [item.id]: { ...prev[item.id], liked: res.liked, likeCount: Math.max(0, (prev[item.id].likeCount ?? 0) + (res.liked ? 1 : -1)) } }
           : prev);
       }
     } catch {
+      activeLikedRef.current = prevLiked;
+      if (!prevLiked) cancelLikeFace();
       onLikeToggle(item.id, prevLiked);
       setDetailMap(prev => prev[item.id]
         ? { ...prev, [item.id]: { ...prev[item.id], liked: prevLiked, likeCount: Math.max(0, (prev[item.id].likeCount ?? 0) + (prevLiked ? 1 : -1)) } }
         : prev);
+      showToast('좋아요를 반영하지 못했어요');
     } finally {
       likePendingRef.current.delete(item.id);
     }
-  }, [onLikeToggle]);
+  }, [onLikeToggle, dismissLikeHint, triggerLikeFaceOrFallback, cancelLikeFace]);
 
-  // 저장(즐겨찾기) — 낙관적 갱신 + 롤백
-  const handleFavorite = useCallback(async () => {
-    if (!activeItem || favPendingRef.current.has(activeItem.id)) return;
-    const prevFav = !!activeItem.favorited;
-    const nextFav = !prevFav;
-    favPendingRef.current.add(activeItem.id);
-    onFavoriteToggle(activeItem.id, nextFav);
-    setDetailMap(prev => prev[activeItem.id] ? { ...prev, [activeItem.id]: { ...prev[activeItem.id], favorited: nextFav } } : prev);
-    try {
-      const res = await api.toggleFavorite(activeItem.id);
-      if (res.favorited !== nextFav) {
-        onFavoriteToggle(activeItem.id, res.favorited);
-        setDetailMap(prev => prev[activeItem.id] ? { ...prev, [activeItem.id]: { ...prev[activeItem.id], favorited: res.favorited } } : prev);
-      }
-    } catch {
-      onFavoriteToggle(activeItem.id, prevFav);
-      setDetailMap(prev => prev[activeItem.id] ? { ...prev, [activeItem.id]: { ...prev[activeItem.id], favorited: prevFav } } : prev);
-    } finally {
-      favPendingRef.current.delete(activeItem.id);
-    }
-  }, [activeItem, onFavoriteToggle]);
-
-  // 싱글탭 = 크롬 숨기기/보이기, 더블탭 = 하트 버스트 + 좋아요
+  // 싱글탭 = 크롬 숨기기/보이기, 더블탭 = 설이 얼굴(또는 하트) 버스트 + 좋아요
   const handleSingleTap = useCallback(() => {
     setChromeHidden(h => !h);
   }, []);
 
   const handleDoubleTap = useCallback((x: number, y: number) => {
-    const id = ++burstSeqRef.current;
-    setHeartBursts(prev => [...prev, { id, x, y }]);
-    setTimeout(() => {
-      setHeartBursts(prev => prev.filter(b => b.id !== id));
-    }, 750);
-    if (activeItem) applyLike(activeItem, true);
+    if (activeItem) {
+      void applyLike(activeItem, true, { x, y });
+    }
   }, [activeItem, applyLike]);
 
   // 영상 음소거 해제 (iOS Safari 호환을 위해 클릭 제스처 안에서 동기 해제)
@@ -1397,7 +1841,7 @@ export default function MediaViewer({
       }
       setEditingDate(false);
     } catch {
-      alert('변경에 실패했어요.');
+      showToast(isPrivate ? '시간·장소를 수정하지 못했어요' : '날짜를 수정하지 못했어요');
     } finally {
       setSavingDate(false);
     }
@@ -1411,7 +1855,7 @@ export default function MediaViewer({
       setConfirmDelete(false);
       setActiveSheet(null);
     } catch {
-      alert('삭제에 실패했습니다.');
+      showToast('삭제하지 못했어요');
     } finally {
       setDeleting(false);
     }
@@ -1458,7 +1902,11 @@ export default function MediaViewer({
   if (!activeItem) return null;
 
   const uploaderName = activeItem.uploaderName || '';
-  const shortDate = formatShortDate(activeItem);
+  const dateTimeText = formatDateTime(activeItem);
+  const isCommentSparkling = commentSparkleItemId === activeItem.id;
+  const isLikeFaceActive = likeFace !== null && likeFace.itemId === activeItem.id && !!activeItem.liked;
+  const isLikeFaceIn = isLikeFaceActive && likeFace.phase === 'in';
+  const isLikeHintVisible = likeHint !== null && likeHint.itemId === activeItem.id;
   const viewers = activeItem.viewers ?? [];
   const downloaders = activeItem.downloaders ?? [];
   const shareCount = activeItem.shareCount ?? 0;
@@ -1475,7 +1923,7 @@ export default function MediaViewer({
         key={slideItem.id}
         ref={i === effectiveIndex ? activeSlideRef : undefined}
         data-slide-index={i}
-        className={`${styles.slide} ${isPeekCurrent ? styles.slidePeekCurrent : ''} ${isPeekNext ? styles.slidePeekNext : ''}`}
+        className={`${styles.slide} ${isPeekCurrent ? styles.slidePeekCurrent : ''} ${isPeekNext ? styles.slidePeekNext : ''} ${(isPeekCurrent || isPeekNext) && isIntroSwipeHint ? styles.slidePeekOnce : ''}`}
       >
         {isPeekNext && (
           <>
@@ -1486,7 +1934,7 @@ export default function MediaViewer({
               className={styles.peekBackdrop}
               draggable={false}
             />
-            <div className={styles.peekEdge} aria-hidden="true" />
+            <div className={`${styles.peekEdge} ${isIntroSwipeHint ? styles.peekEdgeOnce : ''}`} aria-hidden="true" />
           </>
         )}
         {near && (
@@ -1496,7 +1944,7 @@ export default function MediaViewer({
                 item={slideItem}
                 active={i === effectiveIndex}
                 muted={muted}
-                paused={paused && i === effectiveIndex}
+                paused={(paused || !viewerActive) && i === effectiveIndex}
                 loop={!slideshow}
                 onEnded={handleVideoSlideshowEnded}
                 onCycleEnd={i === effectiveIndex ? handleVideoCycleEnd : undefined}
@@ -1523,31 +1971,56 @@ export default function MediaViewer({
 
   return (
     <div ref={rootRef} className={styles.root} data-no-tab-swipe="">
-      {/* 위쪽 바: 닫기 ✕ + (슬라이드쇼 카운터) + 관리자 공유설정 */}
+      {/* 위쪽 바: 닫기 ✕ + 올린이/날짜 + (관리자 공유설정) */}
       <header className={`${styles.topBar} ${chromeHidden ? styles.topHidden : ''}`}>
-        <button type="button" className={styles.closeBtn} onClick={onClose} aria-label="닫기">
+        <button type="button" className={styles.closeBtn} onClick={() => { dismissLikeHint(); onClose(); }} aria-label="닫기">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
         </button>
 
-        {(slideshow || initialSlideshow) && (
-          <div className={styles.counterPill}>
-            {effectiveIndex + 1} / {items.length}
+        <div className={styles.topMeta}>
+          <div
+            className={styles.topAvatar}
+            style={(!activeItem.uploaderImage || avatarErr) ? { backgroundColor: avatarColor(activeItem.uploaderId) } : undefined}
+          >
+            {activeItem.uploaderImage && !avatarErr ? (
+              <img src={activeItem.uploaderImage} alt="" onError={() => setAvatarErr(true)} />
+            ) : (
+              <span aria-hidden="true">{avatarInitial(uploaderName)}</span>
+            )}
           </div>
-        )}
+          <div className={styles.topMetaText}>
+            <span className={styles.topUploader} title={uploaderName}>{uploaderName || '…'}</span>
+            <div className={styles.topSubRow}>
+              {canEdit ? (
+                <button
+                  type="button"
+                  className={styles.topDateBtn}
+                  onClick={() => { startDateEdit(); setActiveSheet('more'); }}
+                  title="날짜 수정"
+                >
+                  <span>{dateTimeText || '—'}</span>
+                </button>
+              ) : (
+                <span className={styles.topDate}>{dateTimeText || '—'}</span>
+              )}
+              {(slideshow || initialSlideshow) && (
+                <span className={styles.topCounter}>· {effectiveIndex + 1}/{items.length}</span>
+              )}
+            </div>
+          </div>
+        </div>
 
-        {isMaster ? (
+        {isMaster && (
           <button
             type="button"
             className={styles.shareSettingsBtn}
             onClick={() => setActiveSheet('share')}
           >
-            <Icon name="globe" size={15} strokeWidth={2.2} />
+            <Icon name="globe" size={14} strokeWidth={2.2} />
             <span>공유설정</span>
           </button>
-        ) : (
-          <span style={{ width: 44 }} aria-hidden="true" />
         )}
       </header>
 
@@ -1560,12 +2033,14 @@ export default function MediaViewer({
           touchingRef.current = true;
           autoScrollTargetRef.current = null;
           ignoreScrollUntilRef.current = 0;
+          dismissLikeHint();
         }}
         onTouchEnd={() => { touchingRef.current = false; }}
         onTouchCancel={() => { touchingRef.current = false; }}
         onPointerDown={() => {
           autoScrollTargetRef.current = null;
           ignoreScrollUntilRef.current = 0;
+          dismissLikeHint();
         }}
       >
         <div
@@ -1584,7 +2059,7 @@ export default function MediaViewer({
       {/* 첫 실행 넘김 안내 (4중 쉐브론 물결 + 빼꼼 미리보기) */}
       {swipeHintVisible && (
         <div
-          className={`${styles.swipeHint} ${isVideo && (!chromeHidden || autoplayMutedHint) ? styles.swipeHintAboveVideo : ''}`}
+          className={`${styles.swipeHint} ${isIntroSwipeHint ? styles.swipeHintIntro : ''} ${isVideo && (!chromeHidden || autoplayMutedHint) ? styles.swipeHintAboveVideo : ''}`}
           role="status"
           aria-live="polite"
         >
@@ -1603,7 +2078,7 @@ export default function MediaViewer({
               {[0, 1, 2, 3].map(n => (
                 <svg
                   key={n}
-                  className={styles.swipeChevron}
+                  className={`${styles.swipeChevron} ${isIntroSwipeHint ? styles.swipeChevronOnce : ''}`}
                   viewBox="0 0 26 16"
                   fill="none"
                   stroke="currentColor"
@@ -1636,7 +2111,7 @@ export default function MediaViewer({
       {/* 영상 하단 컨트롤 + 음소거 해제 버튼 */}
       {isVideo && (
         <>
-          <div className={`${styles.videoControls} ${chromeHidden && !autoplayMutedHint ? styles.topHidden : ''}`}>
+          <div className={`${styles.videoControls} ${chromeHidden && !autoplayMutedHint ? styles.topHidden : ''} ${chromeHidden && autoplayMutedHint ? styles.videoControlsLow : ''}`}>
             {autoplayMutedHint && muted ? (
               <button type="button" className={styles.unmuteBtn} onClick={handleUnmute}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
@@ -1685,7 +2160,7 @@ export default function MediaViewer({
           </div>
 
           <div
-            className={styles.progressHit}
+            className={`${styles.progressHit} ${chromeHidden ? styles.progressChromeHidden : ''}`}
             onPointerDown={handleSeek}
             role="slider"
             aria-label="영상 재생 위치"
@@ -1700,7 +2175,7 @@ export default function MediaViewer({
         </>
       )}
 
-      {/* 더블탭 하트 애니메이션 */}
+      {/* 더블탭 하트/설이 얼굴 애니메이션 */}
       {heartBursts.map(b => (
         <div key={b.id} className={styles.heartBurst} style={{ left: b.x, top: b.y }} aria-hidden="true">
           <svg width="86" height="86" viewBox="0 0 24 24" fill="currentColor">
@@ -1708,111 +2183,145 @@ export default function MediaViewer({
           </svg>
         </div>
       ))}
+      {likeFaceBurst && (
+        <div
+          key={likeFaceBurst.id}
+          className={`${styles.likeFaceBurst} ${likeFaceBurst.phase === 'out' ? styles.likeFaceBurstOut : styles.likeFaceBurstIn}`}
+          style={{ left: likeFaceBurst.x, top: likeFaceBurst.y }}
+          aria-hidden="true"
+        >
+          <LikeFaceCircle
+            loaded={likeFaceBurst.loaded}
+            className={styles.likeFaceBurstCircle}
+            onError={cancelLikeFace}
+          />
+        </div>
+      )}
 
-      {/* 오른쪽 세로 버튼 열 (위→아래: 올린이·날짜·댓글·하트·저장·다운로드·슬라이드쇼·⋯ 더보기) */}
+      {/* 오른쪽 세로 버튼 열: 좋아요 · 댓글 */}
       <aside
         className={`${styles.actions} ${chromeHidden ? styles.actionsHidden : ''}`}
         onWheel={e => e.stopPropagation()}
-        aria-label="미디어 작업"
+        aria-label="반응"
       >
-        {/* 1. 올린이 */}
-        <div className={styles.railMeta} title={uploaderName}>
-          <div
-            className={styles.railAvatar}
-            style={(!activeItem.uploaderImage || avatarErr) ? { backgroundColor: avatarColor(activeItem.uploaderId) } : undefined}
+        {/* 1. 좋아요 */}
+        <div className={styles.railItem}>
+          <button
+            type="button"
+            className={`${styles.railBtn} ${activeItem.liked ? styles.likedBtn : ''} ${likePopId === activeItem.id ? styles.likePop : ''}`}
+            onClick={() => applyLike(activeItem, false)}
+            aria-label="좋아요"
+            aria-pressed={!!activeItem.liked}
           >
-            {activeItem.uploaderImage && !avatarErr ? (
-              <img src={activeItem.uploaderImage} alt="" onError={() => setAvatarErr(true)} />
-            ) : (
-              <span aria-hidden="true">{avatarInitial(uploaderName)}</span>
-            )}
-          </div>
-          <span className={styles.railLabel}>{uploaderName || '…'}</span>
+            <span className={styles.railIcon}>
+              <svg
+                className={`${styles.railHeartIcon} ${isLikeFaceIn ? styles.railHeartHidden : ''}`}
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill={activeItem.liked ? 'currentColor' : 'none'}
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z" />
+              </svg>
+              {isLikeFaceActive && likeFace && (
+                <span
+                  key={likeFace.seq}
+                  className={`${styles.likeFaceRail} ${likeFace.phase === 'out' ? styles.likeFaceRailOut : styles.likeFaceRailIn}`}
+                  aria-hidden="true"
+                >
+                  <LikeFaceCircle
+                    loaded={likeFace.loaded}
+                    className={styles.likeFaceRailCircle}
+                    onError={cancelLikeFace}
+                  />
+                </span>
+              )}
+            </span>
+            <span className={styles.railLabel}>{activeItem.likeCount ?? 0}</span>
+          </button>
+
+          {isLikeHintVisible && likeHint && (
+            <button
+              type="button"
+              className={styles.likeHintBubble}
+              onClick={dismissLikeHint}
+              aria-label="좋아요 누르면 설이 얼굴이 떠요"
+            >
+              <LikeFaceCircle
+                loaded={likeHint.loaded}
+                className={styles.likeHintFace}
+                onError={dismissLikeHint}
+              />
+              <span className={styles.likeHintText}>좋아요 누르면 설이 얼굴이 떠요</span>
+            </button>
+          )}
         </div>
 
-        {/* 2. 날짜 */}
-        <div className={styles.railMeta} title={activeItem.takenAt || activeItem.createdAt}>
-          <span className={styles.railIcon}>
-            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="4.5" width="18" height="17" rx="2.6" />
-              <path d="M3 9.5h18M8 2.5v4M16 2.5v4" />
-            </svg>
-          </span>
-          <span className={styles.railLabel}>{shortDate || '—'}</span>
-        </div>
-
-        {/* 3. 댓글 */}
+        {/* 2. 댓글 */}
         <button
           type="button"
-          className={styles.railBtn}
-          onClick={() => setActiveSheet('comments')}
+          className={`${styles.railBtn} ${isCommentSparkling ? styles.commentSparkle : ''}`}
+          onClick={() => {
+            sessionSparklePendingId = null;
+            setCommentSparkleItemId(null);
+            setActiveSheet('comments');
+          }}
           aria-label="댓글"
         >
           <span className={styles.railIcon}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 14a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
+              <path d="M5.5 4h13A2.5 2.5 0 0 1 21 6.5v8.5a2.5 2.5 0 0 1-2.5 2.5H8.2L3.8 21a.5.5 0 0 1-.8-.4V6.5A2.5 2.5 0 0 1 5.5 4z" />
+              <path d="M7.5 9h9" />
+              <path d="M7.5 12.8h6.2" />
             </svg>
+            {isCommentSparkling && (
+              <>
+                <svg className={`${styles.sparkleDot} ${styles.sparkle1}`} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M8 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" />
+                </svg>
+                <svg className={`${styles.sparkleDot} ${styles.sparkle2}`} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M8 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" />
+                </svg>
+                <svg className={`${styles.sparkleDot} ${styles.sparkle3}`} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                  <path d="M8 0l2 6 6 2-6 2-2 6-2-6-6-2 6-2z" />
+                </svg>
+              </>
+            )}
           </span>
           <span className={styles.railLabel}>{activeItem.commentCount ?? 0}</span>
         </button>
+      </aside>
 
-        {/* 4. 하트 */}
-        <button
-          type="button"
-          className={`${styles.railBtn} ${activeItem.liked ? styles.likedBtn : ''} ${likePopId === activeItem.id ? styles.likePop : ''}`}
-          onClick={() => applyLike(activeItem, false)}
-          aria-label="좋아요"
-          aria-pressed={!!activeItem.liked}
-        >
-          <span className={styles.railIcon}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill={activeItem.liked ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z" />
-            </svg>
-          </span>
-          <span className={styles.railLabel}>{activeItem.likeCount ?? 0}</span>
-        </button>
-
-        {/* 5. 저장 */}
-        <button
-          type="button"
-          className={`${styles.railBtn} ${activeItem.favorited ? styles.favoritedBtn : ''}`}
-          onClick={handleFavorite}
-          aria-label={activeItem.favorited ? '저장됨' : '저장'}
-          aria-pressed={!!activeItem.favorited}
-        >
-          <span className={styles.railIcon}>
-            <svg width="21" height="21" viewBox="0 0 24 24" fill={activeItem.favorited ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-            </svg>
-          </span>
-          <span className={styles.railLabel}>{activeItem.favorited ? '저장됨' : '저장'}</span>
-        </button>
-
-        {/* 6. 다운로드 */}
-        <a
-          href={api.downloadUrl(activeItem.id)}
-          download
-          className={styles.railBtn}
-          aria-label="다운로드"
-        >
-          <span className={styles.railIcon}>
-            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      {/* 아래쪽 액션 바: 다운로드 · 슬라이드쇼 · 더보기 */}
+      <nav
+        className={`${styles.bottomBar} ${chromeHidden ? styles.bottomHidden : ''}`}
+        aria-label="미디어 작업"
+      >
+        <div className={styles.bottomBarInner}>
+          <a
+            href={api.downloadUrl(activeItem.id)}
+            download
+            className={styles.bottomBtn}
+            aria-label="다운로드"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
               <path d="M7 10.5 12 15.5 17 10.5M12 15.5V3" />
             </svg>
-          </span>
-          <span className={styles.railLabel}>다운로드</span>
-        </a>
+            <span className={styles.bottomLabel}>다운로드</span>
+          </a>
 
-        {/* 7. 슬라이드쇼 */}
-        <button
-          type="button"
-          className={`${styles.railBtn} ${slideshow ? styles.slideshowOnBtn : ''}`}
-          onClick={() => setSlideshow(s => !s)}
-          aria-label={slideshow ? '슬라이드쇼 정지' : '슬라이드쇼'}
-          aria-pressed={slideshow}
-        >
-          <span className={styles.railIcon}>
+          <button
+            type="button"
+            className={`${styles.bottomBtn} ${slideshow ? styles.bottomBtnActive : ''}`}
+            onClick={() => setSlideshow(s => !s)}
+            aria-label={slideshow ? '슬라이드쇼 정지' : '슬라이드쇼'}
+            aria-pressed={slideshow}
+          >
             {slideshow ? (
               <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
                 <rect x="6" y="4" width="4" height="16" rx="1" />
@@ -1823,27 +2332,24 @@ export default function MediaViewer({
                 <polygon points="6 4 20 12 6 20 6 4" />
               </svg>
             )}
-          </span>
-          <span className={styles.railLabel}>{slideshow ? '정지' : '슬라이드쇼'}</span>
-        </button>
+            <span className={styles.bottomLabel}>{slideshow ? '정지' : '슬라이드쇼'}</span>
+          </button>
 
-        {/* 8. ⋯ 더보기 */}
-        <button
-          type="button"
-          className={styles.railBtn}
-          onClick={() => setActiveSheet('more')}
-          aria-label="더보기"
-        >
-          <span className={styles.railIcon}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+          <button
+            type="button"
+            className={styles.bottomBtn}
+            onClick={() => setActiveSheet('more')}
+            aria-label="더보기"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
               <circle cx="5" cy="12" r="2" />
               <circle cx="12" cy="12" r="2" />
               <circle cx="19" cy="12" r="2" />
             </svg>
-          </span>
-          <span className={styles.railLabel}>더보기</span>
-        </button>
-      </aside>
+            <span className={styles.bottomLabel}>더보기</span>
+          </button>
+        </div>
+      </nav>
 
       {/* 댓글 시트 — 기존 Comments 컴포넌트(5초 실시간 갱신·revealOnFocus) 그대로 */}
       {activeSheet === 'comments' && (
@@ -1864,7 +2370,7 @@ export default function MediaViewer({
               </button>
             </div>
             <div className={styles.commentsSheetBody}>
-              <Comments mediaId={activeItem.id} user={user} onCountChange={handleCommentCount} />
+              <Comments mediaId={activeItem.id} user={user} onCountChange={handleCommentCount} active={viewerActive} />
             </div>
           </section>
         </div>
@@ -1914,7 +2420,7 @@ export default function MediaViewer({
                   <div className={styles.uploaderText}>
                     <div className={styles.uploaderName}>{uploaderName}</div>
                     <div className={styles.uploadSub}>
-                      <span>{shortDate}</span>
+                      <span>{dateTimeText}</span>
                       {isPrivate && localPlace && (
                         <span className={styles.placeInline}>
                           · <Icon name="pin" size={12} /> {localPlace}
@@ -2061,7 +2567,7 @@ export default function MediaViewer({
       {isMaster && activeSheet === 'share' && (
         activeItem.visibility === undefined ? (
           <div className={styles.sheetBackdrop} onClick={closeSheet}>
-            <div className={styles.sheet} onClick={e => e.stopPropagation()}>
+            <div className={styles.sheet} role="dialog" aria-modal="true" aria-label="공유 범위" onClick={e => e.stopPropagation()}>
               <div className={styles.sheetHandle} />
               <div className={styles.shareLoadingBox}>공유 정보 불러오는 중...</div>
             </div>

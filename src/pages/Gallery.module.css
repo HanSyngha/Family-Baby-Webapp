@@ -162,6 +162,10 @@
   margin: 0 auto;
 }
 
+@media (max-width: 340px) {
+  .main { padding: 12px 10px 32px; }
+}
+
 @media (min-width: 640px) {
   .main { padding: 16px 24px 48px; }
 }
@@ -202,37 +206,44 @@
   gap: 8px;
   margin-bottom: 12px;
 }
-.toolbar .sortBar { flex: 1; margin-bottom: 0; min-width: 0; overflow: hidden; }
-.toolbar .sortBtn { padding-left: 6px; padding-right: 6px; overflow: hidden; text-overflow: ellipsis; }
+.toolbar .sortBar { flex: 1 1 0; margin-bottom: 0; min-width: 0; }
 .toolbarIcons {
   display: flex;
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+  margin-left: auto;
 }
-/* 좁은 폭(폴드 접힘 등): 정렬 pill·아이콘 축소해 한 줄 유지 */
-@media (max-width: 380px) {
-  .toolbar { gap: 6px; }
-  .toolbar .sortBtn { font-size: 11px; padding: 7px 3px; }
-  .toolbarIcons .iconBtn { width: 30px; height: 30px; }
+.toolbarIcons .iconBtn {
+  width: 44px;
+  height: 44px;
+}
+.toolbarIcons .cancelBtn {
+  min-height: 44px;
 }
 
-/* Sort Bar */
+/* Sort Bar — 3칸 균등 분할, 글씨 항상 표시, 44px 터치 높이 */
 .sortBar {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
   gap: 2px;
   padding: 3px;
   background: var(--color-bg-secondary);
   border-radius: var(--radius);
   margin-bottom: 12px;
   /* 큰 화면에서 정렬 버튼이 한없이 늘어나지 않게 */
-  max-width: 520px;
+  max-width: 480px;
 }
 
 .sortBtn {
-  flex: 1;
-  padding: 8px 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 6px;
   border-radius: var(--radius-sm);
   font-size: 13px;
   font-weight: 600;
@@ -242,12 +253,30 @@
   text-align: center;
 }
 
+.sortIcon {
+  flex-shrink: 0;
+}
+
 .sortBtn:hover { color: var(--color-text-secondary); }
 
 .sortActive {
   background: var(--color-surface);
   color: var(--color-text);
   box-shadow: var(--shadow-sm);
+}
+
+@media (max-width: 380px) {
+  .toolbar { gap: 6px; }
+  .sortBtn { font-size: 12.5px; gap: 3px; padding: 0 4px; }
+  .sortIcon { width: 13px; height: 13px; }
+}
+
+/* 좁은 폭(280~350px): 아이콘부터 숨기고 글씨는 최소 12px·한 줄 유지 */
+@media (max-width: 350px) {
+  .toolbar { gap: 4px; }
+  .sortBtn { font-size: 12px; padding: 0 2px; }
+  .sortIcon { display: none; }
+  .toolbarIcons .iconBtn { width: 38px; height: 44px; }
 }
 
 /* Month Bar */

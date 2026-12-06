@@ -152,8 +152,8 @@ export default function ShareSheet({ items, onClose, onDone }: Props) {
   };
 
   return (
-    <div className={styles.backdrop} onClick={onClose}>
-      <div className={styles.sheet} onClick={e => e.stopPropagation()} role="dialog" aria-label="공유 범위">
+    <div className={styles.backdrop} onClick={onClose} data-no-tab-swipe>
+      <div className={styles.sheet} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="공유 범위">
         <div className={styles.handle} />
 
         <div className={styles.header}>

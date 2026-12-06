@@ -505,8 +505,8 @@ export default function Settings({ user, onLogout }: Props) {
 
       {/* Add/Edit Modal */}
       {modalOpen && (
-        <div className={s.overlay} onClick={(e) => { if (e.target === e.currentTarget) closeModal(); }}>
-          <div className={s.modal}>
+        <div className={s.overlay} data-no-tab-swipe onClick={(e) => { if (e.target === e.currentTarget) closeModal(); }}>
+          <div className={s.modal} role="dialog" aria-modal="true" aria-label={editingId ? 'LLM 수정' : 'LLM 추가'}>
             <h3 className={s.modalTitle}>{editingId ? 'LLM 수정' : 'LLM 추가'}</h3>
 
             <div className={s.field}>
@@ -653,8 +653,8 @@ export default function Settings({ user, onLogout }: Props) {
 
       {/* Install Guide */}
       {showInstallGuide && (
-        <div className={s.overlay} onClick={(e) => { if (e.target === e.currentTarget) setShowInstallGuide(false); }}>
-          <div className={s.confirmBox}>
+        <div className={s.overlay} data-no-tab-swipe onClick={(e) => { if (e.target === e.currentTarget) setShowInstallGuide(false); }}>
+          <div className={s.confirmBox} role="dialog" aria-modal="true" aria-label="앱 설치">
             <div className={s.confirmTitle}>앱 설치</div>
             <div className={s.confirmDesc}>
               {/iPhone|iPad/.test(navigator.userAgent)
@@ -671,8 +671,8 @@ export default function Settings({ user, onLogout }: Props) {
 
       {/* Delete Confirm */}
       {deleteTarget && (
-        <div className={s.overlay} onClick={(e) => { if (e.target === e.currentTarget) setDeleteTarget(null); }}>
-          <div className={s.confirmBox}>
+        <div className={s.overlay} data-no-tab-swipe onClick={(e) => { if (e.target === e.currentTarget) setDeleteTarget(null); }}>
+          <div className={s.confirmBox} role="alertdialog" aria-modal="true" aria-label="설정 삭제">
             <div className={s.confirmTitle}>설정 삭제</div>
             <div className={s.confirmDesc}>
               "{deleteTarget.name}" 설정을 삭제하시겠습니까?<br />이 작업은 되돌릴 수 없습니다.

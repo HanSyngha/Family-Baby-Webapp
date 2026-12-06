@@ -6,12 +6,13 @@ import Icon, { type IconName } from '../components/ui/Icon';
 
 interface Props {
   user: User;
+  active?: boolean;
 }
 
 // 여행 앨범은 바텀탭 '여행 > 앨범'으로 이동했다.
 type Tab = 'seol' | 'private';
 
-export default function Gallery({ user }: Props) {
+export default function Gallery({ user, active = true }: Props) {
   const isMaster = user.role === 'master';
   const [tab, setTab] = useState<Tab>('seol');
   const [babyBirth, setBabyBirth] = useState<string | null>(null);
@@ -54,12 +55,12 @@ export default function Gallery({ user }: Props) {
 
       {/* 한설 = 공유 갤러리 전체 */}
       <div className={styles.tabContent} style={{ display: tab === 'seol' ? 'block' : 'none' }}>
-        <GalleryView user={user} scope="shared" embedded babyBirth={babyBirth} active={tab === 'seol'} metaVersion={metaVersion} onMetaUpdated={bumpMetaVersion} />
+        <GalleryView user={user} scope="shared" embedded babyBirth={babyBirth} active={active && tab === 'seol'} metaVersion={metaVersion} onMetaUpdated={bumpMetaVersion} />
       </div>
       {/* 개인 (관리자만) */}
       {isMaster && (
         <div className={styles.tabContent} style={{ display: tab === 'private' ? 'block' : 'none' }}>
-          <GalleryView user={user} scope="private" embedded active={tab === 'private'} metaVersion={metaVersion} onMetaUpdated={bumpMetaVersion} />
+          <GalleryView user={user} scope="private" embedded active={active && tab === 'private'} metaVersion={metaVersion} onMetaUpdated={bumpMetaVersion} />
         </div>
       )}
     </div>

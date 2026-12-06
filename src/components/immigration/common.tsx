@@ -228,7 +228,7 @@ export function PhotoStrip({ photos, size = 'md' }: { photos: ImmPhoto[]; size?:
   if (photos.length === 0) return null;
   return (
     <>
-      <div className={`${styles.photoStrip} ${size === 'sm' ? styles.photoStripSm : ''}`}>
+      <div className={`${styles.photoStrip} ${size === 'sm' ? styles.photoStripSm : ''}`} data-no-tab-swipe>
         {photos.map((p, i) => (
           <button
             key={p.id}
@@ -254,6 +254,9 @@ function PhotoViewer({ photos, start, onClose }: { photos: ImmPhoto[]; start: nu
   return createPortal(
     <div
       className={styles.viewer}
+      role="dialog"
+      aria-modal="true"
+      aria-label="사진 크게 보기"
       data-no-tab-swipe
       onTouchStart={e => { touch.current = e.touches[0].clientX; }}
       onTouchEnd={e => {

@@ -727,7 +727,7 @@ function PhotoViewer({ photos, index, title, onClose }: {
   if (!cur) return null;
 
   return (
-    <div className={styles.photoOverlay} onClick={onClose} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+    <div className={styles.photoOverlay} role="dialog" aria-modal="true" aria-label={title} data-no-tab-swipe onClick={onClose} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
       <div className={styles.photoHeader} onClick={e => e.stopPropagation()}>
         <span className={styles.photoTitle}>{title}</span>
         <span className={styles.photoCount}>{i + 1} / {photos.length}</span>
@@ -886,8 +886,8 @@ function Sheet({ title, onClose, children, footer }: { title: string; onClose: (
   }, [onClose]);
 
   return (
-    <div className={styles.overlay} onClick={onClose}>
-      <div className={styles.sheet} onClick={e => e.stopPropagation()}>
+    <div className={styles.overlay} data-no-tab-swipe onClick={onClose}>
+      <div className={styles.sheet} role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
         <div className={styles.sheetHeader}>
           <h3>{title}</h3>
           <button className={styles.sheetClose} onClick={onClose} aria-label="닫기">

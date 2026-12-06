@@ -1,4 +1,4 @@
-import { useRef, useEffect, useCallback, useState, lazy, Suspense } from 'react';
+import { useRef, useEffect, useLayoutEffect, useCallback, useState, lazy, Suspense } from 'react';
 import type { MouseEvent, ReactElement } from 'react';
 import { Routes, Route, NavLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { api, type User, type ImmSummary } from '../../api';
@@ -141,12 +141,22 @@ export default function AppShell({ user, onLogout }: Props) {
   }, []);
 
   // ── 탭별 스크롤 위치 기억/복원 ────────────────────────────────
-  // 갤러리를 한참 내려보다 홈에 다녀오면 맨 위로 튕기던 문제.
-  // 탭 루트('/gallery' 등) 단위로 기억한다. 서브탭 이동은 같은 키를 공유.
+  // 갤러리는 마운트를 유지해 돌아오면 즉시 같은 DOM 높이로 복원한다.
+  // 다른 탭(홈·일정·전체·설정 등)은 기존대로 탭 루트 단위로 기억/복원한다.
   const scrollMemory = useRef(new Map<string, number>());
   const tabKey = '/' + (location.pathname.split('/')[1] || '');
+  const isGallery = tabKey === '/gallery';
+  const [galleryMounted, setGalleryMounted] = useState(isGallery);
+  const galleryWrapRef = useRef<HTMLDivElement>(null);
+  const routeWrapRef = useRef<HTMLDivElement>(null);
+  const activeTabKeyRef = useRef(tabKey);
+  activeTabKeyRef.current = tabKey;
 
   useEffect(() => {
+    if (isGallery && !galleryMounted) setGalleryMounted(true);
+  }, [isGallery, galleryMounted]);
+
+  useLayoutEffect(() => {
     const el = contentRef.current;
     if (!el) return;
 
@@ -162,14 +172,20 @@ export default function AppShell({ user, onLogout }: Props) {
       if (settled) return;
       // 목록이 아직 덜 그려졌으면 원하는 위치까지 못 간다 → 도달할 때까지 재시도
       const sc = scroller();
+      const prevBehavior = sc.style.scrollBehavior;
+      sc.style.scrollBehavior = 'auto';
       sc.scrollTop = target;
+      sc.style.scrollBehavior = prevBehavior;
       if (target === 0 || Math.abs(sc.scrollTop - target) < 2) settled = true;
     };
-    requestAnimationFrame(apply);
+    // 마운트가 유지된 갤러리 등은 페인트 전에 즉시 복원된다.
+    apply();
+    const rafId = settled ? null : requestAnimationFrame(apply);
 
-    // 사진이 비동기로 채워지는 동안 높이가 자라므로 잠깐 따라간다
+    // 비동기로 높이가 자라는 탭을 위해 잠깐 따라간다
+    const activeChild = isGallery ? galleryWrapRef.current : routeWrapRef.current;
     const ro = new ResizeObserver(apply);
-    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    if (activeChild) ro.observe(activeChild);
     const stop = window.setTimeout(() => { settled = true; ro.disconnect(); }, 1200);
 
     // 사용자가 화면을 건드리는 순간 복원을 포기한다.
@@ -181,7 +197,9 @@ export default function AppShell({ user, onLogout }: Props) {
     window.addEventListener('keydown', giveUp, { once: true });
 
     const onScroll = () => {
-      if (settled) scrollMemory.current.set(tabKey, scroller().scrollTop);
+      if (settled && activeTabKeyRef.current === tabKey) {
+        scrollMemory.current.set(tabKey, scroller().scrollTop);
+      }
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('scroll', onScroll, { passive: true });
@@ -190,6 +208,7 @@ export default function AppShell({ user, onLogout }: Props) {
       // 여기서 scrollTop을 읽어 저장하면 안 된다.
       // cleanup 시점엔 이미 새 화면으로 교체돼 문서가 짧아져 0으로 클램프된 상태라,
       // scroll 리스너가 저장해 둔 진짜 위치를 0으로 덮어쓴다.
+      if (rafId !== null) cancelAnimationFrame(rafId);
       el.removeEventListener('scroll', onScroll);
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('touchstart', giveUp);
@@ -198,7 +217,7 @@ export default function AppShell({ user, onLogout }: Props) {
       ro.disconnect();
       window.clearTimeout(stop);
     };
-  }, [tabKey]);
+  }, [tabKey, isGallery]);
 
   // ── 전환 방향 ───────────────────────────────────────────────
   // 오른쪽 탭으로 가면 새 화면이 오른쪽에서, 왼쪽이면 왼쪽에서 들어온다.
@@ -246,15 +265,45 @@ export default function AppShell({ user, onLogout }: Props) {
     const el = contentRef.current;
     if (!el) return;
 
+    const hasHorizontalScrollAncestor = (startEl: Element, boundary: Element): boolean => {
+      let node: HTMLElement | null = startEl instanceof HTMLElement ? startEl : startEl.parentElement;
+      while (node && node !== boundary) {
+        if (node.scrollWidth > node.clientWidth + 1) {
+          const ox = getComputedStyle(node).overflowX;
+          if (ox === 'auto' || ox === 'scroll') return true;
+        }
+        node = node.parentElement;
+      }
+      return false;
+    };
+
     const onStart = (e: TouchEvent) => {
-      // 라이트박스(YARL) 안에서 시작한 스와이프는 탭 전환으로 가로채지 않는다.
-      // (확대/사진 넘기기는 YARL이 직접 처리 → 탭으로 안 튐)
-      if ((e.target as Element)?.closest?.('.yarl__root, .shorts-viewer-root, [data-no-tab-swipe]')) { touchRef.current = null; return; }
+      // 멀티터치(핀치 등)이거나 useBackClose로 열린 창이 있으면 탭 전환 금지
+      if (e.touches.length !== 1) { touchRef.current = null; return; }
+      const overlay = (history.state as { overlay?: unknown } | null)?.overlay;
+      if (typeof overlay === 'number' && overlay > 0) { touchRef.current = null; return; }
+
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) { touchRef.current = null; return; }
+      if (
+        target.closest(
+          'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="alertdialog"], .shorts-viewer-root, [data-no-tab-swipe]'
+        ) ||
+        hasHorizontalScrollAncestor(target, el)
+      ) {
+        touchRef.current = null;
+        return;
+      }
       touchRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, time: Date.now() };
+    };
+    const onCancel = () => {
+      touchRef.current = null;
     };
     const onEnd = (e: TouchEvent) => {
       const start = touchRef.current;
       if (!start) return;
+      const overlay = (history.state as { overlay?: unknown } | null)?.overlay;
+      if (typeof overlay === 'number' && overlay > 0) { touchRef.current = null; return; }
       const end = e.changedTouches[0];
       const dx = end.clientX - start.x;
       const dy = end.clientY - start.y;
@@ -268,9 +317,11 @@ export default function AppShell({ user, onLogout }: Props) {
 
     el.addEventListener('touchstart', onStart, { passive: true });
     el.addEventListener('touchend', onEnd, { passive: true });
+    el.addEventListener('touchcancel', onCancel, { passive: true });
     return () => {
       el.removeEventListener('touchstart', onStart);
       el.removeEventListener('touchend', onEnd);
+      el.removeEventListener('touchcancel', onCancel);
     };
   }, [handleSwipe]);
 
@@ -349,35 +400,48 @@ export default function AppShell({ user, onLogout }: Props) {
 
       {/* Content */}
       <main ref={contentRef} className={styles.content}>
-        <div key={tabKey} className={`${styles.page} ${back ? styles.pageBack : ''}`}>
-        <Routes>
-          <Route index element={<Navigate to="/home" replace />} />
-          <Route path="home/*" element={<Home user={user} />} />
-          <Route path="gallery/*" element={<Gallery user={user} />} />
-          <Route path="schedule/*" element={<Calendar user={user} title="일정" />} />
-          <Route path="calendar/*" element={<Navigate to="/schedule" replace />} />
-          <Route path="trip/*" element={<Trip user={user} />} />
-          <Route
-            path="immigration/*"
-            element={
-              immAccess === false ? <Navigate to="/home" replace />
-                : immAccess === null ? null
-                : <Suspense fallback={null}><Immigration user={user} summary={immSummary} onChanged={refreshImm} /></Suspense>
-            }
-          />
-          <Route path="parenting/*" element={<Parenting user={user} />} />
-          <Route path="life/*" element={<Life user={user} />} />
-          <Route
-            path="all/*"
-            element={
-              !hasArchived && immAccess !== null
-                ? <Navigate to="/home" replace />
-                : <All items={archivedItems} badgeFor={itemBadge} />
-            }
-          />
-          <Route path="settings/*" element={<Settings user={user} onLogout={onLogout} />} />
-        </Routes>
-        </div>
+        {/* 갤러리만 라우트 밖에 1회 마운트해 display로 숨김 유지 — 탭 오갈 때 목록·스크롤·정렬·서브탭 즉시 복원 */}
+        {galleryMounted && (
+          <div
+            ref={galleryWrapRef}
+            className={isGallery ? `${styles.page} ${back ? styles.pageBack : ''}` : undefined}
+            style={isGallery ? undefined : { display: 'none' }}
+            aria-hidden={!isGallery || undefined}
+          >
+            <Gallery user={user} active={isGallery} />
+          </div>
+        )}
+        {!isGallery && (
+          <div key={tabKey} ref={routeWrapRef} className={`${styles.page} ${back ? styles.pageBack : ''}`}>
+          <Routes>
+            <Route index element={<Navigate to="/home" replace />} />
+            <Route path="home/*" element={<Home user={user} />} />
+            <Route path="gallery/*" element={null} />
+            <Route path="schedule/*" element={<Calendar user={user} title="일정" />} />
+            <Route path="calendar/*" element={<Navigate to="/schedule" replace />} />
+            <Route path="trip/*" element={<Trip user={user} />} />
+            <Route
+              path="immigration/*"
+              element={
+                immAccess === false ? <Navigate to="/home" replace />
+                  : immAccess === null ? null
+                  : <Suspense fallback={null}><Immigration user={user} summary={immSummary} onChanged={refreshImm} /></Suspense>
+              }
+            />
+            <Route path="parenting/*" element={<Parenting user={user} />} />
+            <Route path="life/*" element={<Life user={user} />} />
+            <Route
+              path="all/*"
+              element={
+                !hasArchived && immAccess !== null
+                  ? <Navigate to="/home" replace />
+                  : <All items={archivedItems} badgeFor={itemBadge} />
+              }
+            />
+            <Route path="settings/*" element={<Settings user={user} onLogout={onLogout} />} />
+          </Routes>
+          </div>
+        )}
       </main>
 
       {/* Mobile Bottom Tab */}

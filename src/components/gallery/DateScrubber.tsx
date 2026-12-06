@@ -212,8 +212,8 @@ function MonthCalendar({ months, allDays, labelParts, onPickMonth, onPickDay, on
   };
 
   return (
-    <div className={styles.calBackdrop} onClick={onClose}>
-      <div className={styles.calSheet} onClick={e => e.stopPropagation()}>
+    <div className={styles.calBackdrop} onClick={onClose} data-no-tab-swipe>
+      <div className={styles.calSheet} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="날짜로 이동">
         <div className={styles.calHandle} />
 
         {!expanded ? (

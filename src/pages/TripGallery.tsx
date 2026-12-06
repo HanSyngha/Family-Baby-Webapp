@@ -7,7 +7,8 @@ import UploadModal from '../components/gallery/UploadModal';
 import { useUploadQueue } from '../hooks/useUploadQueue';
 import { useBackClose } from '../hooks/useBackClose';
 import styles from './TripGallery.module.css';
-import Icon, { type IconName } from '../components/ui/Icon';
+import Icon from '../components/ui/Icon';
+import { showToast } from '../components/ui/Toast';
 
 interface Props {
   user: User;
@@ -18,11 +19,16 @@ export default function TripGallery({ user }: Props) {
   const isMaster = user.role === 'master';
   const [trips, setTrips] = useState<Album[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [detailId, setDetailId] = useState<number | null>(null);
 
   const refetch = useCallback(() => {
     setLoading(true);
-    api.getAlbums('trip').then(d => setTrips(d.items)).catch(() => {}).finally(() => setLoading(false));
+    setLoadError(false);
+    api.getAlbums('trip')
+      .then(d => { setTrips(d.items); setLoadError(false); })
+      .catch(() => { setLoadError(true); })
+      .finally(() => setLoading(false));
   }, []);
   useEffect(() => { refetch(); }, [refetch]);
 
@@ -39,6 +45,19 @@ export default function TripGallery({ user }: Props) {
 
       {loading ? (
         <div className={styles.loading}>불러오는 중...</div>
+      ) : loadError ? (
+        <div className="app-error-state" role="alert">
+          <div className="app-error-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+          </div>
+          <p className="app-error-title">불러오지 못했어요</p>
+          <p className="app-error-desc">잠시 후 다시 시도해 주세요</p>
+          <button type="button" className="app-error-retry" onClick={refetch}>다시 시도</button>
+        </div>
       ) : trips.length === 0 ? (
         <div className={styles.empty}>
           <div className={styles.emptyIllust}><Icon name="plane" size={34} /></div>
@@ -89,7 +108,7 @@ function NewTripRow({ onCreated }: { onCreated: () => void }) {
     if (!title.trim() || busy) return;
     setBusy(true);
     try { await api.createAlbum(title.trim()); setTitle(''); setOpen(false); onCreated(); }
-    catch (e: any) { alert('실패: ' + (e.message || '오류')); }
+    catch { showToast('여행을 만들지 못했어요'); }
     finally { setBusy(false); }
   };
 
@@ -119,6 +138,7 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
   const [places, setPlaces] = useState<TripPlace[]>([]);
   const [unplaced, setUnplaced] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [editPlaceId, setEditPlaceId] = useState<number | null>(null);
   const [renameVal, setRenameVal] = useState('');
@@ -129,8 +149,11 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
 
   const load = useCallback(() => {
     setLoading(true);
-    api.getAlbum(tripId).then(d => { setAlbum(d.album); setPlaces(d.places); setUnplaced(d.unplaced); })
-      .catch(() => {}).finally(() => setLoading(false));
+    setLoadError(false);
+    api.getAlbum(tripId)
+      .then(d => { setAlbum(d.album); setPlaces(d.places); setUnplaced(d.unplaced); setLoadError(false); })
+      .catch(() => { setLoadError(true); })
+      .finally(() => setLoading(false));
   }, [tripId]);
   useEffect(() => { load(); }, [load]);
 
@@ -148,9 +171,6 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
   };
   const handleLikeToggle = useCallback((id: number, liked: boolean) => {
     applyToItem(id, it => (it.liked === liked ? it : { ...it, liked, likeCount: Math.max(0, it.likeCount + (liked ? 1 : -1)) }));
-  }, []);
-  const handleFavoriteToggle = useCallback((id: number, favorited: boolean) => {
-    applyToItem(id, it => ({ ...it, favorited }));
   }, []);
   const handleCommentCountChange = useCallback((id: number, count: number) => {
     applyToItem(id, it => ({ ...it, commentCount: count }));
@@ -190,7 +210,9 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
           setLightboxIndex(sameIdx >= 0 ? sameIdx : Math.min(lightboxIndex, nextOrdered.length - 1));
         }
       }
-    } catch { /* 무시 */ }
+    } catch {
+      showToast('여행 목록을 새로고침하지 못했어요');
+    }
   }, [tripId, shuffledItems, lightboxIndex]);
   const handleDateChange = useCallback(async (id: number, createdAt: string) => {
     try {
@@ -224,16 +246,33 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
 
   const deleteTrip = async () => {
     if (!confirm('이 여행을 삭제할까요? (사진은 공유 갤러리에 그대로 남습니다)')) return;
-    await api.deleteAlbum(tripId); onDeleted();
+    try {
+      await api.deleteAlbum(tripId);
+      onDeleted();
+    } catch {
+      showToast('여행을 삭제하지 못했어요');
+    }
   };
   const saveRename = async (id: number) => {
     const name = renameVal.trim();
     setEditPlaceId(null);
-    if (name) { await api.updatePlace(id, { name }); load(); }
+    if (name) {
+      try {
+        await api.updatePlace(id, { name });
+        load();
+      } catch {
+        showToast('장소 이름을 바꾸지 못했어요');
+      }
+    }
   };
   const removePlace = async (id: number) => {
     if (!confirm('이 장소를 삭제할까요? (사진은 여행에 남고 미배정으로 이동합니다)')) return;
-    await api.deletePlace(id); load();
+    try {
+      await api.deletePlace(id);
+      load();
+    } catch {
+      showToast('장소를 삭제하지 못했어요');
+    }
   };
   // 랜덤 슬라이드쇼: 여행 사진 전체를 섞어서 라이트박스 자동재생
   const startSlideshow = () => {
@@ -247,12 +286,24 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
   const saveTitle = async () => {
     const t = titleVal.trim();
     setEditTitle(false);
-    if (t && t !== album?.title) { await api.updateAlbum(tripId, { title: t }); load(); }
+    if (t && t !== album?.title) {
+      try {
+        await api.updateAlbum(tripId, { title: t });
+        load();
+      } catch {
+        showToast('여행 이름을 바꾸지 못했어요');
+      }
+    }
   };
   // 표지(썸네일) 설정: 사진 길게 누르면
   const setCover = async (id: number) => {
     if (!confirm('이 사진을 여행 표지(썸네일)로 설정할까요?')) return;
-    await api.updateAlbum(tripId, { coverMediaId: id }); load();
+    try {
+      await api.updateAlbum(tripId, { coverMediaId: id });
+      load();
+    } catch {
+      showToast('표지를 설정하지 못했어요');
+    }
   };
 
   const placed = places.filter(p => p.items && p.items.length > 0);
@@ -312,6 +363,19 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
 
       {loading ? (
         <div className={styles.loading}>불러오는 중...</div>
+      ) : loadError ? (
+        <div className="app-error-state" role="alert">
+          <div className="app-error-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+          </div>
+          <p className="app-error-title">불러오지 못했어요</p>
+          <p className="app-error-desc">잠시 후 다시 시도해 주세요</p>
+          <button type="button" className="app-error-retry" onClick={load}>다시 시도</button>
+        </div>
       ) : ordered.length === 0 ? (
         <div className={styles.empty}>
           <p>이 여행에 사진이 없어요</p>
@@ -369,7 +433,6 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
           onNavigate={setLightboxIndex}
           onDelete={handleDelete}
           onLikeToggle={handleLikeToggle}
-          onFavoriteToggle={handleFavoriteToggle}
           onDateChange={handleDateChange}
           onCommentCountChange={handleCommentCountChange}
           onShareDone={handleShareDone}

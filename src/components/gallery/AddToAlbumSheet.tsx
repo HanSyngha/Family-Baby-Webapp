@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type Album } from '../../api';
 import styles from './AddToAlbumSheet.module.css';
-import Icon, { type IconName } from '../ui/Icon';
+import Icon from '../ui/Icon';
+import { showToast } from '../ui/Toast';
 
 interface Props {
   // promote: 개인 → 공유(한설/여행). add: 이미 공유된 미디어를 여행에 추가.
@@ -14,13 +15,23 @@ interface Props {
 export default function AddToAlbumSheet({ mode, mediaIds, onClose, onDone }: Props) {
   const [albums, setAlbums] = useState<Album[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const fetchAlbums = () => {
+    setLoading(true);
+    setLoadError(false);
+    api.getAlbums('trip')
+      .then(d => { setAlbums(d.items); setLoadError(false); })
+      .catch(() => { setLoadError(true); })
+      .finally(() => setLoading(false));
+  };
+
   useEffect(() => {
-    api.getAlbums('trip').then(d => setAlbums(d.items)).catch(() => {}).finally(() => setLoading(false));
+    fetchAlbums();
   }, []);
 
   useEffect(() => {
@@ -37,8 +48,8 @@ export default function AddToAlbumSheet({ mode, mediaIds, onClose, onDone }: Pro
         await api.addAlbumItems(albumId, mediaIds);
       }
       onDone(mediaIds);
-    } catch (e: any) {
-      alert('실패: ' + (e.message || '알 수 없는 오류'));
+    } catch {
+      showToast(mode === 'promote' ? '공유하지 못했어요' : '여행에 추가하지 못했어요');
       setBusy(false);
     }
   };
@@ -52,8 +63,8 @@ export default function AddToAlbumSheet({ mode, mediaIds, onClose, onDone }: Pro
       if (mode === 'promote') await api.promoteToShared(mediaIds, album.id);
       else await api.addAlbumItems(album.id, mediaIds);
       onDone(mediaIds);
-    } catch (e: any) {
-      alert('실패: ' + (e.message || '알 수 없는 오류'));
+    } catch {
+      showToast('여행을 만들지 못했어요');
       setBusy(false);
     }
   };
@@ -66,8 +77,8 @@ export default function AddToAlbumSheet({ mode, mediaIds, onClose, onDone }: Pro
   };
 
   return (
-    <div className={styles.backdrop} onClick={onClose}>
-      <div className={styles.sheet} onClick={e => e.stopPropagation()}>
+    <div className={styles.backdrop} onClick={onClose} data-no-tab-swipe>
+      <div className={styles.sheet} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={mode === 'promote' ? '공유 갤러리로 보내기' : '여행에 추가'}>
         <div className={styles.handle} />
         <div className={styles.header}>
           <h2 className={styles.title}>{mode === 'promote' ? '공유 갤러리로 보내기' : '여행에 추가'}</h2>
@@ -87,6 +98,11 @@ export default function AddToAlbumSheet({ mode, mediaIds, onClose, onDone }: Pro
 
           {loading ? (
             <div className={styles.loading}>불러오는 중...</div>
+          ) : loadError ? (
+            <div className="app-loadmore-error" role="alert">
+              <span>여행 목록을 불러오지 못했어요</span>
+              <button type="button" className="app-loadmore-retry" onClick={fetchAlbums}>다시 시도</button>
+            </div>
           ) : (
             albums.map(a => (
               <button key={a.id} className={styles.option} onClick={() => commit(a.id)} disabled={busy}>

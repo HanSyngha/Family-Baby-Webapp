@@ -813,7 +813,7 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
       {viewingEvent && (
         <div className={styles.modalOverlay} data-no-tab-swipe>
           <div className={styles.modalBackdrop} onClick={forceCloseModal} />
-          <div className={styles.modal}>
+          <div className={styles.modal} role="dialog" aria-modal="true" aria-label="일정 상세">
             <div className={styles.modalHeader}>
               <button type="button" className={styles.modalCancel} onClick={forceCloseModal}>닫기</button>
               <span className={styles.modalTitle}>일정 상세</span>
@@ -974,7 +974,7 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
       {showModal && (
         <div className={styles.modalOverlay} data-no-tab-swipe>
           <div className={styles.modalBackdrop} onClick={requestCloseModal} />
-          <div className={styles.modal} ref={modalRef}>
+          <div className={styles.modal} ref={modalRef} role="dialog" aria-modal="true" aria-label="일정 편집">
             <div className={styles.modalHeader}>
               <button type="button" className={styles.modalCancel} onClick={requestCloseModal}>취소</button>
               <span className={styles.modalTitle}>{editingEvent ? '일정 편집' : '새 일정'}</span>
@@ -1298,7 +1298,7 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
       {confirmDiscard && (
         <div className={styles.confirmOverlay} data-no-tab-swipe>
           <div className={styles.confirmBackdrop} onClick={() => setConfirmDiscard(false)} />
-          <div className={styles.confirmDialog}>
+          <div className={styles.confirmDialog} role="alertdialog" aria-modal="true" aria-label="작성 중인 내용 버리기">
             <div className={styles.confirmTitle}>작성 중인 내용을 버릴까요?</div>
             <div className={styles.confirmMessage}>
               저장하지 않은 변경 내용이 사라집니다.
@@ -1315,7 +1315,7 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
       {confirmDelete && (
         <div className={styles.confirmOverlay} data-no-tab-swipe>
           <div className={styles.confirmBackdrop} onClick={() => { if (!deleting) { setConfirmDelete(null); setDeleteError(null); } }} />
-          <div className={styles.confirmDialog}>
+          <div className={styles.confirmDialog} role="alertdialog" aria-modal="true" aria-label="일정 삭제">
             <div className={styles.confirmTitle}>일정을 삭제할까요?</div>
             <div className={styles.confirmMessage}>
               '{confirmDelete.title}' 일정이 삭제됩니다.{'\n'}이 작업은 되돌릴 수 없습니다.

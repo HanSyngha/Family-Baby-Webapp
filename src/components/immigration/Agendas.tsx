@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type ImmAgenda, type ImmComment, type ImmCommentKind, type ImmPerson, type ImmVote } from '../../api';
+import { showToast } from '../ui/Toast';
 import styles from '../../pages/Immigration.module.css';
 import {
   Avatar, ConfirmDialog, PendingPhotos, PhotoAddButton, PhotoStrip, Sheet,
@@ -201,6 +202,7 @@ function AgendaDetail({ id, people, myId, onClose, onChanged, onEdit, version }:
       setData(d => (d ? { ...d, agenda } : d));
       onChanged();
     } catch {
+      showToast('투표를 반영하지 못했어요');
       load();
     } finally {
       setVoting(false);
@@ -208,17 +210,25 @@ function AgendaDetail({ id, people, myId, onClose, onChanged, onEdit, version }:
   };
 
   const remove = async () => {
-    await api.deleteImmAgenda(id).catch(() => {});
-    onChanged();
-    onClose();
+    try {
+      await api.deleteImmAgenda(id);
+      onChanged();
+      onClose();
+    } catch {
+      showToast('안건을 삭제하지 못했어요');
+    }
   };
 
   const removeComment = async () => {
     if (!deleteComment) return;
-    await api.deleteImmComment(deleteComment.id).catch(() => {});
-    setDeleteComment(null);
-    load();
-    onChanged();
+    try {
+      await api.deleteImmComment(deleteComment.id);
+      setDeleteComment(null);
+      load();
+      onChanged();
+    } catch {
+      showToast('댓글을 삭제하지 못했어요');
+    }
   };
 
   const agenda = data?.agenda;

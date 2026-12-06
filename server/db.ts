@@ -1081,7 +1081,7 @@ function pruneDeletedFromPeanut() {
   }
 }
 
-// 역방향 자동 싱크(땅콩땅콩→땅콩페밀리). 요구사항상 기본 비활성 — env로만 활성화.
+// 역방향 자동 싱크(땅콩땅콩→땅콩패밀리). 요구사항상 기본 비활성 — env로만 활성화.
 if (process.env.ENABLE_PEANUT_SYNC === 'true') {
   const tick = () => { syncFromPeanut(); pruneDeletedFromPeanut(); };
   tick();

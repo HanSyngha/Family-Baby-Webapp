@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type ImmItem, type ImmItemStatus, type ImmPerson } from '../../api';
+import { showToast } from '../ui/Toast';
 import styles from '../../pages/Immigration.module.css';
 import { ChipGroup, ConfirmDialog, DateChips, Sheet, Toast, fmtDate, personName, todayStr, type ToastData } from './common';
 
@@ -276,15 +277,21 @@ function ItemSheet({ item, people, onClose, onSaved }: { item: ImmItem; people: 
       });
       onSaved();
       onClose();
+    } catch {
+      showToast('저장하지 못했어요');
     } finally {
       setSaving(false);
     }
   };
 
   const remove = async () => {
-    await api.deleteImmItem(item.id).catch(() => {});
-    onSaved();
-    onClose();
+    try {
+      await api.deleteImmItem(item.id);
+      onSaved();
+      onClose();
+    } catch {
+      showToast('삭제하지 못했어요');
+    }
   };
 
   return (

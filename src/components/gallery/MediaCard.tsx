@@ -103,24 +103,15 @@ export default function MediaCard({ item, index = 0, onClick, selectMode, select
           <span className={styles.newBadge}>NEW!</span>
         )}
 
-        {/* 좌측 상단: 즐겨찾기 + (개인탭) 공유된 공간 아이콘 */}
-        {!selectMode && (item.favorited || (markShared && (item.visibility === 'shared' || item.inTrip || item.inPeanut || !!item.externalShared))) && (
+        {/* 좌측 상단: (개인탭) 공유된 공간 아이콘 */}
+        {!selectMode && markShared && (item.visibility === 'shared' || item.inTrip || item.inPeanut || !!item.externalShared) && (
           <div className={styles.topLeft}>
-            {item.favorited && (
-              <div className={styles.favBadge}>
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="#fff" stroke="none">
-                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-                </svg>
-              </div>
-            )}
-            {markShared && (item.visibility === 'shared' || item.inTrip || item.inPeanut || !!item.externalShared) && (
-              <div className={styles.shareIcons}>
-                {item.visibility === 'shared' && <span title="땅땅&콩콩"><Icon name="home" size={11} /></span>}
-                {item.inTrip && <span title="여행"><Icon name="plane" size={11} /></span>}
-                {item.inPeanut && <span title="땅콩땅콩"><Icon name="users" size={11} /></span>}
-                {!!item.externalShared && <span title="Peanut World (외부 공개)"><Icon name="globe" size={11} /></span>}
-              </div>
-            )}
+            <div className={styles.shareIcons}>
+              {item.visibility === 'shared' && <span title="땅땅&콩콩"><Icon name="home" size={11} /></span>}
+              {item.inTrip && <span title="여행"><Icon name="plane" size={11} /></span>}
+              {item.inPeanut && <span title="땅콩땅콩"><Icon name="users" size={11} /></span>}
+              {!!item.externalShared && <span title="Peanut World (외부 공개)"><Icon name="globe" size={11} /></span>}
+            </div>
           </div>
         )}
 

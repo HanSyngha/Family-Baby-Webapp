@@ -3,6 +3,7 @@ import { api, type User, type Baby, type Feeding, type Sleep, type Diaper, type 
 import { useBackClose } from '../hooks/useBackClose';
 import styles from './Parenting.module.css';
 import Icon, { type IconName } from '../components/ui/Icon';
+import { showToast } from '../components/ui/Toast';
 
 interface Props {
   user: User;
@@ -88,6 +89,7 @@ export default function Parenting({ user }: Props) {
   const [sleeps, setSleeps] = useState<Sleep[]>([]);
   const [summary, setSummary] = useState<BabySummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [dataError, setDataError] = useState(false);
   const [predicting, setPredicting] = useState(false);
   const [showReason, setShowReason] = useState(false);  // LLM 근거는 기본으로 접어둔다
 
@@ -132,12 +134,14 @@ export default function Parenting({ user }: Props) {
   const [observations, setObservations] = useState<BabyObservation[]>([]);
   const [obsInput, setObsInput] = useState('');
   const [obsLoading, setObsLoading] = useState(false);
+  const [obsError, setObsError] = useState(false);
 
   // Vaccination
   const [vaccSchedule, setVaccSchedule] = useState<VaccineItem[]>([]);
   const [vaccCompletions, setVaccCompletions] = useState<VaccinationCompletion[]>([]);
   const [vaccChoices, setVaccChoices] = useState({ combo: 'hexa', rota: 'rv5', je: 'ijev' });
   const [vaccLoading, setVaccLoading] = useState(false);
+  const [vaccError, setVaccError] = useState(false);
   const [vaccCompleteModal, setVaccCompleteModal] = useState<VaccineItem | null>(null);
   const [vaccCompleteDate, setVaccCompleteDate] = useState(toDatetimeLocal().split('T')[0]);
   const [vaccHospital, setVaccHospital] = useState('');
@@ -147,6 +151,7 @@ export default function Parenting({ user }: Props) {
   const [growthStandards, setGrowthStandards] = useState<WHOStandards | null>(null);
   const [growthGender, setGrowthGender] = useState<'M' | 'F'>('F');
   const [growthLoading, setGrowthLoading] = useState(false);
+  const [growthError, setGrowthError] = useState(false);
   const [growthChartType, setGrowthChartType] = useState<'weight' | 'height' | 'head'>('weight');
   const [showGrowthModal, setShowGrowthModal] = useState(false);
   const [growthForm, setGrowthForm] = useState({ date: '', weightKg: '', heightCm: '', headCm: '', memo: '' });
@@ -156,6 +161,7 @@ export default function Parenting({ user }: Props) {
   const [chatMessages, setChatMessages] = useState<BabyChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -190,6 +196,7 @@ export default function Parenting({ user }: Props) {
       setBabyForm({ name: '', birthDate: '', gender: '' });
     } catch (err) {
       console.error('[Parenting] Add baby error:', err);
+      showToast('아이를 추가하지 못했어요');
     }
   };
 
@@ -207,6 +214,7 @@ export default function Parenting({ user }: Props) {
       setEditingBabyId(null);
     } catch (err) {
       console.error('[Parenting] Edit baby error:', err);
+      showToast('아이 정보를 수정하지 못했어요');
     }
   };
 
@@ -222,6 +230,7 @@ export default function Parenting({ user }: Props) {
       setShowBabyMenu(null);
     } catch (err) {
       console.error('[Parenting] Delete baby error:', err);
+      showToast('아이를 삭제하지 못했어요');
     }
   };
 
@@ -238,7 +247,8 @@ export default function Parenting({ user }: Props) {
     setShowBabyModal(true);
   };
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setDataError(false);
     try {
       const [feedingData, sleepData, diaperData, summaryData] = await Promise.all([
         api.getFeedings(selectedBabyId),
@@ -250,6 +260,7 @@ export default function Parenting({ user }: Props) {
       setSleeps(sleepData);
       setDiapers(diaperData);
       setSummary(summaryData);
+      setDataError(false);
 
       // 분유 기본값: 가장 최근 분유 기록의 amountMl
       const lastFormula = feedingData.find(f => f.type === 'formula');
@@ -258,26 +269,40 @@ export default function Parenting({ user }: Props) {
       }
     } catch (err) {
       console.error('[Parenting] Load error:', err);
+      if (!opts?.silent) setDataError(true);
     } finally {
       setLoading(false);
     }
   }, [selectedBabyId]);
 
+  const retryMainData = useCallback(() => {
+    setLoading(true);
+    setDataError(false);
+    loadBabies();
+    loadData();
+  }, [loadBabies, loadData]);
+
   const loadObservations = useCallback(async () => {
+    setObsError(false);
     try {
       const data = await api.getObservations(selectedBabyId);
       setObservations(data);
+      setObsError(false);
     } catch (err) {
       console.error('[Parenting] Observations load error:', err);
+      setObsError(true);
     }
   }, [selectedBabyId]);
 
   const loadChat = useCallback(async () => {
+    setChatError(false);
     try {
       const data = await api.getChatMessages(selectedBabyId);
       setChatMessages(data);
+      setChatError(false);
     } catch (err) {
       console.error('[Parenting] Chat load error:', err);
+      setChatError(true);
     }
   }, [selectedBabyId]);
 
@@ -292,13 +317,16 @@ export default function Parenting({ user }: Props) {
 
   const loadVaccinations = useCallback(async () => {
     setVaccLoading(true);
+    setVaccError(false);
     try {
       const data = await api.getVaccinations(selectedBabyId);
       setVaccSchedule(data.schedule);
       setVaccCompletions(data.completions);
       setVaccChoices(data.choices);
+      setVaccError(false);
     } catch (err) {
       console.error('[Parenting] Vaccination load error:', err);
+      setVaccError(true);
     } finally {
       setVaccLoading(false);
     }
@@ -306,13 +334,16 @@ export default function Parenting({ user }: Props) {
 
   const loadGrowth = useCallback(async () => {
     setGrowthLoading(true);
+    setGrowthError(false);
     try {
       const data = await api.getGrowthRecords(selectedBabyId);
       setGrowthRecords(data.records);
       setGrowthStandards(data.standards);
       setGrowthGender(data.gender);
+      setGrowthError(false);
     } catch (err) {
       console.error('[Parenting] Growth load error:', err);
+      setGrowthError(true);
     } finally {
       setGrowthLoading(false);
     }
@@ -391,9 +422,10 @@ export default function Parenting({ user }: Props) {
         startedAt: nowKST(),
       });
       setFeedings(prev => [created, ...prev]);
-      loadData();
+      loadData({ silent: true });
     } catch (err) {
       console.error('[Parenting] Formula record error:', err);
+      showToast('분유 기록을 저장하지 못했어요');
     }
   }, [selectedBabyId, formulaAmount, closeFormulaModal, loadData]);
 
@@ -450,6 +482,7 @@ export default function Parenting({ user }: Props) {
     const startDate = new Date(breastTimer.startedAt);
     const startedAt = `${startDate.getFullYear()}-${pad(startDate.getMonth() + 1)}-${pad(startDate.getDate())} ${pad(startDate.getHours())}:${pad(startDate.getMinutes())}:${pad(startDate.getSeconds())}`;
 
+    const savedTimer = breastTimer;
     setBreastTimer(null);
     setBreastElapsed(0);
     localStorage.removeItem(LS_BREAST_TIMER);
@@ -458,15 +491,18 @@ export default function Parenting({ user }: Props) {
       const created = await api.createFeeding({
         babyId: selectedBabyId,
         type: 'breast',
-        side: breastTimer.side || 'left',
+        side: savedTimer.side || 'left',
         durationSec,
         startedAt,
         endedAt: nowKST(),
       });
       setFeedings(prev => [created, ...prev]);
-      loadData();
+      loadData({ silent: true });
     } catch (err) {
       console.error('[Parenting] Breast record error:', err);
+      setBreastTimer(savedTimer);
+      localStorage.setItem(LS_BREAST_TIMER, JSON.stringify(savedTimer));
+      showToast('모유 수유 기록을 저장하지 못했어요');
     }
   }, [breastTimer, selectedBabyId, loadData]);
 
@@ -507,9 +543,10 @@ export default function Parenting({ user }: Props) {
       }
       const created = await api.createFeeding(data);
       setFeedings(prev => [created, ...prev].sort((a, b) => b.startedAt.localeCompare(a.startedAt)));
-      loadData();
+      loadData({ silent: true });
     } catch (err) {
       console.error('[Parenting] Past feeding record error:', err);
+      showToast('수유 기록을 저장하지 못했어요');
     }
   }, [selectedBabyId, pastFeeding, loadData]);
 
@@ -532,9 +569,10 @@ export default function Parenting({ user }: Props) {
     try {
       const created = await api.createSleep({ babyId: selectedBabyId, startedAt: kst });
       setSleeps(prev => [created, ...prev]);
-      loadData();
+      loadData({ silent: true });
     } catch (err) {
       console.error('[Parenting] Sleep record error:', err);
+      showToast('수면 기록을 저장하지 못했어요');
     }
   }, [selectedBabyId, sleepDateTime, closeSleepModal, loadData]);
 
@@ -544,13 +582,14 @@ export default function Parenting({ user }: Props) {
     try {
       const updated = await api.wakeSleep({ babyId: selectedBabyId, endedAt: kst });
       setSleeps(prev => prev.map(s => s.id === updated.id ? updated : s));
-      loadData();
+      loadData({ silent: true });
     } catch (err: any) {
       const msg = err?.message || '';
-      if (msg.includes('404') || msg.includes('연결할 수면')) {
-        alert('24시간 내 연결할 잠든 기록이 없습니다.');
+      if (err?.status === 404 || msg.includes('404') || msg.includes('연결할 수면')) {
+        showToast('24시간 내 연결할 잠든 기록이 없어요');
       } else {
         console.error('[Parenting] Wake record error:', err);
+        showToast('기상 기록을 저장하지 못했어요');
       }
     }
   }, [selectedBabyId, sleepDateTime, closeSleepModal, loadData]);
@@ -588,10 +627,11 @@ export default function Parenting({ user }: Props) {
         } else {
           await api.deleteDiaper(id);
         }
-        loadData();
+        loadData({ silent: true });
       } catch (err) {
         console.error('[Parenting] Delete error:', err);
-        loadData();
+        showToast('기록을 삭제하지 못했어요');
+        loadData({ silent: true });
       }
     }, 300);
   }, [loadData]);
@@ -618,10 +658,11 @@ export default function Parenting({ user }: Props) {
       } else {
         await api.updateDiaper(savedItem.item.id, savedItem.item);
       }
-      loadData();
+      loadData({ silent: true });
     } catch (err) {
       console.error('[Parenting] Edit error:', err);
-      loadData();
+      showToast('기록을 수정하지 못했어요');
+      loadData({ silent: true });
     }
   }, [editItem, loadData]);
 
@@ -652,11 +693,11 @@ export default function Parenting({ user }: Props) {
       const type = activeTab === 'feeding' ? 'feeding' : activeTab === 'diaper' ? 'diaper' : 'sleep';
       await api.triggerPrediction(selectedBabyId, type as 'feeding' | 'sleep' | 'diaper');
       // 예측은 비동기라 잠시 후 summary 다시 로드
-      setTimeout(() => loadData(), 10000);
+      setTimeout(() => { loadData({ silent: true }); setPredicting(false); }, 10000);
     } catch (err) {
       console.error('[Parenting] Prediction trigger error:', err);
-    } finally {
-      setTimeout(() => setPredicting(false), 10000);
+      showToast('예측을 요청하지 못했어요');
+      setPredicting(false);
     }
   }, [predicting, activeTab, selectedBabyId, loadData]);
 
@@ -777,6 +818,18 @@ export default function Parenting({ user }: Props) {
   };
 
   const renderFeedingList = () => {
+    if (dataError && feedings.length === 0) {
+      return (
+        <>
+          <div className={styles.sectionTitle}>수유 기록</div>
+          <div className="app-error-state" role="alert">
+            <p className="app-error-title">불러오지 못했어요</p>
+            <p className="app-error-desc">잠시 후 다시 시도해 주세요</p>
+            <button type="button" className="app-error-retry" onClick={retryMainData}>다시 시도</button>
+          </div>
+        </>
+      );
+    }
     if (feedings.length === 0) {
       return (
         <>
@@ -892,9 +945,10 @@ export default function Parenting({ user }: Props) {
         changedAt: nowKST(),
       });
       setDiapers(prev => [created, ...prev]);
-      loadData();
+      loadData({ silent: true });
     } catch (err) {
       console.error('[Parenting] Diaper record error:', err);
+      showToast('기저귀 기록을 저장하지 못했어요');
     }
   }, [selectedBabyId, loadData]);
 
@@ -916,9 +970,10 @@ export default function Parenting({ user }: Props) {
         consistency: diaperConsistency,
       });
       setDiapers(prev => [created, ...prev]);
-      loadData();
+      loadData({ silent: true });
     } catch (err) {
       console.error('[Parenting] Diaper record error:', err);
+      showToast('기저귀 기록을 저장하지 못했어요');
     }
   }, [selectedBabyId, pendingDiaperType, diaperColor, diaperConsistency, loadData]);
 
@@ -966,9 +1021,9 @@ export default function Parenting({ user }: Props) {
   const renderDiaperConditionModal = () => {
     if (!showDiaperConditionModal) return null;
     return (
-      <div className={styles.modalOverlay}>
+      <div className={styles.modalOverlay} data-no-tab-swipe>
         <div className={styles.modalBackdrop} onClick={() => setShowDiaperConditionModal(false)} />
-        <div className={styles.modal}>
+        <div className={styles.modal} role="dialog" aria-modal="true" aria-label="기저귀 상태">
           <div className={styles.modalTitle}>
             {pendingDiaperType === 'both' ? '기저귀 (소변+대변)' : '대변 상태'}
           </div>
@@ -1011,6 +1066,18 @@ export default function Parenting({ user }: Props) {
   };
 
   const renderDiaperList = () => {
+    if (dataError && diapers.length === 0) {
+      return (
+        <>
+          <div className={styles.sectionTitle}>기저귀 기록</div>
+          <div className="app-error-state" role="alert">
+            <p className="app-error-title">불러오지 못했어요</p>
+            <p className="app-error-desc">잠시 후 다시 시도해 주세요</p>
+            <button type="button" className="app-error-retry" onClick={retryMainData}>다시 시도</button>
+          </div>
+        </>
+      );
+    }
     if (diapers.length === 0) {
       return (
         <>
@@ -1160,7 +1227,13 @@ export default function Parenting({ user }: Props) {
   const renderSleepList = () => (
     <>
       <div className={styles.sectionTitle}>오늘 수면 기록</div>
-      {sleeps.length === 0 ? (
+      {dataError && sleeps.length === 0 ? (
+        <div className="app-error-state" role="alert">
+          <p className="app-error-title">불러오지 못했어요</p>
+          <p className="app-error-desc">잠시 후 다시 시도해 주세요</p>
+          <button type="button" className="app-error-retry" onClick={retryMainData}>다시 시도</button>
+        </div>
+      ) : sleeps.length === 0 ? (
         <div className={styles.emptyState}>
           <div className={styles.emptyStateIcon}><Icon name="moon" size={32} /></div>
           <div className={styles.emptyStateText}>아직 수면 기록이 없어요</div>
@@ -1223,6 +1296,7 @@ export default function Parenting({ user }: Props) {
       }, 8000);
     } catch (err) {
       console.error('[Parenting] Observation create error:', err);
+      showToast('특이사항을 기록하지 못했어요');
     } finally {
       setObsLoading(false);
     }
@@ -1234,6 +1308,7 @@ export default function Parenting({ user }: Props) {
       setObservations(prev => prev.map(o => o.id === id ? updated : o));
     } catch (err) {
       console.error('[Parenting] Observation toggle error:', err);
+      showToast('상태를 변경하지 못했어요');
     }
   }, []);
 
@@ -1243,6 +1318,7 @@ export default function Parenting({ user }: Props) {
       setObservations(prev => prev.filter(o => o.id !== id));
     } catch (err) {
       console.error('[Parenting] Observation delete error:', err);
+      showToast('특이사항을 삭제하지 못했어요');
     }
   }, []);
 
@@ -1276,6 +1352,7 @@ export default function Parenting({ user }: Props) {
       console.error('[Parenting] Chat send error:', err);
       setChatMessages(prev => prev.filter(m => m.id !== tempUserMsg.id));
       setChatInput(text); // Restore input
+      showToast('메시지를 보내지 못했어요');
     } finally {
       setChatLoading(false);
     }
@@ -1308,6 +1385,7 @@ export default function Parenting({ user }: Props) {
         setVaccCompletions(prev => prev.filter(c => c.vaccineCode !== vacc.code));
       } catch (err) {
         console.error('[Parenting] Vaccination uncomplete error:', err);
+        showToast('접종 기록을 취소하지 못했어요');
       }
     } else {
       // Open modal to set completion date
@@ -1329,10 +1407,12 @@ export default function Parenting({ user }: Props) {
       setVaccCompleteModal(null);
     } catch (err) {
       console.error('[Parenting] Vaccination complete error:', err);
+      showToast('접종 기록을 저장하지 못했어요');
     }
   };
 
   const handleVaccChoiceChange = async (key: 'combo' | 'rota' | 'je', value: string) => {
+    const prevChoices = vaccChoices;
     const newChoices = { ...vaccChoices, [key]: value };
     setVaccChoices(newChoices);
     try {
@@ -1343,6 +1423,8 @@ export default function Parenting({ user }: Props) {
       setVaccCompletions(data.completions);
     } catch (err) {
       console.error('[Parenting] Vaccination choice error:', err);
+      setVaccChoices(prevChoices);
+      showToast('접종 유형을 변경하지 못했어요');
     }
   };
 
@@ -1391,6 +1473,7 @@ export default function Parenting({ user }: Props) {
       loadGrowth();
     } catch (err) {
       console.error('[Parenting] Growth create error:', err);
+      showToast('성장 기록을 저장하지 못했어요');
     }
   };
 
@@ -1401,6 +1484,7 @@ export default function Parenting({ user }: Props) {
       setGrowthDetailRecord(null);
     } catch (err) {
       console.error('[Parenting] Growth delete error:', err);
+      showToast('성장 기록을 삭제하지 못했어요');
     }
   };
 
@@ -1481,6 +1565,12 @@ export default function Parenting({ user }: Props) {
       {/* Schedule grouped by age */}
       {vaccLoading ? (
         <div className={styles.loading}><div className={styles.loadingSpinner} /></div>
+      ) : vaccError && vaccSchedule.length === 0 ? (
+        <div className="app-error-state" role="alert">
+          <p className="app-error-title">불러오지 못했어요</p>
+          <p className="app-error-desc">잠시 후 다시 시도해 주세요</p>
+          <button type="button" className="app-error-retry" onClick={loadVaccinations}>다시 시도</button>
+        </div>
       ) : (
         vaccGroups.map(group => {
           const status = getVaccStatus(group.items[0]);
@@ -1530,9 +1620,9 @@ export default function Parenting({ user }: Props) {
 
       {/* Complete modal */}
       {vaccCompleteModal && (
-        <div className={styles.modalOverlay}>
+        <div className={styles.modalOverlay} data-no-tab-swipe>
           <div className={styles.modalBackdrop} onClick={() => setVaccCompleteModal(null)} />
-          <div className={styles.modal}>
+          <div className={styles.modal} role="dialog" aria-modal="true" aria-label="접종 완료 기록">
             <div className={styles.vaccModal}>
               <div className={styles.vaccModalTitle}>
                 <Icon name="syringe" size={18} /> {vaccCompleteModal.name} {vaccCompleteModal.dose}차 접종 기록
@@ -1591,7 +1681,13 @@ export default function Parenting({ user }: Props) {
         </button>
       </div>
 
-      {observations.length === 0 ? (
+      {obsError && observations.length === 0 ? (
+        <div className="app-error-state" role="alert">
+          <p className="app-error-title">불러오지 못했어요</p>
+          <p className="app-error-desc">잠시 후 다시 시도해 주세요</p>
+          <button type="button" className="app-error-retry" onClick={loadObservations}>다시 시도</button>
+        </div>
+      ) : observations.length === 0 ? (
         <div className={styles.emptyState}>
           <div className={styles.emptyStateIcon}><Icon name="clipboard" size={32} /></div>
           <div className={styles.emptyStateText}>아직 기록된 특이사항이 없어요</div>
@@ -1642,7 +1738,13 @@ export default function Parenting({ user }: Props) {
     <div className={styles.chatWrap}>
       <div className={styles.chatHeader}>걱정을 들어줄게요</div>
       <div className={styles.chatMessages}>
-        {chatMessages.length === 0 && !chatLoading && (
+        {chatError && chatMessages.length === 0 ? (
+          <div className="app-error-state" role="alert">
+            <p className="app-error-title">불러오지 못했어요</p>
+            <p className="app-error-desc">잠시 후 다시 시도해 주세요</p>
+            <button type="button" className="app-error-retry" onClick={loadChat}>다시 시도</button>
+          </div>
+        ) : chatMessages.length === 0 && !chatLoading && (
           <div className={styles.chatEmpty}>
             아기에 대한 걱정이나 궁금한 점을 물어보세요.
           </div>
@@ -1694,9 +1796,9 @@ export default function Parenting({ user }: Props) {
   const renderFormulaModal = () => {
     if (!showFormulaModal) return null;
     return (
-      <div className={styles.modalOverlay}>
+      <div className={styles.modalOverlay} data-no-tab-swipe>
         <div className={styles.modalBackdrop} onClick={closeFormulaModal} />
-        <div className={styles.modal}>
+        <div className={styles.modal} role="dialog" aria-modal="true" aria-label="분유 기록">
           <div className={styles.modalTitle}>분유 기록</div>
           <div className={styles.amountControl}>
             <button className={styles.amountBtn} onClick={() => setFormulaAmount(prev => Math.max(10, prev - 10))}>-</button>
@@ -1721,9 +1823,9 @@ export default function Parenting({ user }: Props) {
     // 선택 화면: 지금 먹어요 / 이미 먹었어요
     if (breastMode === 'choose') {
       return (
-        <div className={styles.modalOverlay}>
+        <div className={styles.modalOverlay} data-no-tab-swipe>
           <div className={styles.modalBackdrop} onClick={closeBreastModal} />
-          <div className={styles.modal}>
+          <div className={styles.modal} role="dialog" aria-modal="true" aria-label="모유 수유">
             <div className={styles.modalTitle}>모유 수유</div>
             <div className={styles.choiceButtons}>
               <button className={styles.choiceBtn} onClick={() => setBreastMode('now')}>
@@ -1751,9 +1853,9 @@ export default function Parenting({ user }: Props) {
     // 지금 먹어요: 좌/우 선택 → 타이머 시작
     if (breastMode === 'now') {
       return (
-        <div className={styles.modalOverlay}>
+        <div className={styles.modalOverlay} data-no-tab-swipe>
           <div className={styles.modalBackdrop} onClick={closeBreastModal} />
-          <div className={styles.modal}>
+          <div className={styles.modal} role="dialog" aria-modal="true" aria-label="모유 수유 시작">
             <div className={styles.modalTitle}>모유 수유 - 지금 먹어요</div>
             <div className={styles.sideSelector}>
               <button
@@ -1782,9 +1884,9 @@ export default function Parenting({ user }: Props) {
 
     // 이미 먹었어요: 시간, 좌/우, 시간 입력
     return (
-      <div className={styles.modalOverlay}>
+      <div className={styles.modalOverlay} data-no-tab-swipe>
         <div className={styles.modalBackdrop} onClick={closeBreastModal} />
-        <div className={styles.modal}>
+        <div className={styles.modal} role="dialog" aria-modal="true" aria-label="모유 수유 기록">
           <div className={styles.modalTitle}>모유 수유 - 이미 먹었어요</div>
           <div className={styles.editField}>
             <div className={styles.editLabel}>수유 시간</div>
@@ -1825,9 +1927,9 @@ export default function Parenting({ user }: Props) {
   const renderPastFeedingModal = () => {
     if (!showPastFeedingModal) return null;
     return (
-      <div className={styles.modalOverlay}>
+      <div className={styles.modalOverlay} data-no-tab-swipe>
         <div className={styles.modalBackdrop} onClick={() => setShowPastFeedingModal(false)} />
-        <div className={styles.modal}>
+        <div className={styles.modal} role="dialog" aria-modal="true" aria-label="지난 수유 기록">
           <div className={styles.modalTitle}>지난 수유 기록</div>
 
           <div className={styles.editField}>
@@ -1896,9 +1998,9 @@ export default function Parenting({ user }: Props) {
     if (!showSleepModal) return null;
     const isSleep = showSleepModal === 'sleep';
     return (
-      <div className={styles.modalOverlay}>
+      <div className={styles.modalOverlay} data-no-tab-swipe>
         <div className={styles.modalBackdrop} onClick={closeSleepModal} />
-        <div className={styles.modal}>
+        <div className={styles.modal} role="dialog" aria-modal="true" aria-label={isSleep ? '잠든 시간 기록' : '깬 시간 기록'}>
           <div className={styles.modalTitle}>{isSleep ? '잠든 시간 기록' : '깬 시간 기록'}</div>
           <div className={styles.editField}>
             <div className={styles.editLabel}>{isSleep ? '잠든 시간' : '깬 시간'}</div>
@@ -1936,9 +2038,9 @@ export default function Parenting({ user }: Props) {
     const modalTitle = isFormula ? '분유 수정' : isBreast ? '모유 수정' : isSleep ? '수면 수정' : '기저귀 수정';
 
     return (
-      <div className={styles.modalOverlay}>
+      <div className={styles.modalOverlay} data-no-tab-swipe>
         <div className={styles.modalBackdrop} onClick={() => setEditItem(null)} />
-        <div className={styles.modal}>
+        <div className={styles.modal} role="dialog" aria-modal="true" aria-label={modalTitle}>
           <div className={styles.modalTitle}>{modalTitle}</div>
 
           {isFormula && (
@@ -2099,9 +2201,9 @@ export default function Parenting({ user }: Props) {
   const renderConfirmDeleteModal = () => {
     if (!confirmDelete) return null;
     return (
-      <div className={styles.modalOverlay}>
+      <div className={styles.modalOverlay} data-no-tab-swipe>
         <div className={styles.modalBackdrop} onClick={() => setConfirmDelete(null)} />
-        <div className={styles.modal}>
+        <div className={styles.modal} role="alertdialog" aria-modal="true" aria-label="기록 삭제">
           <div className={styles.modalTitle}>정말 삭제할까요?</div>
           <div className={styles.modalActions}>
             <button className={styles.modalCancelBtn} onClick={() => setConfirmDelete(null)}>취소</button>
@@ -2125,6 +2227,15 @@ export default function Parenting({ user }: Props) {
   const renderGrowthTab = () => {
     if (growthLoading) {
       return <div className={styles.loading}><div className={styles.loadingSpinner} /></div>;
+    }
+    if (growthError && !growthStandards) {
+      return (
+        <div className="app-error-state" role="alert">
+          <p className="app-error-title">불러오지 못했어요</p>
+          <p className="app-error-desc">잠시 후 다시 시도해 주세요</p>
+          <button type="button" className="app-error-retry" onClick={loadGrowth}>다시 시도</button>
+        </div>
+      );
     }
     if (!growthStandards) return null;
 
@@ -2341,9 +2452,9 @@ export default function Parenting({ user }: Props) {
 
         {/* Add Record Modal */}
         {showGrowthModal && (
-          <div className={styles.modalOverlay}>
+          <div className={styles.modalOverlay} data-no-tab-swipe>
             <div className={styles.modalBackdrop} onClick={() => setShowGrowthModal(false)} />
-            <div className={styles.modal}>
+            <div className={styles.modal} role="dialog" aria-modal="true" aria-label="성장 기록">
               <div className={styles.modalTitle}>성장 기록</div>
               <div className={styles.formGroup}>
                 <label className={styles.formLabel}>측정일</label>
@@ -2382,9 +2493,9 @@ export default function Parenting({ user }: Props) {
 
         {/* Detail Modal */}
         {growthDetailRecord && (
-          <div className={styles.modalOverlay}>
+          <div className={styles.modalOverlay} data-no-tab-swipe>
             <div className={styles.modalBackdrop} onClick={() => setGrowthDetailRecord(null)} />
-            <div className={styles.modal}>
+            <div className={styles.modal} role="dialog" aria-modal="true" aria-label="성장 기록 상세">
               <div className={styles.modalTitle}>
                 {growthDetailRecord.measuredDate}
                 {birthDate && ` (${Math.floor(getAgeMonths(birthDate, growthDetailRecord.measuredDate))}개월)`}
@@ -2430,9 +2541,9 @@ export default function Parenting({ user }: Props) {
   const renderBabyModal = () => {
     if (!showBabyModal) return null;
     return (
-      <div className={styles.modalOverlay}>
+      <div className={styles.modalOverlay} data-no-tab-swipe>
         <div className={styles.modalBackdrop} onClick={() => { setShowBabyModal(false); setEditingBabyId(null); }} />
-        <div className={styles.modal}>
+        <div className={styles.modal} role="dialog" aria-modal="true" aria-label={editingBabyId ? '아이 수정' : '아이 추가'}>
           <div className={styles.modalTitle}>{editingBabyId ? '아이 수정' : '아이 추가'}</div>
           <div className={styles.formGroup}>
             <label className={styles.formLabel}>이름</label>
