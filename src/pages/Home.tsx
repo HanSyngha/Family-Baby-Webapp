@@ -4,7 +4,7 @@ import { api, type User, type HomeSummary } from '../api';
 import styles from './Home.module.css';
 import Icon from '../components/ui/Icon';
 import BackupProgress from '../components/home/BackupProgress';
-import NoteSheet from '../components/gallery/NoteSheet';
+import { summarizeStory } from '../lib/storyFormat';
 
 interface Props {
   user: User;
@@ -70,7 +70,6 @@ export default function Home({ user }: Props) {
   const [data, setData] = useState<HomeSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [breastActive, setBreastActive] = useState<{ side: string; startedAt: number } | null>(null);
-  const [todayNoteOpen, setTodayNoteOpen] = useState(false);
 
   // Check if breast timer is already running
   useEffect(() => {
@@ -131,6 +130,7 @@ export default function Home({ user }: Props) {
   const { upcomingBirthdays, todayEvents, upcomingEvents, todoSummary, todayNote } = data;
   const babySummaries = data.babySummaries || [];
   const showTodayNote = !!user.notesEnabled && !!todayNote;
+  const todaySummary = summarizeStory(todayNote?.text);
   const todayNoteTime = todayNote?.updatedAt
     ? (() => {
         const m = todayNote.updatedAt.match(/^\d{4}-(\d{2})-(\d{2})[ T](\d{2}:\d{2})/);
@@ -164,13 +164,13 @@ export default function Home({ user }: Props) {
       {showTodayNote && todayNote && (
         <div
           className={`${styles.card} ${styles.todayNoteCard} ${styles.cardStagger1}`}
-          onClick={() => setTodayNoteOpen(true)}
+          onClick={() => navigate(`/story/${todayNote.date}`)}
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              setTodayNoteOpen(true);
+              navigate(`/story/${todayNote.date}`);
             }
           }}
         >
@@ -180,9 +180,14 @@ export default function Home({ user }: Props) {
             <span className={styles.cardArrow}>›</span>
           </div>
 
-          {todayNote.text ? (
+          {todaySummary.hasContent ? (
             <>
-              <p className={styles.todayNoteText}>{todayNote.text}</p>
+              <p className={styles.todayNoteText}>
+                {todaySummary.heading || `사진 ${todaySummary.photoCount}`}
+                {todaySummary.heading && todaySummary.photoCount > 0 && (
+                  <span className={styles.todayNotePhotoBadge}> · 사진 {todaySummary.photoCount}</span>
+                )}
+              </p>
               {todayNote.updatedBy && todayNoteTime && (
                 <div className={styles.todayNoteMeta}>
                   마지막: {todayNote.updatedBy.name} · {todayNoteTime}
@@ -195,7 +200,7 @@ export default function Home({ user }: Props) {
               className={styles.todayNoteCta}
               onClick={(e) => {
                 e.stopPropagation();
-                setTodayNoteOpen(true);
+                navigate(`/story/${todayNote.date}`);
               }}
             >
               <span aria-hidden="true">✎</span>
@@ -395,34 +400,6 @@ export default function Home({ user }: Props) {
             : <>진행 중 {todoSummary.activeCount}개{todoSummary.overdueCount > 0 && <span className={styles.todoOverdue}> · 마감 지남 {todoSummary.overdueCount}개</span>}</>}
         </div>
       </div>
-
-      {showTodayNote && todayNote && (
-        <NoteSheet
-          open={todayNoteOpen}
-          kind="day"
-          date={todayNote.date}
-          initialNote={{
-            text: todayNote.text,
-            updatedBy: todayNote.updatedBy,
-            updatedAt: todayNote.updatedAt,
-          }}
-          onClose={() => setTodayNoteOpen(false)}
-          onSaved={(saved) => {
-            setData(prev => {
-              if (!prev || !prev.todayNote) return prev;
-              return {
-                ...prev,
-                todayNote: {
-                  ...prev.todayNote,
-                  text: saved.text,
-                  updatedBy: saved.updatedBy ?? null,
-                  updatedAt: saved.updatedAt ?? null,
-                },
-              };
-            });
-          }}
-        />
-      )}
     </div>
   );
 }

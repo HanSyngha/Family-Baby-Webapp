@@ -154,6 +154,22 @@ export interface NoteRevision {
   editedAt: string;
 }
 
+export interface ResolvedNoteMedia {
+  mediaId: number;
+  type: 'image' | 'video';
+  width: number | null;
+  height: number | null;
+}
+
+export interface DayNotePhoto {
+  mediaId: number;
+  key: string;
+  type: 'image' | 'video';
+  takenAt: string;
+  width: number | null;
+  height: number | null;
+}
+
 export interface TodayNoteSummary {
   date: string;
   text: string | null;
@@ -1350,6 +1366,15 @@ export const api = {
     else qs.set('date', params.date);
     return request<{ items: NoteRevision[] }>(`/notes/history?${qs}`);
   },
+  resolveNotePhotos: (keys: string[]) => {
+    if (keys.length === 0) return Promise.resolve({ map: {} as Record<string, ResolvedNoteMedia | null> });
+    return request<{ map: Record<string, ResolvedNoteMedia | null> }>('/notes/resolve', {
+      method: 'POST',
+      body: JSON.stringify({ keys }),
+    });
+  },
+  getDayNotePhotos: (date: string) =>
+    request<{ items: DayNotePhoto[] }>(`/notes/day/${encodeURIComponent(date)}/photos`),
 
   // 사진·영상 위치(장소) — 가족앱 전용
   getMediaPlace: (mediaId: number) => request<MediaPlaceInfo>(`/media/${mediaId}/place`),
