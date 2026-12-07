@@ -916,6 +916,32 @@ try {
   `);
 } catch (e) { console.error('[DB] ledger_entries schema error:', e); }
 
+// ============================================================
+// 사진·영상 위치(장소) — 가족앱(관리자 2명) 전용.
+// 기존 media 테이블 스키마는 변경하지 않는다(relatives·PW가 family DB를 읽으므로).
+// ============================================================
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS media_places (
+      mediaId INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+      lat REAL,
+      lng REAL,
+      label TEXT,
+      source TEXT NOT NULL CHECK (source IN ('exif', 'borrowed', 'manual')),
+      updatedBy INTEGER REFERENCES users(id),
+      updatedAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_media_places_updated ON media_places(updatedAt DESC);
+    CREATE INDEX IF NOT EXISTS idx_media_places_source_label ON media_places(source, label, updatedAt DESC);
+
+    CREATE TABLE IF NOT EXISTS media_place_scan (
+      mediaId INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+      scannedAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours')),
+      found INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+} catch (e) { console.error('[DB] media_places schema error:', e); }
+
 // 기존 파일들의 해시를 채워넣기 (quick hash: head+tail+size)
 import crypto from 'crypto';
 const CHUNK = 4 * 1024 * 1024;

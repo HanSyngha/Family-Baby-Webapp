@@ -213,10 +213,27 @@ async function processNext() {
       // 수동 재업로드로 다시 살아났으면 삭제 묘비 해제(다음 백업 dedup이 정상 동작하게).
       if (item.hash) db.prepare('DELETE FROM deleted_hashes WHERE hash = ?').run(item.hash);
 
+      // 새 업로드 위치 기록(media_place_scan + media_places, 좌표는 로그에 남기지 않음)
+      const newMediaId = insertResult.lastInsertRowid as number;
+      try {
+        const hasGps = result.lat !== undefined && result.lng !== undefined;
+        db.prepare(
+          'INSERT OR REPLACE INTO media_place_scan (mediaId, scannedAt, found) VALUES (?, ?, ?)',
+        ).run(newMediaId, nowKst, hasGps ? 1 : 0);
+        if (hasGps) {
+          db.prepare(
+            "INSERT OR IGNORE INTO media_places (mediaId, lat, lng, label, source, updatedBy, updatedAt) VALUES (?, ?, ?, NULL, 'exif', NULL, ?)",
+          ).run(newMediaId, result.lat, result.lng, nowKst);
+          console.log(`[Place] upload mediaId=${newMediaId} source=exif`);
+        }
+      } catch (e) {
+        console.error(`[Place] upload save failed mediaId=${newMediaId}:`, e instanceof Error ? e.message : e);
+      }
+
       // 여행 앨범 대상 업로드(#4)면 앨범에 추가
       if (item.albumId) {
         try {
-          db.prepare('INSERT OR IGNORE INTO album_items (albumId, mediaId) VALUES (?, ?)').run(item.albumId, insertResult.lastInsertRowid as number);
+          db.prepare('INSERT OR IGNORE INTO album_items (albumId, mediaId) VALUES (?, ?)').run(item.albumId, newMediaId);
           recomputeAlbum(item.albumId);   // 앨범 날짜범위/커버 갱신(addAlbumItems와 동일)
         } catch (e) { console.error('[Queue] album add failed:', e); }
       }

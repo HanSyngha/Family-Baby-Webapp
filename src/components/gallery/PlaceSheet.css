@@ -1,0 +1,608 @@
+/* 사진·영상 위치(장소) 보기·입력 바텀 시트 (가족앱 전용, 디자인 토큰 기반) */
+
+.ps-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+  background: rgba(20, 16, 12, 0.56);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overscroll-behavior: contain;
+  animation: psFade var(--dur-fast, 180ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+@keyframes psFade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.ps-sheet {
+  width: 100%;
+  max-width: 520px;
+  max-height: 90dvh;
+  background: var(--color-bg, #F7F3EC);
+  color: var(--color-text, #23190F);
+  border-radius: var(--radius-xl, 20px) var(--radius-xl, 20px) 0 0;
+  box-shadow: 0 -10px 42px rgba(20, 16, 12, 0.3);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: psSlideUp var(--dur-slow, 360ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+@keyframes psSlideUp {
+  from { transform: translateY(100%); }
+  to   { transform: translateY(0); }
+}
+
+.ps-handle {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--color-border, #E0D7C7);
+  margin: 8px auto 4px;
+  flex-shrink: 0;
+}
+
+.ps-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 12px 10px 16px;
+  border-bottom: 1px solid var(--color-border-light, #EFE8DC);
+  flex-shrink: 0;
+}
+
+.ps-titleWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ps-title {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--color-text, #23190F);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ps-subtitle {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary, #6B5D4E);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ps-sourceBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.ps-source-exif,
+.ps-source-borrowed {
+  background: var(--color-accent-bg, rgba(201, 138, 43, 0.14));
+  color: var(--color-accent, #9A6619);
+}
+
+.ps-source-manual {
+  background: var(--color-primary-bg, rgba(162, 75, 32, 0.1));
+  color: var(--color-primary, #A24B20);
+}
+
+.ps-closeBtn {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary, #6B5D4E);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background var(--dur-instant, 100ms);
+}
+
+.ps-closeBtn:hover,
+.ps-closeBtn:active {
+  background: var(--color-border-light, rgba(0, 0, 0, 0.06));
+}
+
+.ps-body {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ps-loading {
+  padding: 32px 12px;
+  text-align: center;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary, #6B5D4E);
+}
+
+/* ── 현재 위치 카드 ─────────────────────────────────────────── */
+
+.ps-currentCard {
+  background: var(--color-surface, #FFFFFF);
+  border: 1px solid var(--color-border-light, #EFE8DC);
+  border-radius: var(--radius, 12px);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ps-currentName {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--color-text, #23190F);
+  letter-spacing: -0.02em;
+  word-break: break-word;
+}
+
+.ps-currentSub {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--color-text-secondary, #6B5D4E);
+}
+
+/* ── 섹션 공통 ──────────────────────────────────────────────── */
+
+.ps-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ps-sectionLabel {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-secondary, #6B5D4E);
+  padding: 0 2px;
+}
+
+/* ── 추천 · 최근 장소 칩 ────────────────────────────────────── */
+
+.ps-chipList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ps-chip {
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: transform var(--dur-instant, 100ms), background var(--dur-fast, 180ms), border-color var(--dur-fast, 180ms);
+}
+
+.ps-chip:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.ps-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ps-chipNearby {
+  background: var(--color-primary-bg, rgba(162, 75, 32, 0.1));
+  border: 1px solid rgba(162, 75, 32, 0.28);
+  color: var(--color-primary, #A24B20);
+}
+
+.ps-chipNearby:hover {
+  background: var(--color-primary-glow, rgba(162, 75, 32, 0.16));
+}
+
+.ps-chipRecent {
+  background: var(--color-surface, #FFFFFF);
+  border: 1px solid var(--color-border, #E0D7C7);
+  color: var(--color-text, #23190F);
+}
+
+.ps-chipRecent:hover {
+  border-color: var(--color-primary-soft, #C2653A);
+  background: var(--color-surface-hover, #FBF8F3);
+}
+
+.ps-chipIcon {
+  flex-shrink: 0;
+  font-size: 12.5px;
+}
+
+.ps-chipText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 검색창 + 입력창 ────────────────────────────────────────── */
+
+.ps-searchWrap {
+  position: relative;
+}
+
+.ps-searchBox {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ps-searchIcon {
+  position: absolute;
+  left: 12px;
+  color: var(--color-text-tertiary, #9C8F80);
+  pointer-events: none;
+}
+
+.ps-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: var(--radius, 12px);
+  border: 1.5px solid var(--color-border, #E0D7C7);
+  background: var(--color-surface, #FFFFFF);
+  color: var(--color-text, #23190F);
+  font-family: var(--font-body, inherit);
+  font-size: 14.5px;
+  outline: none;
+  transition: border-color var(--dur-fast, 180ms), box-shadow var(--dur-fast, 180ms);
+}
+
+.ps-input:focus {
+  border-color: var(--color-primary, #A24B20);
+  box-shadow: 0 0 0 3px var(--color-primary-bg, rgba(162, 75, 32, 0.12));
+}
+
+.ps-input::placeholder {
+  color: var(--color-text-tertiary, #9C8F80);
+}
+
+.ps-searchInput {
+  padding-left: 36px;
+  padding-right: 36px;
+}
+
+.ps-clearInputBtn {
+  position: absolute;
+  right: 6px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--color-text-tertiary, #9C8F80);
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ps-searchResults {
+  background: var(--color-surface, #FFFFFF);
+  border: 1px solid var(--color-border, #E0D7C7);
+  border-radius: var(--radius, 12px);
+  box-shadow: var(--shadow, 0 4px 18px rgba(40, 36, 30, 0.1));
+  max-height: 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.ps-searchEmpty {
+  padding: 14px 12px;
+  font-size: 13px;
+  color: var(--color-text-tertiary, #9C8F80);
+  text-align: center;
+}
+
+.ps-searchItem {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 12px;
+  text-align: left;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--color-border-light, #EFE8DC);
+  transition: background var(--dur-instant, 100ms);
+}
+
+.ps-searchItem:last-child {
+  border-bottom: none;
+}
+
+.ps-searchItem:hover,
+.ps-searchItem:active {
+  background: var(--color-surface-hover, #FBF8F3);
+}
+
+.ps-searchItemMain {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-text, #23190F);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ps-searchItemSub {
+  font-size: 12px;
+  color: var(--color-text-tertiary, #9C8F80);
+  flex-shrink: 0;
+}
+
+/* ── Leaflet 지도 ───────────────────────────────────────────── */
+
+.ps-mapTopRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ps-textAction {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-secondary, #6B5D4E);
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.ps-textAction:hover,
+.ps-textAction:active {
+  color: var(--color-primary, #A24B20);
+  background: var(--color-primary-bg, rgba(162, 75, 32, 0.08));
+}
+
+.ps-mapFrame {
+  position: relative;
+  width: 100%;
+  height: 210px;
+  border-radius: var(--radius, 12px);
+  overflow: hidden;
+  border: 1.5px solid var(--color-border, #E0D7C7);
+  background: var(--color-bg-secondary, #EFE9DE);
+  isolation: isolate;
+}
+
+.ps-mapCanvas {
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+}
+
+.ps-mapPinWrap {
+  background: transparent;
+  border: none;
+}
+
+.ps-mapStatus {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text, #23190F);
+  padding: 2px 2px 0;
+  min-height: 20px;
+}
+
+.ps-mapHint {
+  font-weight: 500;
+  font-size: 12.5px;
+  color: var(--color-text-secondary, #6B5D4E);
+}
+
+.ps-fieldHint {
+  font-size: 12px;
+  color: var(--color-text-secondary, #6B5D4E);
+  padding: 0 2px;
+}
+
+/* ── 체크박스 ───────────────────────────────────────────────── */
+
+.ps-checkboxRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: var(--radius, 12px);
+  background: var(--color-surface, #FFFFFF);
+  border: 1px solid var(--color-border-light, #EFE8DC);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-text, #23190F);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ps-checkboxRow input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--color-primary, #A24B20);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+/* ── 하단 버튼 ──────────────────────────────────────────────── */
+
+.ps-viewActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.ps-actionBtn {
+  flex: 1 1 92px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius, 12px);
+  border: 1.5px solid var(--color-border, #E0D7C7);
+  background: var(--color-surface, #FFFFFF);
+  color: var(--color-text, #23190F);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: transform var(--dur-instant, 100ms), background var(--dur-fast, 180ms);
+}
+
+.ps-actionBtn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.ps-actionBtn:hover {
+  background: var(--color-surface-hover, #FBF8F3);
+}
+
+.ps-actionDanger {
+  border-color: rgba(255, 59, 48, 0.28);
+  background: rgba(255, 59, 48, 0.08);
+  color: var(--color-danger, #FF3B30);
+}
+
+.ps-actionDanger:hover {
+  background: rgba(255, 59, 48, 0.14);
+}
+
+.ps-footerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.ps-cancelBtn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--radius, 12px);
+  border: 1.5px solid var(--color-border, #E0D7C7);
+  background: var(--color-surface, #FFFFFF);
+  color: var(--color-text-secondary, #6B5D4E);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ps-saveBtn {
+  flex: 1;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: var(--radius, 12px);
+  border: none;
+  background: var(--color-primary, #A24B20);
+  color: #FFFFFF;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity var(--dur-fast, 180ms), transform var(--dur-instant, 100ms);
+}
+
+.ps-saveBtn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.ps-saveBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ── 초소형 화면 (280px 폴드 커버 등) ───────────────────────── */
+
+@media (max-width: 320px) {
+  .ps-header {
+    padding: 2px 10px 8px 12px;
+  }
+  .ps-title {
+    font-size: 15px;
+  }
+  .ps-body {
+    padding: 10px 12px calc(14px + env(safe-area-inset-bottom, 0px));
+    gap: 10px;
+  }
+  .ps-mapFrame {
+    height: 172px;
+  }
+  .ps-chip {
+    font-size: 12px;
+    padding: 5px 10px;
+    min-height: 34px;
+  }
+  .ps-input {
+    font-size: 13.5px;
+    min-height: 40px;
+  }
+  .ps-actionBtn {
+    flex: 1 1 76px;
+    font-size: 12.5px;
+    padding: 0 8px;
+    min-height: 40px;
+  }
+  .ps-checkboxRow {
+    font-size: 12.5px;
+    padding: 7px 10px;
+  }
+  .ps-saveBtn,
+  .ps-cancelBtn {
+    min-height: 42px;
+    font-size: 14px;
+  }
+}
+
+/* ── 태블릿·데스크톱 (768px / 1920px) ───────────────────────── */
+
+@media (min-width: 768px) {
+  .ps-backdrop {
+    align-items: center;
+    padding: 24px;
+  }
+  .ps-sheet {
+    border-radius: var(--radius-xl, 20px);
+    max-height: 84vh;
+  }
+  .ps-handle {
+    display: none;
+  }
+  .ps-header {
+    padding: 14px 16px 12px 20px;
+  }
+  .ps-body {
+    padding: 14px 20px 20px;
+  }
+  .ps-mapFrame {
+    height: 250px;
+  }
+}

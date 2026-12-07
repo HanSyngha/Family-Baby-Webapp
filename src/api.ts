@@ -163,6 +163,71 @@ export interface TodayNoteSummary {
   photoNoted: number;
 }
 
+export type MediaPlaceSource = 'exif' | 'borrowed' | 'manual';
+
+export interface NearbyPlaceSuggestion {
+  lat: number | null;
+  lng: number | null;
+  label: string | null;
+  autoName: string | null;
+  displayName: string;
+  time: string;
+  diffMin: number;
+  count: number;
+}
+
+export interface RecentPlaceSuggestion {
+  label: string;
+  lat: number | null;
+  lng: number | null;
+  autoName: string | null;
+}
+
+export interface PlaceSuggestions {
+  nearby: NearbyPlaceSuggestion[];
+  recent: RecentPlaceSuggestion[];
+}
+
+export interface MediaPlacePresent {
+  none?: false;
+  lat: number | null;
+  lng: number | null;
+  label: string | null;
+  autoName: string | null;
+  source: MediaPlaceSource;
+  suggestions?: PlaceSuggestions;
+  sameDayWithoutPlaceCount?: number;
+}
+
+export interface MediaPlaceNone {
+  none: true;
+  suggestions: PlaceSuggestions;
+  sameDayWithoutPlaceCount: number;
+}
+
+export type MediaPlaceInfo = MediaPlacePresent | MediaPlaceNone;
+
+export interface SaveMediaPlaceResult {
+  lat: number | null;
+  lng: number | null;
+  label: string | null;
+  autoName: string | null;
+  source: MediaPlaceSource;
+  appliedCount: number;
+}
+
+export interface PlaceSearchItem {
+  name: string;
+  nameEn: string;
+  autoName: string;
+  country: string;
+  countryName: string;
+  admin1: string;
+  lat: number;
+  lng: number;
+  population: number;
+}
+
 export interface TripPlace {
   id: number;
   name: string;
@@ -1285,6 +1350,25 @@ export const api = {
     else qs.set('date', params.date);
     return request<{ items: NoteRevision[] }>(`/notes/history?${qs}`);
   },
+
+  // 사진·영상 위치(장소) — 가족앱 전용
+  getMediaPlace: (mediaId: number) => request<MediaPlaceInfo>(`/media/${mediaId}/place`),
+  saveMediaPlace: (
+    mediaId: number,
+    data: { lat?: number | null; lng?: number | null; label?: string | null; applyToSameDay?: boolean },
+  ) =>
+    request<SaveMediaPlaceResult>(`/media/${mediaId}/place`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  deleteMediaPlace: (mediaId: number) =>
+    request<{ ok: boolean; deleted: boolean }>(`/media/${mediaId}/place`, { method: 'DELETE' }),
+  searchPlaces: (q: string) =>
+    request<{ items: PlaceSearchItem[] }>(`/places/search?q=${encodeURIComponent(q)}`),
+  reversePlace: (lat: number, lng: number) =>
+    request<{ autoName: string | null }>(
+      `/places/reverse?lat=${encodeURIComponent(String(lat))}&lng=${encodeURIComponent(String(lng))}`,
+    ),
 
   fileUrl: (id: number, v?: string) => `${BASE}/media/${id}/file?cv=${MEDIA_CV}${v ? `&v=${v}` : ''}`,
   hlsUrl: (id: number) => `${BASE}/media/${id}/hls/playlist.m3u8`,

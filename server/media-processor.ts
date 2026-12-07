@@ -3,6 +3,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
 import fs from 'fs';
+import { extractImageGps, extractCoordsFromFfprobeJson } from './place-extract.js';
 
 const execFileAsync = promisify(execFile);
 const DATA_DIR = path.resolve('data');
@@ -15,6 +16,8 @@ export interface ProcessResult {
   height?: number;
   duration?: number;
   takenAt?: string; // EXIF/메타데이터 촬영 시간 (ISO string)
+  lat?: number;
+  lng?: number;
 }
 
 interface VideoInfo {
@@ -22,6 +25,8 @@ interface VideoInfo {
   height?: number;
   duration?: number;
   takenAt?: string;
+  lat?: number;
+  lng?: number;
   codec?: string;
   bitRate?: number;
   fps?: number;
@@ -65,10 +70,15 @@ export async function processImage(filename: string): Promise<ProcessResult> {
     } catch {}
   }
 
+  // EXIF GPS 추출 (실패해도 업로드·썸네일은 계속 진행)
+  const gps = await extractImageGps(originalPath);
+
   return {
     width: metadata.width,
     height: metadata.height,
     takenAt,
+    lat: gps?.lat,
+    lng: gps?.lng,
   };
 }
 
@@ -106,6 +116,13 @@ async function probeVideo(originalPath: string): Promise<VideoInfo> {
         const kst = new Date(date.getTime() + 9 * 3600000);
         info.takenAt = kst.toISOString().replace('T', ' ').slice(0, 19);
       }
+    }
+
+    // 영상 위치 태그 (location / com.apple.quicktime.location.ISO6709 등)
+    const gps = extractCoordsFromFfprobeJson(probe);
+    if (gps) {
+      info.lat = gps.lat;
+      info.lng = gps.lng;
     }
   } catch {
     // ffprobe 실패해도 계속 진행
@@ -231,7 +248,14 @@ export async function processVideo(filename: string): Promise<ProcessResult> {
     if (fs.existsSync(hlsDir)) fs.rmSync(hlsDir, { recursive: true });
   }
 
-  return { width: info.width, height: info.height, duration: info.duration, takenAt: info.takenAt };
+  return {
+    width: info.width,
+    height: info.height,
+    duration: info.duration,
+    takenAt: info.takenAt,
+    lat: info.lat,
+    lng: info.lng,
+  };
 }
 
 // 마이그레이션용: 썸네일만 생성 (HLS 미생성 — 이관 영상은 원본 직접 재생).

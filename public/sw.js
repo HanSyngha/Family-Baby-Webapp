@@ -22,6 +22,8 @@ self.addEventListener('fetch', (event) => {
   // API는 서버가 정한 캐시 헤더를 브라우저가 그대로 따르게 둔다
   // (목록·댓글 같은 데이터는 no-store, 사진·영상은 파일명이 UUID라 1년 immutable).
   if (request.url.includes('/api/')) return;
+  // OSM 지도 타일은 브라우저가 직접 받아 표시하도록 가로채지 않는다.
+  if (request.url.startsWith('https://tile.openstreetmap.org/')) return;
 
   event.respondWith(
     fetch(request)

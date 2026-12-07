@@ -58,7 +58,7 @@ async function assembleChunks(chunkDir: string, totalChunks: number, destPath: s
   }
 }
 
-function resolveDataDir(source: string | null): string {
+export function resolveDataDir(source: string | null): string {
   return source === 'peanut'
     ? (process.env.PEANUT_DATA_DIR || '/app/data-peanut')
     : DATA_DIR;
@@ -75,7 +75,7 @@ function makeVideoCursor(row: any): string {
 }
 
 // 개인(비공개) 미디어 접근 가드. 비공개는 소유 관리자 본인만. 아니면 404로 위장.
-function assertMediaAccess(media: { visibility?: string; ownerId?: number | null }, user: { userId: number; role: string }, reply: any): boolean {
+export function assertMediaAccess(media: { visibility?: string; ownerId?: number | null }, user: { userId: number; role: string }, reply: any): boolean {
   if (media.visibility === 'private' && !(user.role === 'master' && media.ownerId === user.userId)) {
     reply.code(404).send({ error: 'Not found' });
     return false;

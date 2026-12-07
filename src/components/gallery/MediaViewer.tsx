@@ -1,10 +1,12 @@
-import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, type ReactNode } from 'react';
+import { Suspense, lazy, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, type ReactNode } from 'react';
 import Hls from 'hls.js';
-import { api, type GalleryEvent, type MediaItem, type NoteInfo, type User } from '../../api';
+import { api, type GalleryEvent, type MediaItem, type MediaPlaceInfo, type NoteInfo, type User } from '../../api';
 import { useBackClose } from '../../hooks/useBackClose';
 import Comments from './Comments';
 import ShareSheet from './ShareSheet';
 import NoteSheet from './NoteSheet';
+
+const PlaceSheet = lazy(() => import('./PlaceSheet'));
 import { avatarColor, avatarInitial } from './avatar';
 import Icon from '../ui/Icon';
 import { showToast } from '../ui/Toast';
@@ -37,7 +39,7 @@ interface Props {
   active?: boolean;
 }
 
-type SheetKind = null | 'comments' | 'more' | 'share' | 'note';
+type SheetKind = null | 'comments' | 'more' | 'share' | 'note' | 'place';
 type SwipeHintMode = null | 'intro' | 'full';
 
 interface HeartBurst {
@@ -786,6 +788,7 @@ export default function MediaViewer({
   const [events, setEvents] = useState<GalleryEvent[]>([]);
   const [detailMap, setDetailMap] = useState<Record<number, MediaItem>>({});
   const [noteMap, setNoteMap] = useState<Record<number, NoteInfo>>({});
+  const [placeMap, setPlaceMap] = useState<Record<number, MediaPlaceInfo>>({});
   const [editingDate, setEditingDate] = useState(false);
   const [savingDate, setSavingDate] = useState(false);
   const [dateValue, setDateValue] = useState('');
@@ -832,6 +835,9 @@ export default function MediaViewer({
   const noteFetchingRef = useRef<Set<number>>(new Set());
   const noteMapRef = useRef<Record<number, NoteInfo>>({});
   noteMapRef.current = noteMap;
+  const placeFetchingRef = useRef<Set<number>>(new Set());
+  const placeMapRef = useRef<Record<number, MediaPlaceInfo>>({});
+  placeMapRef.current = placeMap;
   const likePendingRef = useRef<Set<number>>(new Set());
   const burstSeqRef = useRef(0);
   const likeFaceSeqRef = useRef(0);
@@ -1115,6 +1121,26 @@ export default function MediaViewer({
         });
     }
   }, [canNote, viewerActive, items, effectiveIndex]);
+
+  // 현재 보고 있는 미디어 1장의 위치만 조회 (미리 훑지 않음)
+  useEffect(() => {
+    if (!viewerActive || !activeItem) return;
+    const targetId = activeItem.id;
+    if (placeMapRef.current[targetId] !== undefined || placeFetchingRef.current.has(targetId)) return;
+    const timer = setTimeout(() => {
+      if (placeMapRef.current[targetId] !== undefined || placeFetchingRef.current.has(targetId)) return;
+      placeFetchingRef.current.add(targetId);
+      api.getMediaPlace(targetId)
+        .then(info => {
+          setPlaceMap(prev => ({ ...prev, [targetId]: info }));
+        })
+        .catch(() => {})
+        .finally(() => {
+          placeFetchingRef.current.delete(targetId);
+        });
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [viewerActive, activeItem?.id]);
 
   // 끝에서 3장 이내면 추가 로드
   useEffect(() => {
@@ -2182,6 +2208,34 @@ export default function MediaViewer({
           )}
         </div>
 
+        {/* 위치(장소) 줄 — 날짜 바로 아래, 한 줄 기록 알약과 별도 줄 */}
+        {(() => {
+          const placeInfo = placeMap[activeItem.id];
+          const placeLoaded = placeInfo !== undefined;
+          const placeText =
+            placeInfo && !placeInfo.none ? placeInfo.label || placeInfo.autoName || '' : '';
+          return (
+            <div className={styles.topPlaceRow}>
+              <button
+                type="button"
+                className={`${styles.topPlaceBtn} ${
+                  placeText
+                    ? styles.topPlaceFilled
+                    : styles.topPlaceEmpty
+                } ${!placeLoaded ? styles.topPlaceLoading : ''}`}
+                onClick={() => setActiveSheet('place')}
+                title={placeText || '장소 추가'}
+                aria-label={placeText ? `장소: ${placeText}` : '장소 추가'}
+              >
+                <span className={styles.topPlaceIcon} aria-hidden="true">📍</span>
+                <span className={styles.topPlaceText}>
+                  {placeText || (placeLoaded ? '장소 추가' : '위치 확인 중…')}
+                </span>
+              </button>
+            </div>
+          );
+        })()}
+
         {canNote && (() => {
           const noteInfo = noteMap[activeItem.id];
           if (noteInfo?.unavailable) return null;
@@ -2798,6 +2852,41 @@ export default function MediaViewer({
             onNoteChange?.(activeItem.id, !!saved.text);
           }}
         />
+      )}
+      {activeSheet === 'place' && activeItem && (
+        <Suspense
+          fallback={
+            <div className={styles.sheetBackdrop} onClick={closeSheet}>
+              <div className={styles.sheet} role="dialog" aria-modal="true" aria-label="장소" onClick={e => e.stopPropagation()}>
+                <div className={styles.sheetHandle} />
+                <div className={styles.shareLoadingBox}>지도 불러오는 중...</div>
+              </div>
+            </div>
+          }
+        >
+          <PlaceSheet
+            open
+            mediaId={activeItem.id}
+            initialPlace={placeMap[activeItem.id]}
+            subtitle={dateTimeText || undefined}
+            manageBackClose={false}
+            onClose={closeSheet}
+            onChanged={(nextInfo, appliedSameDayCount) => {
+              setPlaceMap(prev => {
+                const updated: Record<number, MediaPlaceInfo> = { ...prev, [activeItem.id]: nextInfo };
+                if (appliedSameDayCount > 0) {
+                  for (const [k, v] of Object.entries(updated)) {
+                    const numId = Number(k);
+                    if (numId !== activeItem.id && v.none) {
+                      delete updated[numId];
+                    }
+                  }
+                }
+                return updated;
+              });
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );
