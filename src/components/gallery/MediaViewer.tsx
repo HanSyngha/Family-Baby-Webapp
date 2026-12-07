@@ -8,7 +8,7 @@ import NoteSheet from './NoteSheet';
 
 const PlaceSheet = lazy(() => import('./PlaceSheet'));
 import { avatarColor, avatarInitial } from './avatar';
-import Icon from '../ui/Icon';
+import Icon, { type IconName } from '../ui/Icon';
 import { showToast } from '../ui/Toast';
 import {
   calcLikeFaceImgStyle,
@@ -41,6 +41,89 @@ interface Props {
 
 type SheetKind = null | 'comments' | 'more' | 'share' | 'note' | 'place';
 type SwipeHintMode = null | 'intro' | 'full';
+type ScopeTier = 'loading' | 'private' | 'shared' | 'trip' | 'peanut' | 'world';
+
+interface ScopeChipInfo {
+  tier: ScopeTier;
+  icon: IconName;
+  label: string;
+  shortLabel: string;
+  ariaLabel: string;
+}
+
+function hasScopeMeta(item: MediaItem | undefined): boolean {
+  return (
+    item !== undefined &&
+    item.visibility !== undefined &&
+    item.inPeanut !== undefined &&
+    item.externalShared !== undefined &&
+    item.inTrip !== undefined
+  );
+}
+
+function resolveScopeChip(item: MediaItem): ScopeChipInfo {
+  if (!hasScopeMeta(item)) {
+    return {
+      tier: 'loading',
+      icon: 'globe',
+      label: '공유설정',
+      shortLabel: '공유설정',
+      ariaLabel: '공유설정',
+    };
+  }
+  if (item.visibility === 'private') {
+    return {
+      tier: 'private',
+      icon: 'lock',
+      label: '나만',
+      shortLabel: '나만',
+      ariaLabel: '공유설정 · 현재: 나만',
+    };
+  }
+  if (item.externalShared) {
+    return {
+      tier: 'world',
+      icon: 'globe',
+      label: 'Peanut World까지',
+      shortLabel: 'PW까지',
+      ariaLabel: '공유설정 · 현재: Peanut World까지',
+    };
+  }
+  if (item.inPeanut) {
+    return {
+      tier: 'peanut',
+      icon: 'users',
+      label: '땅콩땅콩까지',
+      shortLabel: '땅콩까지',
+      ariaLabel: '공유설정 · 현재: 땅콩땅콩까지',
+    };
+  }
+  if (item.inTrip) {
+    return {
+      tier: 'trip',
+      icon: 'plane',
+      label: '여행 앨범까지',
+      shortLabel: '여행까지',
+      ariaLabel: '공유설정 · 현재: 여행 앨범까지',
+    };
+  }
+  return {
+    tier: 'shared',
+    icon: 'home',
+    label: '땅땅&콩콩',
+    shortLabel: '가족',
+    ariaLabel: '공유설정 · 현재: 땅땅&콩콩',
+  };
+}
+
+function getNoteAudienceHint(item: MediaItem): string | undefined {
+  if (item.inPeanut === undefined || item.externalShared === undefined) return undefined;
+  const targets: string[] = [];
+  if (item.inPeanut) targets.push('땅콩땅콩');
+  if (item.externalShared) targets.push('Peanut World');
+  if (targets.length === 0) return '가족만 봐요';
+  return `이 글은 ${targets.join('·')}에서 이 사진을 보는 사람에게도 보여요`;
+}
 
 interface HeartBurst {
   id: number;
@@ -895,10 +978,10 @@ export default function MediaViewer({
       viewers: rawItem.viewers ?? fetched.viewers,
       downloaders: rawItem.downloaders ?? fetched.downloaders,
       shareCount: rawItem.shareCount ?? fetched.shareCount,
-      visibility: rawItem.visibility ?? fetched.visibility,
-      inTrip: rawItem.inTrip ?? fetched.inTrip,
-      inPeanut: rawItem.inPeanut ?? fetched.inPeanut,
-      externalShared: rawItem.externalShared ?? fetched.externalShared,
+      visibility: fetched.visibility ?? rawItem.visibility,
+      inTrip: fetched.inTrip ?? rawItem.inTrip,
+      inPeanut: fetched.inPeanut ?? rawItem.inPeanut,
+      externalShared: fetched.externalShared ?? rawItem.externalShared,
       takenAt: rawItem.takenAt !== undefined ? rawItem.takenAt : fetched.takenAt,
       place: rawItem.place !== undefined ? rawItem.place : fetched.place,
       duration: rawItem.duration !== undefined ? rawItem.duration : fetched.duration,
@@ -1087,10 +1170,11 @@ export default function MediaViewer({
     syncTrackScrollTo(activeIndexRef.current, windowStartRef.current);
   }, [viewerActive, syncTrackScrollTo]);
 
-  // 랜덤 슬라이드쇼 등 메타가 빠진 항목은 상세 API로 보강
+  // 랜덤 슬라이드쇼·여행 앨범·하루 이야기 등 메타가 빠진 항목은 현재 보고 있는 1장만 상세 API로 보강
   useEffect(() => {
-    if (!rawItem) return;
-    const needsDetail = rawItem.uploaderName === undefined || (activeSheet === 'share' && activeItem?.visibility === undefined);
+    if (!rawItem || !viewerActive) return;
+    const needsScope = isMaster && !hasScopeMeta(rawItem);
+    const needsDetail = rawItem.uploaderName === undefined || needsScope;
     if (!needsDetail || detailMap[rawItem.id] || detailFetchingRef.current.has(rawItem.id)) return;
     detailFetchingRef.current.add(rawItem.id);
     api.getMediaDetail(rawItem.id)
@@ -1099,7 +1183,7 @@ export default function MediaViewer({
       })
       .catch(() => {})
       .finally(() => { detailFetchingRef.current.delete(rawItem.id); });
-  }, [rawItem, activeSheet, activeItem?.visibility, detailMap]);
+  }, [rawItem, viewerActive, isMaster, activeSheet, detailMap]);
 
   // 관리자 전용: 현재 사진 및 앞뒤 1장의 한 줄 기록 미리 불러오기
   useEffect(() => {
@@ -2196,69 +2280,83 @@ export default function MediaViewer({
             </div>
           </div>
 
-          {isMaster && (
-            <button
-              type="button"
-              className={styles.shareSettingsBtn}
-              onClick={() => setActiveSheet('share')}
-            >
-              <Icon name="globe" size={14} strokeWidth={2.2} />
-              <span>공유설정</span>
-            </button>
-          )}
+          {isMaster && (() => {
+            const chip = resolveScopeChip(activeItem);
+            const tierClass =
+              chip.tier === 'world' ? styles.scopeChipWorld
+                : chip.tier === 'peanut' ? styles.scopeChipPeanut
+                : chip.tier === 'trip' ? styles.scopeChipTrip
+                : chip.tier === 'shared' ? styles.scopeChipShared
+                : chip.tier === 'private' ? styles.scopeChipPrivate
+                : styles.scopeChipLoading;
+            return (
+              <button
+                type="button"
+                className={`${styles.scopeChip} ${tierClass}`}
+                onClick={() => setActiveSheet('share')}
+                aria-label={chip.ariaLabel}
+                title={chip.ariaLabel}
+              >
+                <Icon name={chip.icon} size={14} strokeWidth={2.2} className={styles.scopeChipIcon} />
+                <span className={styles.scopeChipLabelFull}>{chip.label}</span>
+                <span className={styles.scopeChipLabelShort} aria-hidden="true">{chip.shortLabel}</span>
+              </button>
+            );
+          })()}
         </div>
 
-        {/* 위치(장소) 줄 — 날짜 바로 아래, 한 줄 기록 알약과 별도 줄 */}
+        {/* 통합 정보 칸: 장소(family) + 사진 한 줄 기록 */}
         {(() => {
           const placeInfo = placeMap[activeItem.id];
           const placeLoaded = placeInfo !== undefined;
           const placeText =
             placeInfo && !placeInfo.none ? placeInfo.label || placeInfo.autoName || '' : '';
+
+          const noteInfo = canNote ? noteMap[activeItem.id] : undefined;
+          const showNoteRow = canNote && !noteInfo?.unavailable;
+          const noteText = noteInfo?.text ?? null;
+          const waitingForKnownNote = noteInfo === undefined && !!activeItem.hasNote;
+
           return (
-            <div className={styles.topPlaceRow}>
+            <div className={styles.topInfoBox}>
               <button
                 type="button"
-                className={`${styles.topPlaceBtn} ${
+                className={`${styles.infoRow} ${styles.infoPlaceRow} ${
                   placeText
-                    ? styles.topPlaceFilled
-                    : styles.topPlaceEmpty
-                } ${!placeLoaded ? styles.topPlaceLoading : ''}`}
+                    ? styles.infoRowFilled
+                    : placeLoaded
+                      ? styles.infoRowEmpty
+                      : styles.infoRowLoading
+                }`}
                 onClick={() => setActiveSheet('place')}
                 title={placeText || '장소 추가'}
                 aria-label={placeText ? `장소: ${placeText}` : '장소 추가'}
               >
-                <span className={styles.topPlaceIcon} aria-hidden="true">📍</span>
-                <span className={styles.topPlaceText}>
+                <span className={styles.infoPlaceIcon} aria-hidden="true">📍</span>
+                <span className={styles.infoPlaceText}>
                   {placeText || (placeLoaded ? '장소 추가' : '위치 확인 중…')}
                 </span>
               </button>
-            </div>
-          );
-        })()}
 
-        {canNote && (() => {
-          const noteInfo = noteMap[activeItem.id];
-          if (noteInfo?.unavailable) return null;
-          const noteText = noteInfo?.text ?? null;
-          const waitingForKnownNote = noteInfo === undefined && !!activeItem.hasNote;
-          return (
-            <div className={styles.topNoteRow}>
-              <button
-                type="button"
-                className={`${styles.topNoteBtn} ${noteText ? styles.topNoteFilled : styles.topNoteEmpty}`}
-                onClick={() => setActiveSheet('note')}
-              >
-                {noteText ? (
-                  <>
-                    <span className={styles.topNoteIcon} aria-hidden="true">✎</span>
-                    <span className={styles.topNoteText}>{noteText}</span>
-                  </>
-                ) : waitingForKnownNote ? (
-                  <span className={styles.topNotePlaceholder}>✎ 불러오는 중...</span>
-                ) : (
-                  <span className={styles.topNotePlaceholder}>✎ 한 줄 남기기</span>
-                )}
-              </button>
+              {showNoteRow && (
+                <button
+                  type="button"
+                  className={`${styles.infoRow} ${styles.infoNoteRow} ${
+                    noteText ? styles.infoNoteRowFilled : styles.infoRowEmpty
+                  }`}
+                  onClick={() => setActiveSheet('note')}
+                  aria-label={noteText ? '한 줄 기록 편집' : '한 줄 남기기'}
+                >
+                  <span className={styles.infoNoteIcon} aria-hidden="true">✎</span>
+                  {noteText ? (
+                    <span className={styles.infoNoteText}>{noteText}</span>
+                  ) : waitingForKnownNote ? (
+                    <span className={styles.infoNotePlaceholder}>불러오는 중...</span>
+                  ) : (
+                    <span className={styles.infoNotePlaceholder}>한 줄 남기기</span>
+                  )}
+                </button>
+              )}
             </div>
           );
         })()}
@@ -2823,7 +2921,7 @@ export default function MediaViewer({
 
       {/* 공유설정 시트 — 관리자만, 기존 ShareSheet 재사용 */}
       {isMaster && activeSheet === 'share' && (
-        activeItem.visibility === undefined ? (
+        !hasScopeMeta(activeItem) ? (
           <div className={styles.sheetBackdrop} onClick={closeSheet}>
             <div className={styles.sheet} role="dialog" aria-modal="true" aria-label="공유 범위" onClick={e => e.stopPropagation()}>
               <div className={styles.sheetHandle} />
@@ -2845,6 +2943,7 @@ export default function MediaViewer({
           mediaId={activeItem.id}
           initialNote={noteMap[activeItem.id]}
           subtitle={dateTimeText || undefined}
+          audienceHint={getNoteAudienceHint(activeItem)}
           manageBackClose={false}
           onClose={closeSheet}
           onSaved={(saved) => {
