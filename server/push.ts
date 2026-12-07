@@ -97,7 +97,7 @@ export function registerPushRoutes(app: FastifyInstance) {
 }
 
 // 특정 사용자를 제외한 전체에게 알림 전송
-export function sendPushToOthers(excludeUserId: number, title: string, body: string, url = '/') {
+export function sendPushToOthers(excludeUserId: number, title: string, body: string, url = '/', tag = 'notification') {
   if (VAPID_PUBLIC && VAPID_PRIVATE) {
     const subs = db.prepare('SELECT id, endpoint, keys FROM push_subscriptions WHERE userId != ?').all(excludeUserId) as any[];
 
@@ -107,13 +107,13 @@ export function sendPushToOthers(excludeUserId: number, title: string, body: str
         keys: JSON.parse(sub.keys),
       };
 
-      webPush.sendNotification(pushSubscription, JSON.stringify({ title, body, url })).catch(() => {
+      webPush.sendNotification(pushSubscription, JSON.stringify({ title, body, url, tag })).catch(() => {
         db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(sub.id);
       });
     }
   }
 
-  void sendFcmToOthers(excludeUserId, title, body, url, 'notification').catch((err) => {
+  void sendFcmToOthers(excludeUserId, title, body, url, tag).catch((err) => {
     console.error('[FCM] sendPushToOthers error:', err?.message || err);
   });
 }

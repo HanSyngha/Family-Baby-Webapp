@@ -27,6 +27,7 @@ import { registerMediaNoteRoutes } from './routes/media-notes.js';
 import { startHealthCheck } from './llm-health.js';
 import { startCalendarNotifyScheduler } from './calendar-notify.js';
 import { startNoteNudgeScheduler } from './notes-notify.js';
+import { discardPendingUploadPushes } from './upload-queue.js';
 import db from './db.js';
 
 // Node 20 기본 requestTimeout(5분)은 국제망 대용량 영상 업로드를 강제 종료시키므로 해제한다.
@@ -164,3 +165,12 @@ startNoteNudgeScheduler();
 const port = parseInt(process.env.PORT || '2290');
 await app.listen({ port, host: '0.0.0.0' });
 console.log(`Server running on port ${port}`);
+
+for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(sig, () => {
+    discardPendingUploadPushes(sig);
+    const forceExit = setTimeout(() => process.exit(0), 5000);
+    forceExit.unref?.();
+    app.close().finally(() => process.exit(0));
+  });
+}

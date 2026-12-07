@@ -4,6 +4,24 @@ import { authenticate } from '../auth.js';
 import { sendPushToOthers, getUserName } from '../push.js';
 import { polishText } from '../llm-client.js';
 
+export const NOTE_UPDATE_PUSH_COOLDOWN_MS = 30 * 60 * 1000;
+const lastNoteUpdatePushAt = new Map<number, number>();
+
+/** 자동저장(1.5초 멈춤)마다 푸시가 울리지 않게 같은 노트당 30분에 1회만 수정 알림을 허용한다. */
+export function shouldSendNoteUpdatePush(noteId: number, now = Date.now()): boolean {
+  const last = lastNoteUpdatePushAt.get(noteId);
+  if (last !== undefined && now - last < NOTE_UPDATE_PUSH_COOLDOWN_MS) {
+    return false;
+  }
+  lastNoteUpdatePushAt.set(noteId, now);
+  if (lastNoteUpdatePushAt.size > 500) {
+    for (const [id, ts] of lastNoteUpdatePushAt) {
+      if (now - ts >= NOTE_UPDATE_PUSH_COOLDOWN_MS) lastNoteUpdatePushAt.delete(id);
+    }
+  }
+  return true;
+}
+
 interface TopicRow {
   id: number;
   creatorId: number;
@@ -240,7 +258,9 @@ export function registerNoteRoutes(app: FastifyInstance) {
     }
 
     console.log(`[Note] Updated: id=${noteId}`);
-    if (!existing.isPrivate) sendPushToOthers(userId, `${getUserName(userId)}님이 노트 수정`, `"${existing.title}" ✏️`, '/notes');
+    if (!existing.isPrivate && shouldSendNoteUpdatePush(noteId)) {
+      sendPushToOthers(userId, `${getUserName(userId)}님이 노트 수정`, `"${existing.title}" ✏️`, '/notes');
+    }
 
     // content 변경 시 재교정 (비동기)
     if (body.content && body.content.trim().length >= 5) {
@@ -276,6 +296,7 @@ export function registerNoteRoutes(app: FastifyInstance) {
       return reply.code(403).send({ error: 'Private note' });
     }
     db.prepare('DELETE FROM notes WHERE id = ?').run(Number(id));
+    lastNoteUpdatePushAt.delete(Number(id));
     console.log(`[Note] Deleted: id=${id}`);
     if (!existing.isPrivate) sendPushToOthers(userId, `${getUserName(userId)}님이 노트 삭제`, `"${existing.title}" 🗑️`, '/notes');
     return { ok: true };
