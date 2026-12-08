@@ -1,5 +1,7 @@
-import { memo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { api, type HousingListing, type HousingPick } from '../../api';
+import { useBackClose } from '../../hooks/useBackClose';
+import { groupOf, subareaOf, type AreaPick } from './AreaFilter';
 import {
   fmtBuilt, fmtCommute, fmtKrw, fmtMonthDay, fmtMrt, fmtSgd, fmtSize, fmtWalk, safeUrl,
 } from './format';
@@ -18,6 +20,12 @@ export interface HousingCardProps {
   onOpenMemo: (id: string) => void;
   onOpenPhoto: (id: string, index: number) => void;
   onToggleCompare: (id: string) => void;
+  /** 지역 글자를 누르면 뜨는 메뉴(없으면 글자로만 보인다) */
+  onPickArea?: (listing: HousingListing, how: AreaPick) => void;
+  /** 지금 '이 동네만' 보는 중 */
+  onlyThisSub?: boolean;
+  /** 이 묶음에 동네가 둘 이상이면 '이 묶음 빼고 보기'도 보인다 */
+  groupHasMany?: boolean;
 }
 
 export function StarIcon({ filled, size = 22 }: { filled: boolean; size?: number }) {
@@ -138,6 +146,82 @@ function PhotoStrip({
   );
 }
 
+/** 지역 '동네 · 묶음' (동네가 없는 옛 자료는 묶음만) */
+function AreaText({ listing }: { listing: HousingListing }) {
+  const sub = subareaOf(listing);
+  const group = groupOf(listing);
+  return (
+    <span className="hs-areaTxt">
+      {sub}
+      {group !== sub && <span className="hs-areaGroupTxt"> · {group}</span>}
+    </span>
+  );
+}
+
+/** 지역 글자 → 작은 메뉴: 이 동네 빼고 / 이 동네만 / 이 묶음 빼고 */
+function AreaButton({
+  listing,
+  onlyThisSub,
+  groupHasMany,
+  onPick,
+}: {
+  listing: HousingListing;
+  onlyThisSub: boolean;
+  groupHasMany: boolean;
+  onPick: (listing: HousingListing, how: AreaPick) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  useBackClose(open, close, 'housing-area-menu');
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const pick = (how: AreaPick) => {
+    setOpen(false);
+    onPick(listing, how);
+  };
+
+  return (
+    <div className="hs-areaWrap" ref={wrapRef}>
+      <button type="button" className="hs-areaBtn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <AreaText listing={listing} />
+        <svg className={open ? 'hs-chevUp' : ''} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+      </button>
+      {open && (
+        <div className="hs-areaMenu" role="menu" aria-label="구역 거르기">
+          <button type="button" role="menuitem" className="hs-areaMenuItem" onClick={() => pick('exclude')}>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M6 18 18 6" /></svg>
+            이 동네 빼고 보기
+          </button>
+          <button type="button" role="menuitem" className="hs-areaMenuItem" disabled={onlyThisSub} onClick={() => pick('only')}>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="3" /></svg>
+            {onlyThisSub ? '지금 이 동네만 보는 중' : '이 동네만 보기'}
+          </button>
+          {groupHasMany && (
+            <button type="button" role="menuitem" className="hs-areaMenuItem" onClick={() => pick('excludeGroup')}>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4" /><path d="m7.5 16.5 9-9" /></svg>
+              <span>이 묶음({groupOf(listing)}) 빼고 보기</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function HousingCard({
   listing: l,
   rank,
@@ -151,6 +235,9 @@ function HousingCard({
   onOpenMemo,
   onOpenPhoto,
   onToggleCompare,
+  onPickArea,
+  onlyThisSub = false,
+  groupHasMany = false,
 }: HousingCardProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   const mine = !!pick?.stars.some(s => s.userId === myId);
@@ -192,7 +279,9 @@ function HousingCard({
                 : <span className="hs-rankBadge hs-rankBadgeOff">순위 밖</span>}
               <h3 className="hs-name">{l.name}</h3>
             </div>
-            {l.area && <div className="hs-area">{l.area}</div>}
+            {subareaOf(l) && (onPickArea
+              ? <AreaButton listing={l} onlyThisSub={onlyThisSub} groupHasMany={groupHasMany} onPick={onPickArea} />
+              : <div className="hs-area"><AreaText listing={l} /></div>)}
           </div>
           <button
             type="button"

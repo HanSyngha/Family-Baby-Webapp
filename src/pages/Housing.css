@@ -344,6 +344,20 @@
   word-break: keep-all;
 }
 
+/* 구역 줄: '전체' / '3곳 빼고' / '2곳만' → 누르면 시트 */
+.hs-areaRow {
+  margin-top: 10px;
+}
+
+.hs-areaChip {
+  padding-right: 10px;
+}
+
+.hs-areaChip svg {
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+
 /* ---------- 결과 수 · 목록/지도 ---------- */
 
 .hs-toolbar {
@@ -636,6 +650,110 @@
   font-size: 13px;
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
+}
+
+/* 카드 지역 '동네 · 묶음' — 누르면 작은 메뉴 */
+.hs-areaGroupTxt {
+  color: var(--color-text-tertiary);
+}
+
+.hs-areaWrap {
+  position: relative;
+  margin-top: 2px;
+}
+
+.hs-areaBtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 0;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+  text-align: left;
+}
+
+/* 보이는 글자는 한 줄, 누르는 칸은 44px 가까이 */
+.hs-areaBtn::after {
+  content: '';
+  position: absolute;
+  inset: -12px -4px;
+}
+
+.hs-areaTxt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hs-areaBtn svg {
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.hs-areaBtn:hover .hs-areaTxt,
+.hs-areaBtn[aria-expanded='true'] .hs-areaTxt {
+  text-decoration: underline;
+  text-decoration-color: var(--color-border);
+  text-underline-offset: 3px;
+}
+
+.hs-areaMenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: -6px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 196px;
+  max-width: min(300px, calc(100vw - 56px));
+  padding: 4px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  transform-origin: top left;
+  animation: scaleIn var(--dur-fast) var(--ease-out);
+}
+
+.hs-areaMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 8px 12px 8px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--color-text);
+  text-align: left;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.hs-areaMenuItem svg {
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+}
+
+.hs-areaMenuItem:hover:not(:disabled),
+.hs-areaMenuItem:active:not(:disabled) {
+  background: var(--color-surface-active);
+}
+
+.hs-areaMenuItem:disabled {
+  color: var(--color-text-tertiary);
+  cursor: default;
+}
+
+.hs-areaMenuItem:disabled svg {
+  color: var(--color-text-tertiary);
 }
 
 .hs-starBtn {
@@ -1113,6 +1231,18 @@
 
 .hs-emptyBtn:active {
   transform: scale(0.97);
+}
+
+.hs-emptyBtns {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.hs-emptyBtnSub {
+  background: var(--color-bg-secondary);
+  color: var(--color-text);
 }
 
 /* ---------- 지도 ---------- */
@@ -1703,6 +1833,292 @@
   transform: scale(0.97);
 }
 
+/* ---------- 구역 시트 (묶음 → 동네) ---------- */
+
+/* 머리·검색·버튼은 그대로, 목록만 스크롤 */
+.hs-areaSheet {
+  overflow: hidden;
+}
+
+.hs-areaSheet > * {
+  flex-shrink: 0;
+}
+
+.hs-areaHint {
+  margin-top: -2px;
+  font-size: 12.5px;
+  color: var(--color-text-tertiary);
+  word-break: keep-all;
+}
+
+.hs-areaSearch {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.hs-areaSearch > svg {
+  position: absolute;
+  left: 13px;
+  color: var(--color-text-tertiary);
+  pointer-events: none;
+}
+
+.hs-areaSearch input {
+  width: 100%;
+  height: 44px;
+  padding: 0 42px 0 38px;
+  border-radius: var(--radius);
+  border: 1.5px solid var(--color-border);
+  background: var(--color-surface);
+  font-size: 16px; /* 16px 미만이면 iOS가 확대한다 */
+  color: var(--color-text);
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.hs-areaSearch input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.hs-areaSearch input::placeholder {
+  color: var(--color-text-tertiary);
+}
+
+.hs-areaSearch input:focus {
+  border-color: var(--color-primary);
+}
+
+.hs-areaSearchClear {
+  position: absolute;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  color: var(--color-text-tertiary);
+}
+
+.hs-areaNone {
+  padding: 22px 8px;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--color-text-tertiary);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.hs-areaSheet > .hs-areaList {
+  flex: 0 1 auto;
+  min-height: 132px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  list-style: none;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+}
+
+.hs-areaSubs {
+  list-style: none;
+  background: var(--color-bg);
+}
+
+.hs-areaGroup + .hs-areaGroup {
+  border-top: 1px solid var(--color-border-light);
+}
+
+.hs-areaSubs > li {
+  border-top: 1px solid var(--color-border-light);
+}
+
+.hs-areaGroupHead {
+  display: flex;
+  align-items: stretch;
+}
+
+.hs-areaItem {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 14px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.hs-areaItem:active {
+  background: var(--color-surface-active);
+}
+
+.hs-areaItem input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+.hs-areaSubItem {
+  min-height: 48px;
+  padding-left: 48px;
+}
+
+.hs-areaBox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1.5px solid var(--color-border);
+  background: var(--color-surface);
+  color: transparent;
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.hs-areaItem input:focus-visible + .hs-areaBox {
+  box-shadow: 0 0 0 3px var(--color-primary-glow);
+}
+
+.hs-areaText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.hs-areaName {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.hs-areaGroupName {
+  font-weight: 800;
+}
+
+.hs-areaMeta {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-tertiary);
+}
+
+.hs-areaCount {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hs-areaZero .hs-areaName,
+.hs-areaZero .hs-areaCount {
+  color: var(--color-text-tertiary);
+}
+
+.hs-areaExpand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  margin-left: -8px;
+  color: var(--color-text-tertiary);
+}
+
+.hs-areaExpand svg {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+/* 고른 표시: 빼고 보기 = 어두운 ✕ + 가로줄, 고른 구역만 = 주황 ✓ */
+.hs-areaItemOn .hs-areaBox,
+.hs-areaItemSome .hs-areaBox {
+  background: var(--color-text);
+  border-color: var(--color-text);
+  color: #fff;
+}
+
+.hs-areaListOnly .hs-areaItemOn .hs-areaBox,
+.hs-areaListOnly .hs-areaItemSome .hs-areaBox {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.hs-areaListExclude .hs-areaItemOn .hs-areaName {
+  color: var(--color-text-tertiary);
+  text-decoration: line-through;
+  text-decoration-color: rgba(107, 93, 78, 0.45);
+}
+
+.hs-areaListOnly .hs-areaItemOn .hs-areaName {
+  color: var(--color-primary);
+}
+
+.hs-areaClear {
+  min-height: 44px;
+  margin-right: auto;
+  padding: 0 12px;
+  border-radius: var(--radius);
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.hs-areaClear:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* 카드 메뉴로 거른 뒤 알림 — 비교 바가 있으면 그 위로 */
+.hs-undoToast {
+  gap: 6px;
+  padding: 4px 4px 4px 16px;
+}
+
+.hs-undoText {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.hs-undoBtn {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  color: #FFC48A;
+  font-size: 13.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.hs-undoBtn:active {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.hs-toastLift {
+  bottom: calc(var(--tab-bar-height) + env(safe-area-inset-bottom) + 78px);
+}
+
 /* ---------- 사진 크게 보기 ---------- */
 
 .hs-viewer {
@@ -1853,6 +2269,37 @@
     width: 60px;
     height: 54px;
   }
+
+  .hs-areaItem {
+    gap: 10px;
+    padding: 8px 10px;
+  }
+
+  .hs-areaSubItem {
+    padding-left: 40px;
+  }
+
+  .hs-areaName {
+    font-size: 14px;
+  }
+
+  .hs-areaExpand {
+    width: 40px;
+    margin-left: -6px;
+  }
+}
+
+/* 키가 낮은 화면(가로 폰·키보드가 올라온 상태): 구역 시트는 통째로 스크롤 */
+@media (max-height: 520px) {
+  .hs-areaSheet {
+    overflow-y: auto;
+  }
+
+  .hs-areaSheet > .hs-areaList {
+    flex: none;
+    min-height: 0;
+    overflow: visible;
+  }
 }
 
 /* ---------- 태블릿 이상 (사이드바 있음) ---------- */
@@ -1873,6 +2320,10 @@
     right: 24px;
     bottom: 24px;
   }
+
+  .hs-toastLift {
+    bottom: 92px;
+  }
 }
 
 /* 넓은 화면: 조건을 한 줄로 */
@@ -1892,7 +2343,12 @@
   .hs-filters > div:first-child {
     display: flex;
     align-items: center;
-    gap: 24px;
+    flex-wrap: wrap;
+    gap: 10px 24px;
+  }
+
+  .hs-areaRow {
+    margin-top: 0;
   }
 
   .hs-filters > div:first-child > .hs-rentHead {

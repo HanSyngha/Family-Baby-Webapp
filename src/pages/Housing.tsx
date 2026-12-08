@@ -12,8 +12,12 @@ import {
   type User,
 } from '../api';
 import { useBackClose } from '../hooks/useBackClose';
-import { showToast } from '../components/ui/Toast';
+import { clearToast, showToast } from '../components/ui/Toast';
 import HousingCard, { MemoBox, StarChips, StarIcon } from '../components/housing/HousingCard';
+import {
+  AreaSheet, AreaUndoToast, areaSummary, buildAreaGroups, groupOf, subareaOf, withEul,
+  type AreaMode, type AreaPick, type AreaToastData,
+} from '../components/housing/AreaFilter';
 import type { HousingMapItem } from '../components/housing/HousingMap';
 import {
   fmtBuilt, fmtCommute, fmtKrw, fmtMonthDay, fmtMrt, fmtSgd, fmtSize, fmtUpdatedAt, fmtWalk,
@@ -35,9 +39,13 @@ interface Filters {
   maxRent: number;
   beds: Beds;
   hideStairs: boolean;
+  /** 고른 동네(subarea)를 뺄지(exclude) 그것만 볼지(only). 고른 게 없으면 전체 */
+  areaMode: AreaMode;
+  /** 고른 동네 이름. 자료에 없는 이름은 지우지 않고 무시한다 */
+  subareas: string[];
 }
-const DEFAULT_FILTERS: Filters = { maxRent: 6000, beds: 'all', hideStairs: true };
-const LOOSE_FILTERS: Filters = { maxRent: RENT_MAX, beds: 'all', hideStairs: false };
+const DEFAULT_FILTERS: Filters = { maxRent: 6000, beds: 'all', hideStairs: true, areaMode: 'exclude', subareas: [] };
+const LOOSE_FILTERS: Filters = { maxRent: RENT_MAX, beds: 'all', hideStairs: false, areaMode: 'exclude', subareas: [] };
 const FILTER_KEY = 'housingFilters:v1';
 
 function loadFilters(): Filters {
@@ -49,6 +57,10 @@ function loadFilters(): Filters {
       maxRent: Number.isFinite(maxRent) ? Math.min(RENT_MAX, Math.max(RENT_MIN, Math.round(maxRent / 100) * 100)) : DEFAULT_FILTERS.maxRent,
       beds: raw.beds === '2' || raw.beds === '3+' ? raw.beds : 'all',
       hideStairs: typeof raw.hideStairs === 'boolean' ? raw.hideStairs : DEFAULT_FILTERS.hideStairs,
+      areaMode: raw.areaMode === 'only' ? 'only' : 'exclude',
+      subareas: Array.isArray(raw.subareas)
+        ? [...new Set<string>(raw.subareas.filter((s: unknown) => typeof s === 'string' && s !== ''))]
+        : [],
     };
   } catch {
     return DEFAULT_FILTERS;
@@ -85,6 +97,8 @@ export default function Housing({ user }: Props) {
   const [goneOpen, setGoneOpen] = useState(false);
   const [mapSelected, setMapSelected] = useState<string | null>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
+  const [areaSheetOpen, setAreaSheetOpen] = useState(false);
+  const [areaToast, setAreaToast] = useState<AreaToastData | null>(null);
 
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -148,6 +162,24 @@ export default function Housing({ user }: Props) {
     [listings, picks],
   );
 
+  // ── 구역(동네) ─────────────────────────────────────────────
+  // 묶음별 동네와 건수(지금 순위에 든 매물 수, 다른 조건과 무관)
+  const areaGroups = useMemo(
+    () => buildAreaGroups(listings ?? [], l => rankOf(l) !== null),
+    [listings, rankOf],
+  );
+  const groupSubs = useMemo(
+    () => new Map(areaGroups.map(g => [g.name, g.subs.map(s => s.name)])),
+    [areaGroups],
+  );
+  // 저장된 이름 중 지금 자료에 있는 동네만 쓴다
+  const pickedSubs = useMemo(() => {
+    const known = new Set(areaGroups.flatMap(g => g.subs.map(s => s.name)));
+    return new Set(filters.subareas.filter(s => known.has(s)));
+  }, [areaGroups, filters.subareas]);
+  const areaOn = pickedSubs.size > 0;
+  const areaOnly = filters.areaMode === 'only';
+
   // 즐겨찾기만일 때만 별에 따라 목록이 바뀐다(아니면 별을 눌러도 목록을 다시 거르지 않는다)
   const starPicks = starredOnly ? picks : null;
   const visible = useMemo(() => {
@@ -163,8 +195,51 @@ export default function Housing({ user }: Props) {
       .filter(l => typeof l.rentSgd !== 'number' || l.rentSgd <= filters.maxRent)
       .filter(l => filters.beds === 'all' || (filters.beds === '2' ? l.beds === 2 : (l.beds ?? 0) >= 3))
       .filter(l => !(filters.hideStairs && l.stairs === true))
+      .filter(l => !areaOn || pickedSubs.has(subareaOf(l)) === areaOnly)
       .sort((a, b) => rankOf(a)! - rankOf(b)!);
-  }, [listings, starPicks, filters, rankOf]);
+  }, [listings, starPicks, filters, rankOf, areaOn, areaOnly, pickedSubs]);
+
+  const setAreaMode = useCallback((areaMode: AreaMode) => setFilters(f => ({ ...f, areaMode })), []);
+  const setSubs = useCallback((names: string[], on: boolean) => setFilters(f => {
+    const rest = f.subareas.filter(s => !names.includes(s));
+    return { ...f, subareas: on ? [...rest, ...names] : rest };
+  }), []);
+  const clearAreas = useCallback(() => setFilters(f => ({ ...f, subareas: [] })), []);
+  const closeAreaSheet = useCallback(() => setAreaSheetOpen(false), []);
+  const closeAreaToast = useCallback(() => setAreaToast(null), []);
+
+  // 카드의 지역 메뉴 → 바로 적용 + 되돌리기 알림
+  const areaRef = useRef({ filters, pickedSubs, groupSubs });
+  areaRef.current = { filters, pickedSubs, groupSubs };
+  const pickArea = useCallback((l: HousingListing, how: AreaPick) => {
+    const { filters: prev, pickedSubs: picked, groupSubs: subsOf } = areaRef.current;
+    const sub = subareaOf(l);
+    const group = groupOf(l);
+    const names = how === 'excludeGroup' ? [...new Set([...(subsOf.get(group) ?? []), sub])] : [sub];
+    let areaMode = prev.areaMode;
+    let subareas: string[];
+    if (how === 'only') {
+      areaMode = 'only';
+      subareas = [sub];
+    } else if (prev.areaMode === 'only' && [...picked].some(s => !names.includes(s))) {
+      // '고른 동네만' 보는 중이면 고른 것에서 뺀다
+      subareas = prev.subareas.filter(s => !names.includes(s));
+    } else if (prev.areaMode === 'only') {
+      // 남는 게 없으면 '빼고 보기'로 바꾼다(전체로 돌아가지 않게)
+      areaMode = 'exclude';
+      subareas = names;
+    } else {
+      subareas = [...prev.subareas.filter(s => !names.includes(s)), ...names];
+    }
+    const before = { areaMode: prev.areaMode, subareas: prev.subareas };
+    setFilters(f => ({ ...f, areaMode, subareas }));
+    clearToast();
+    setAreaToast({
+      id: Date.now(),
+      text: how === 'only' ? `${sub}만 보여요` : how === 'excludeGroup' ? `${group} 묶음을 뺐어요` : `${withEul(sub)} 뺐어요`,
+      undo: () => setFilters(f => ({ ...f, ...before })),
+    });
+  }, []);
 
   useEffect(() => { setRenderCount(PAGE); }, [activeKey, filters, starredOnly]);
 
@@ -419,6 +494,20 @@ export default function Housing({ user }: Props) {
                   ))}
                 </div>
               </div>
+              <div className="hs-chipRow hs-areaRow">
+                <span className="hs-filterLabel">구역</span>
+                <button
+                  type="button"
+                  className={`hs-chip hs-areaChip ${areaOn ? 'hs-chipOn' : ''}`}
+                  aria-haspopup="dialog"
+                  aria-label={`구역: ${areaSummary(filters.areaMode, pickedSubs.size)}. 눌러서 고르기`}
+                  disabled={starredOnly}
+                  onClick={() => setAreaSheetOpen(true)}
+                >
+                  {areaSummary(filters.areaMode, pickedSubs.size)}
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6" /></svg>
+                </button>
+              </div>
             </div>
             <div className="hs-chipRow hs-toggleRow">
               <button
@@ -456,10 +545,20 @@ export default function Housing({ user }: Props) {
           {visible.length === 0 && (
             <div className="hs-empty hs-emptyResult">
               <p className="hs-emptyTitle">{starredOnly ? '아직 별 붙인 집이 없어요' : '조건에 맞는 집이 없어요'}</p>
+              {!starredOnly && areaOn && (
+                <p className="hs-emptyDesc">구역 필터가 걸려 있어요 · {areaSummary(filters.areaMode, pickedSubs.size)}</p>
+              )}
               {starredOnly ? (
                 <button type="button" className="hs-emptyBtn" onClick={() => setStarredOnly(false)}>전체 보기</button>
-              ) : !filtersLoose && (
-                <button type="button" className="hs-emptyBtn" onClick={() => setFilters(LOOSE_FILTERS)}>필터 풀기</button>
+              ) : (areaOn || !filtersLoose) && (
+                <div className="hs-emptyBtns">
+                  {areaOn && (
+                    <button type="button" className={`hs-emptyBtn ${!filtersLoose ? 'hs-emptyBtnSub' : ''}`} onClick={clearAreas}>구역 필터 풀기</button>
+                  )}
+                  {!filtersLoose && (
+                    <button type="button" className="hs-emptyBtn" onClick={() => setFilters(f => ({ ...LOOSE_FILTERS, areaMode: f.areaMode }))}>필터 풀기</button>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -482,6 +581,9 @@ export default function Housing({ user }: Props) {
                     onOpenMemo={openMemo}
                     onOpenPhoto={openPhoto}
                     onToggleCompare={toggleCompare}
+                    onPickArea={starredOnly ? undefined : pickArea}
+                    onlyThisSub={areaOnly && pickedSubs.size === 1 && pickedSubs.has(subareaOf(l))}
+                    groupHasMany={(groupSubs.get(groupOf(l))?.length ?? 0) > 1}
                   />
                 ))}
               </div>
@@ -568,6 +670,27 @@ export default function Housing({ user }: Props) {
           startIndex={photoView.index}
           photoV={photoV}
           onClose={() => setPhotoView(null)}
+        />
+      )}
+
+      {areaSheetOpen && data?.available && (
+        <AreaSheet
+          groups={areaGroups}
+          mode={filters.areaMode}
+          picked={pickedSubs}
+          resultCount={visible.length}
+          onMode={setAreaMode}
+          onSet={setSubs}
+          onClear={clearAreas}
+          onClose={closeAreaSheet}
+        />
+      )}
+
+      {areaToast && (
+        <AreaUndoToast
+          toast={areaToast}
+          lifted={compareIds.length > 0 && !compareOpen}
+          onDone={closeAreaToast}
         />
       )}
     </div>
