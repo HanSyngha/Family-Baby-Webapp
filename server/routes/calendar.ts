@@ -26,6 +26,14 @@ function parseAdminParticipantIds(raw: unknown): { ids: number[] } | { invalid: 
   return { ids };
 }
 
+type EventTag = 'google' | null;
+
+function validateEventTag(raw: unknown): { ok: true; value: EventTag } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: null };
+  if (raw === 'google') return { ok: true, value: 'google' };
+  return { ok: false, error: "tag must be 'google' or null" };
+}
+
 interface EventRow {
   id: number;
   creatorId: number;
@@ -35,6 +43,7 @@ interface EventRow {
   endAt: string;
   allDay: number;
   color: string;
+  tag: EventTag;
   location: string;
   isPrivate: number;
   createdAt: string;
@@ -67,6 +76,7 @@ function enrichEvent(event: EventRow) {
 
   return {
     ...event,
+    tag: event.tag ?? null,
     allDay: !!event.allDay,
     isPrivate: !!event.isPrivate,
     participants,
@@ -138,6 +148,7 @@ export function registerCalendarRoutes(app: FastifyInstance) {
       for (const inst of instances) {
         results.push({
           ...inst,
+          tag: inst.tag ?? null,
           participants,
           reminders,
           recurrence: {
@@ -178,10 +189,15 @@ export function registerCalendarRoutes(app: FastifyInstance) {
   app.post('/api/calendar/events', { preHandler: authenticate }, async (request, reply) => {
     const userId = (request as any).user.userId;
     const body = request.body as any;
-    const { title, description, startAt, endAt, allDay, color, location, isPrivate, participantIds, recurrence, reminders } = body;
+    const { title, description, startAt, endAt, allDay, color, tag, location, isPrivate, participantIds, recurrence, reminders } = body;
 
     if (!title || !startAt || !endAt) {
       return reply.code(400).send({ error: 'title, startAt, endAt required' });
+    }
+
+    const parsedTag = validateEventTag(tag);
+    if (!parsedTag.ok) {
+      return reply.code(400).send({ error: parsedTag.error });
     }
 
     if (recurrence) {
@@ -195,10 +211,11 @@ export function registerCalendarRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: '관리자만 참여자로 지정할 수 있어요' });
     }
 
+    const resolvedColor = color || (parsedTag.value === 'google' ? '#1A73E8' : '#007AFF');
     const result = db.prepare(`
-      INSERT INTO calendar_events (creatorId, title, description, startAt, endAt, allDay, color, location, isPrivate)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(userId, title, description || '', startAt, endAt, allDay ? 1 : 0, color || '#007AFF', location || '', isPrivate ? 1 : 0);
+      INSERT INTO calendar_events (creatorId, title, description, startAt, endAt, allDay, color, tag, location, isPrivate)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(userId, title, description || '', startAt, endAt, allDay ? 1 : 0, resolvedColor, parsedTag.value, location || '', isPrivate ? 1 : 0);
 
     const eventId = result.lastInsertRowid as number;
 
@@ -276,6 +293,13 @@ export function registerCalendarRoutes(app: FastifyInstance) {
       return reply.code(403).send({ error: 'Private event' });
     }
 
+    let validatedTag: EventTag | undefined;
+    if (body.tag !== undefined) {
+      const parsedTag = validateEventTag(body.tag);
+      if (!parsedTag.ok) return reply.code(400).send({ error: parsedTag.error });
+      validatedTag = parsedTag.value;
+    }
+
     if (body.recurrence !== undefined && body.recurrence !== null) {
       const recError = validateRecurrenceInput(body.recurrence);
       if (recError) return reply.code(400).send({ error: recError });
@@ -297,6 +321,7 @@ export function registerCalendarRoutes(app: FastifyInstance) {
     for (const [key, col] of [['title', 'title'], ['description', 'description'], ['startAt', 'startAt'], ['endAt', 'endAt'], ['color', 'color'], ['location', 'location']] as const) {
       if (body[key] !== undefined) { fields.push(`${col} = ?`); values.push(body[key]); }
     }
+    if (validatedTag !== undefined) { fields.push('tag = ?'); values.push(validatedTag); }
     if (body.allDay !== undefined) { fields.push('allDay = ?'); values.push(body.allDay ? 1 : 0); }
     if (body.isPrivate !== undefined) { fields.push('isPrivate = ?'); values.push(body.isPrivate ? 1 : 0); }
 
@@ -371,7 +396,7 @@ export function registerCalendarRoutes(app: FastifyInstance) {
     const userId = (request as any).user.userId;
     const eventId = Number(id);
     const eventBefore = db.prepare(
-      'SELECT id, title, startAt, endAt, allDay, location, isPrivate, creatorId FROM calendar_events WHERE id = ?'
+      'SELECT id, title, startAt, endAt, allDay, location, isPrivate, creatorId, tag FROM calendar_events WHERE id = ?'
     ).get(eventId) as {
       id: number;
       title: string;
@@ -381,6 +406,7 @@ export function registerCalendarRoutes(app: FastifyInstance) {
       location: string;
       isPrivate: number;
       creatorId: number;
+      tag: EventTag;
     } | undefined;
     if (!eventBefore) return reply.code(404).send({ error: 'Event not found' });
     // 비공개 이벤트: 생성자만 삭제

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, type User, type HomeSummary } from '../api';
 import styles from './Home.module.css';
 import Icon from '../components/ui/Icon';
+import GoogleMark from '../components/ui/GoogleMark';
 import BackupProgress from '../components/home/BackupProgress';
 import { summarizeStory } from '../lib/storyFormat';
 
@@ -358,7 +359,12 @@ export default function Home({ user }: Props) {
           <div className={styles.eventList}>
             {todayEvents.map((evt, i) => (
               <div key={`today-${i}`} className={styles.eventItem}>
-                <div className={styles.eventDot} style={{ background: evt.color || 'var(--color-primary)' }} />
+                <span className={styles.eventMarker}>
+                  {evt.tag === 'google'
+                    ? <GoogleMark size={14} label="구글 일정" />
+                    : <span className={styles.eventDot} style={{ background: evt.color || 'var(--color-primary)' }} />
+                  }
+                </span>
                 <div className={styles.eventTitle}>{evt.title}</div>
                 <div className={styles.eventTime}>{formatEventTime(evt.startAt, evt.allDay)}</div>
               </div>
@@ -378,7 +384,12 @@ export default function Home({ user }: Props) {
           <div className={styles.eventList}>
             {upcomingEvents.slice(0, 5).map((evt, i) => (
               <div key={`upcoming-${i}`} className={styles.eventItem}>
-                <div className={styles.eventDot} style={{ background: evt.color || 'var(--color-primary)' }} />
+                <span className={styles.eventMarker}>
+                  {evt.tag === 'google'
+                    ? <GoogleMark size={14} label="구글 일정" />
+                    : <span className={styles.eventDot} style={{ background: evt.color || 'var(--color-primary)' }} />
+                  }
+                </span>
                 <div className={styles.eventTitle}>{evt.title}</div>
                 <div className={styles.eventDate}>{formatEventDate(evt.startAt)}</div>
               </div>

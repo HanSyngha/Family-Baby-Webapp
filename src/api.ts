@@ -415,6 +415,8 @@ export interface GalleryEvent {
 }
 export type GalleryEventInput = { startDate: string; endDate: string; title: string; color: string };
 
+export type CalendarEventTag = 'google' | null;
+
 export interface CalendarEvent {
   id: number;
   creatorId: number;
@@ -424,6 +426,7 @@ export interface CalendarEvent {
   endAt: string;
   allDay: boolean;
   color: string;
+  tag?: CalendarEventTag;
   location: string;
   isPrivate: boolean;
   createdAt: string;
@@ -665,8 +668,8 @@ export interface BabySummary {
 export interface HomeSummary {
   family: { name: string; birthDate: string | null; type: string; role?: string; profileImage: string | null }[];
   upcomingBirthdays: { name: string; monthDay: string; daysUntil: number; turningAge: number; type: string }[];
-  todayEvents: { id: number; title: string; startAt: string; endAt: string; allDay: boolean; color: string }[];
-  upcomingEvents: { id: number; title: string; startAt: string; endAt: string; allDay: boolean; color: string }[];
+  todayEvents: { id: number; title: string; startAt: string; endAt: string; allDay: boolean; color: string; tag?: CalendarEventTag }[];
+  upcomingEvents: { id: number; title: string; startAt: string; endAt: string; allDay: boolean; color: string; tag?: CalendarEventTag }[];
   babySummaries: {
     babyId: number;
     babyName: string;

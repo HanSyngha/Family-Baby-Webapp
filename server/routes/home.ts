@@ -63,16 +63,16 @@ export function registerHomeRoutes(app: FastifyInstance) {
     const todayEndDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
 
     const todayEvents = (db.prepare(`
-      SELECT e.id, e.title, e.startAt, e.endAt, e.allDay, e.color
+      SELECT e.id, e.title, e.startAt, e.endAt, e.allDay, e.color, e.tag
       FROM calendar_events e
       WHERE e.id NOT IN (SELECT eventId FROM calendar_recurrence)
       AND e.startAt <= ? AND e.endAt >= ?
       AND (e.isPrivate = 0 OR e.creatorId = ? OR EXISTS(SELECT 1 FROM calendar_participants cp WHERE cp.eventId = e.id AND cp.userId = ?))
-    `).all(todayEnd, todayStart, userId, userId) as any[]).map(e => ({ ...e, allDay: !!e.allDay }));
+    `).all(todayEnd, todayStart, userId, userId) as any[]).map(e => ({ ...e, allDay: !!e.allDay, tag: e.tag ?? null }));
 
     // All recurring events (calendar.ts와 동일한 expandRecurrence로 판정)
     const recurringAll = db.prepare(`
-      SELECT e.id, e.creatorId, e.title, e.startAt, e.endAt, e.allDay, e.color, e.isPrivate,
+      SELECT e.id, e.creatorId, e.title, e.startAt, e.endAt, e.allDay, e.color, e.tag, e.isPrivate,
         cr.type as recType, cr.interval as recInterval, cr.daysOfWeek, cr.dayOfMonth, cr.monthOfYear, cr.endDate, cr.count
       FROM calendar_events e
       JOIN calendar_recurrence cr ON cr.eventId = e.id
@@ -90,7 +90,7 @@ export function registerHomeRoutes(app: FastifyInstance) {
         count: evt.count,
       }, todayStartDate, todayEndDate);
       for (const inst of instances) {
-        todayEvents.push({ id: evt.id, title: evt.title, startAt: inst.startAt, endAt: inst.endAt, allDay: inst.allDay, color: evt.color });
+        todayEvents.push({ id: evt.id, title: evt.title, startAt: inst.startAt, endAt: inst.endAt, allDay: inst.allDay, color: evt.color, tag: evt.tag ?? null });
       }
     }
     todayEvents.sort((a: any, b: any) => {
@@ -101,14 +101,14 @@ export function registerHomeRoutes(app: FastifyInstance) {
 
     // Upcoming events (next 5 after today, including recurring)
     const upcomingNonRec = (db.prepare(`
-      SELECT e.id, e.title, e.startAt, e.endAt, e.allDay, e.color
+      SELECT e.id, e.title, e.startAt, e.endAt, e.allDay, e.color, e.tag
       FROM calendar_events e
       WHERE e.id NOT IN (SELECT eventId FROM calendar_recurrence)
       AND e.startAt > ?
       AND (e.isPrivate = 0 OR e.creatorId = ? OR EXISTS(SELECT 1 FROM calendar_participants cp WHERE cp.eventId = e.id AND cp.userId = ?))
       ORDER BY e.startAt ASC
       LIMIT 10
-    `).all(todayEnd, userId, userId) as any[]).map(e => ({ ...e, allDay: !!e.allDay }));
+    `).all(todayEnd, userId, userId) as any[]).map(e => ({ ...e, allDay: !!e.allDay, tag: e.tag ?? null }));
 
     // Expand recurring events for next 90 days (calendar.ts와 동일 규칙)
     const upcomingEvents: any[] = [...upcomingNonRec];
@@ -133,6 +133,7 @@ export function registerHomeRoutes(app: FastifyInstance) {
             endAt: inst.endAt,
             allDay: inst.allDay,
             color: evt.color,
+            tag: evt.tag ?? null,
           });
         }
       }

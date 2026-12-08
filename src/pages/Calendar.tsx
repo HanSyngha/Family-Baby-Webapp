@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, type User, type CalendarEvent } from '../api';
+import { api, type User, type CalendarEvent, type CalendarEventTag } from '../api';
 import { useBackClose } from '../hooks/useBackClose';
+import GoogleMark from '../components/ui/GoogleMark';
 import styles from './Calendar.module.css';
 
 interface Props {
@@ -11,6 +12,8 @@ interface Props {
 }
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+const GOOGLE_EVENT_COLOR = '#1A73E8';
 
 const EVENT_COLORS = [
   'var(--color-primary)', // Peanut Primary
@@ -292,6 +295,7 @@ interface EventFormData {
   allDay: boolean;
   point: boolean;
   color: string;
+  tag: CalendarEventTag;
   location: string;
   isPrivate: boolean;
   participantIds: number[];
@@ -319,6 +323,7 @@ function makeDefaultForm(selectedDate?: string): EventFormData {
     allDay: false,
     point: false,
     color: EVENT_COLORS[0],
+    tag: null,
     location: '',
     isPrivate: false,
     participantIds: [],
@@ -330,6 +335,7 @@ function makeDefaultForm(selectedDate?: string): EventFormData {
 function eventToForm(ev: CalendarEvent): EventFormData {
   const start = parseDateTime(ev.startAt);
   const end = parseDateTime(ev.endAt);
+  const isGoogle = ev.tag === 'google';
   return {
     title: ev.title,
     description: ev.description || '',
@@ -339,7 +345,8 @@ function eventToForm(ev: CalendarEvent): EventFormData {
     endTime: toLocalTimeStr(end),
     allDay: ev.allDay,
     point: !ev.allDay && start.getTime() === end.getTime(),
-    color: ev.color || EVENT_COLORS[0],
+    color: isGoogle ? GOOGLE_EVENT_COLOR : (ev.color || EVENT_COLORS[0]),
+    tag: isGoogle ? 'google' : null,
     location: ev.location || '',
     isPrivate: ev.isPrivate,
     participantIds: ev.participants.map(p => p.userId),
@@ -680,6 +687,16 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
     });
   }, []);
 
+  const selectGoogleColor = useCallback(() => {
+    setSaveError(null);
+    setForm(prev => ({ ...prev, tag: 'google', color: GOOGLE_EVENT_COLOR }));
+  }, []);
+
+  const selectRegularColor = useCallback((color: string) => {
+    setSaveError(null);
+    setForm(prev => ({ ...prev, tag: null, color }));
+  }, []);
+
   const toggleReminder = useCallback((val: number) => {
     setSaveError(null);
     setForm(prev => ({
@@ -728,6 +745,7 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
         endAt,
         allDay: form.allDay,
         color: form.color,
+        tag: form.tag,
         location: form.location.trim(),
         isPrivate: form.isPrivate,
         participantIds: form.participantIds,
@@ -946,14 +964,17 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
                     {week.visibleBars.length > 0 && (
                       <div className={styles.weekBars}>
                         {week.visibleBars.map((bar) => {
-                          const bgColor = bar.event.color || EVENT_COLORS[0];
+                          const isGoogle = bar.event.tag === 'google';
+                          const bgColor = isGoogle ? GOOGLE_EVENT_COLOR : (bar.event.color || EVENT_COLORS[0]);
                           const textColor = getContrastTextColor(bgColor);
+                          const showGoogleMark = isGoogle && !bar.continuesLeft;
                           const showStartTime = density.showTime && !bar.event.allDay && !bar.continuesLeft && !!bar.startTimeLabel;
                           return (
                             <div
                               key={bar.key}
                               className={[
                                 styles.eventBar,
+                                showGoogleMark && styles.eventBarWithMark,
                                 bar.continuesLeft && styles.eventBarContLeft,
                                 bar.continuesRight && styles.eventBarContRight,
                                 bar.isOtherMonthOnly && styles.eventBarOther,
@@ -965,6 +986,9 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
                                 color: textColor,
                               }}
                             >
+                              {showGoogleMark && (
+                                <GoogleMark size={12} withBg className={styles.eventBarGoogleMark} />
+                              )}
                               {showStartTime && (
                                 <span className={styles.eventBarTime}>{bar.startTimeLabel}</span>
                               )}
@@ -1027,16 +1051,25 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
               )
             ) : (
               <div className={styles.eventList}>
-                {selectedEvents.map((ev, i) => (
+                {selectedEvents.map((ev, i) => {
+                  const isGoogle = ev.tag === 'google';
+                  const evColor = isGoogle ? GOOGLE_EVENT_COLOR : (ev.color || EVENT_COLORS[0]);
+                  return (
                   <div
                     key={`${ev.id}-${ev.instanceDate || ev.startAt}-${i}`}
                     className={styles.eventCard}
                     style={{ animationDelay: `${i * 0.04}s` }}
                     onClick={() => openViewModal(ev)}
                   >
-                    <div className={styles.eventColorBar} style={{ background: ev.color || EVENT_COLORS[0] }} />
+                    <div className={styles.eventColorBar} style={{ background: evColor }} />
                     <div className={styles.eventCardContent}>
                       <div className={styles.eventTitle}>
+                        {isGoogle && (
+                          <span className={styles.googleBadge}>
+                            <GoogleMark size={12} className={styles.googleBadgeMark} />
+                            <span>구글</span>
+                          </span>
+                        )}
                         <span className={styles.eventTitleText}>{ev.title}</span>
                         {ev.isPrivate && (
                           <span className={styles.eventPrivate} aria-label="비공개">
@@ -1086,7 +1119,8 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1112,9 +1146,20 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
             </div>
             <div className={styles.modalBody}>
               <div className={styles.detailSection}>
-                <div className={styles.detailTitle}>{viewingEvent.title}</div>
+                <div className={styles.detailTitle}>
+                  {viewingEvent.tag === 'google' && (
+                    <span className={`${styles.googleBadge} ${styles.detailGoogleBadge}`}>
+                      <GoogleMark size={14} className={styles.googleBadgeMark} />
+                      <span>구글</span>
+                    </span>
+                  )}
+                  <span>{viewingEvent.title}</span>
+                </div>
                 <div className={styles.detailMeta}>
-                  <span className={styles.detailColorDot} style={{ background: viewingEvent.color || EVENT_COLORS[0] }} />
+                  <span
+                    className={styles.detailColorDot}
+                    style={{ background: viewingEvent.tag === 'google' ? GOOGLE_EVENT_COLOR : (viewingEvent.color || EVENT_COLORS[0]) }}
+                  />
                   {viewingEvent.creatorName && <span>{viewingEvent.creatorName}</span>}
                 </div>
               </div>
@@ -1426,18 +1471,33 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
                   색상
                 </div>
                 <div className={styles.colorPicker}>
-                  {EVENT_COLORS.map(c => (
-                    <button
-                      type="button"
-                      key={c}
-                      className={`${styles.colorOption} ${form.color === c ? styles.colorOptionSelected : ''}`}
-                      onClick={() => updateForm('color', c)}
-                      aria-label={`색상 ${c}`}
-                      aria-pressed={form.color === c}
-                    >
-                      <span className={styles.colorSwatch} style={{ background: c }} />
-                    </button>
-                  ))}
+                  <button
+                    type="button"
+                    className={`${styles.googleColorOption} ${form.tag === 'google' ? styles.colorOptionSelected : ''}`}
+                    onClick={selectGoogleColor}
+                    aria-label="구글 일정"
+                    aria-pressed={form.tag === 'google'}
+                  >
+                    <span className={`${styles.colorSwatch} ${styles.googleColorSwatch}`}>
+                      <GoogleMark size={16} />
+                    </span>
+                    <span className={styles.googleColorLabel}>구글</span>
+                  </button>
+                  {EVENT_COLORS.map(c => {
+                    const selected = form.tag !== 'google' && form.color === c;
+                    return (
+                      <button
+                        type="button"
+                        key={c}
+                        className={`${styles.colorOption} ${selected ? styles.colorOptionSelected : ''}`}
+                        onClick={() => selectRegularColor(c)}
+                        aria-label={`색상 ${c}`}
+                        aria-pressed={selected}
+                      >
+                        <span className={styles.colorSwatch} style={{ background: c }} />
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

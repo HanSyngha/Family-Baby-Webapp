@@ -508,6 +508,9 @@ try { db.exec('ALTER TABLE sleeps ADD COLUMN isAutoSleep INTEGER DEFAULT 0'); } 
 try { db.exec('ALTER TABLE comments ADD COLUMN parentId INTEGER REFERENCES comments(id) ON DELETE CASCADE'); } catch {}
 try { db.exec('ALTER TABLE comments ADD COLUMN editedAt TEXT'); } catch {}
 
+// 마이그레이션: calendar_events에 tag 컬럼 추가 ('google' | NULL — 구글 일정 구분용)
+try { db.exec('ALTER TABLE calendar_events ADD COLUMN tag TEXT DEFAULT NULL'); } catch {}
+
 // ============================================================
 // 기기 세션 (영속 로그인 + 네이티브 백그라운드 백업용 refresh token)
 // 비파괴. refresh token 평문은 저장하지 않고 SHA-256 해시(tokenHash)만 보관.

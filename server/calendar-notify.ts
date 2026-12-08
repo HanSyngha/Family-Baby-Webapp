@@ -31,6 +31,7 @@ export interface CalendarEventBase {
   endAt: string;
   allDay: number | boolean;
   color?: string;
+  tag?: string | null;
   location?: string;
   isPrivate: number | boolean;
   createdAt?: string;
@@ -338,6 +339,7 @@ export interface CalendarChangeNotifyParams {
     allDay: number | boolean;
     location?: string | null;
     isPrivate: number | boolean;
+    tag?: string | null;
   };
   participantIds: number[];
   changes?: string[];
@@ -355,21 +357,23 @@ export async function notifyCalendarEventChange(params: CalendarChangeNotifyPara
   const dateStr = event.startAt.trim().slice(0, 10);
   const when = formatEventDateTimeShort(event.startAt, event.allDay);
 
+  const googlePrefix = event.tag === 'google' ? '[구글] ' : '';
+
   let title: string;
   let body: string;
   let url: string;
 
   if (action === 'create') {
-    title = `${actorName}님이 일정 추가`;
+    title = `${googlePrefix}${actorName}님이 일정 추가`;
     body = `"${event.title}" ${when}`;
     url = `/schedule?date=${dateStr}&event=${event.id}`;
   } else if (action === 'update') {
-    title = `${actorName}님이 일정 수정`;
+    title = `${googlePrefix}${actorName}님이 일정 수정`;
     const changeSuffix = changes && changes.length > 0 ? ` (${changes.join('·')} 변경)` : '';
     body = `"${event.title}" ${when}${changeSuffix}`;
     url = `/schedule?date=${dateStr}&event=${event.id}`;
   } else {
-    title = `${actorName}님이 일정 삭제`;
+    title = `${googlePrefix}${actorName}님이 일정 삭제`;
     body = `"${event.title}" ${when}`;
     url = `/schedule?date=${dateStr}`;
   }
@@ -427,7 +431,7 @@ export async function checkDueReminders(
   pushFn: PushSender = sendPushToUser,
 ): Promise<{ sentReminders: number; sentPushes: number }> {
   const eventRows = db.prepare(`
-    SELECT DISTINCT e.id, e.creatorId, e.title, e.startAt, e.endAt, e.allDay, e.location, e.isPrivate,
+    SELECT DISTINCT e.id, e.creatorId, e.title, e.startAt, e.endAt, e.allDay, e.location, e.isPrivate, e.tag,
       cr.type AS recType, cr.interval AS recInterval, cr.daysOfWeek, cr.dayOfMonth, cr.monthOfYear, cr.endDate, cr.count
     FROM calendar_events e
     JOIN calendar_reminders rem ON rem.eventId = e.id
@@ -521,7 +525,8 @@ export async function checkDueReminders(
         if (logged.changes === 0) continue; // 이미 발송된 회차·시각
 
         const label = formatMinutesBeforeLabel(minutesBefore);
-        const title = `일정 알림 (${label})`;
+        const googlePrefix = ev.tag === 'google' ? '[구글] ' : '';
+        const title = `${googlePrefix}일정 알림 (${label})`;
         const when = formatEventDateTimeShort(occ.startAt, ev.allDay);
         const loc = ev.location ? ` · ${ev.location}` : '';
         const body = `"${ev.title}" ${when}${loc}`;
@@ -559,6 +564,7 @@ interface DigestEventItem {
   startAt: string;
   allDay: boolean;
   location: string;
+  tag?: string | null;
 }
 
 function collectEventsForDate(targetDate: Date): {
@@ -572,14 +578,14 @@ function collectEventsForDate(targetDate: Date): {
   const endStr = formatDateTime(rangeEnd);
 
   const nonRecurring = db.prepare(`
-    SELECT e.id, e.creatorId, e.title, e.startAt, e.endAt, e.allDay, e.location, e.isPrivate
+    SELECT e.id, e.creatorId, e.title, e.startAt, e.endAt, e.allDay, e.location, e.isPrivate, e.tag
     FROM calendar_events e
     WHERE e.id NOT IN (SELECT eventId FROM calendar_recurrence)
       AND e.startAt <= ? AND e.endAt >= ?
   `).all(endStr, startStr) as CalendarEventBase[];
 
   const recurring = db.prepare(`
-    SELECT e.id, e.creatorId, e.title, e.startAt, e.endAt, e.allDay, e.location, e.isPrivate,
+    SELECT e.id, e.creatorId, e.title, e.startAt, e.endAt, e.allDay, e.location, e.isPrivate, e.tag,
       cr.type AS recType, cr.interval AS recInterval, cr.daysOfWeek, cr.dayOfMonth, cr.monthOfYear, cr.endDate, cr.count
     FROM calendar_events e
     JOIN calendar_recurrence cr ON cr.eventId = e.id
@@ -605,6 +611,7 @@ function collectEventsForDate(targetDate: Date): {
         startAt: ev.startAt,
         allDay: !!ev.allDay,
         location: ev.location || '',
+        tag: ev.tag ?? null,
       },
     });
   }
@@ -628,6 +635,7 @@ function collectEventsForDate(targetDate: Date): {
           startAt: inst.startAt,
           allDay: inst.allDay,
           location: ev.location || '',
+          tag: ev.tag ?? null,
         },
       });
     }
@@ -645,7 +653,8 @@ function collectEventsForDate(targetDate: Date): {
 
 function formatDigestLine(item: DigestEventItem): string {
   const timeLabel = item.allDay ? '종일' : (item.startAt.trim().split(/[ T]/)[1] || '').slice(0, 5);
-  return timeLabel ? `· ${timeLabel} ${item.title}` : `· ${item.title}`;
+  const itemTitle = item.tag === 'google' ? `[구글] ${item.title}` : item.title;
+  return timeLabel ? `· ${timeLabel} ${itemTitle}` : `· ${itemTitle}`;
 }
 
 export async function checkDailyDigests(

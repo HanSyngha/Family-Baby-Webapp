@@ -431,6 +431,15 @@
   box-shadow: var(--shadow-sm);
 }
 
+.eventMarker {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .eventDot {
   width: 8px;
   height: 8px;
@@ -440,6 +449,7 @@
 
 .eventTitle {
   flex: 1;
+  min-width: 0;
   font-size: 14px;
   font-weight: 500;
   color: var(--color-text);
@@ -554,6 +564,7 @@
 @media (max-width: 320px) {
   .pageTitle { font-size: 18px; }
   .card { margin: 8px 12px 0; padding: 12px; }
+  .eventItem { gap: 8px; padding: 10px; }
   .babyStatValue { font-size: 18px; }
   .birthdayItem { padding: 6px 8px; }
   .quickFeeding { margin: 8px 12px 0; }
