@@ -2079,6 +2079,17 @@ export default function MediaViewer({
     setProgress({ current: v.currentTime, duration: v.duration });
   }, []);
 
+  // 영상을 처음부터 다시 재생 (멈춰 있었으면 재생까지)
+  const handleRestart = useCallback(() => {
+    const v = activeVideoRef.current;
+    if (!v) return;
+    lastManualBackSeekRef.current = Date.now();
+    v.currentTime = 0;
+    setProgress(p => ({ ...p, current: 0 }));
+    setPaused(false);
+    v.play().catch(() => {});
+  }, []);
+
   // 시간·장소 편집 (기존 Lightbox 기능 유지)
   const canEdit = !!activeItem && (activeItem.uploaderId === user.id || isMaster);
   const isPrivate = activeItem?.visibility === 'private';
@@ -2473,6 +2484,15 @@ export default function MediaViewer({
                   ) : (
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h4v14H7zM13 5h4v14h-4z" /></svg>
                   )}
+                </button>
+                <button
+                  type="button"
+                  className={styles.videoCtrlBtn}
+                  onClick={handleRestart}
+                  aria-label="처음부터 재생"
+                  title="처음부터 재생"
+                >
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2.4v14H6z" /><path d="M19.5 5v14L9.5 12z" /></svg>
                 </button>
                 <button
                   type="button"
