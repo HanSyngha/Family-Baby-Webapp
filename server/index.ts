@@ -23,6 +23,7 @@ import { registerAppRoutes } from './routes/app.js';
 import { registerBackupRoutes } from './routes/backup.js';
 import { registerImmigrationRoutes } from './routes/immigration.js';
 import { registerLedgerRoutes } from './routes/ledger.js';
+import { registerHousingRoutes } from './routes/housing.js';
 import { registerMediaNoteRoutes } from './routes/media-notes.js';
 import { registerMediaPlaceRoutes } from './routes/media-places.js';
 import { startHealthCheck } from './llm-health.js';
@@ -79,6 +80,7 @@ registerAppRoutes(app);
 registerBackupRoutes(app);
 registerImmigrationRoutes(app);
 registerLedgerRoutes(app);
+registerHousingRoutes(app);
 registerMediaNoteRoutes(app);
 registerMediaPlaceRoutes(app);
 

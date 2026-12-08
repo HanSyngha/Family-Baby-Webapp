@@ -130,6 +130,11 @@
   color: #1F6E4A;
 }
 
+.toneHousing {
+  background: rgba(47, 111, 208, 0.1);
+  color: var(--color-info);
+}
+
 .toneParenting {
   background: var(--color-primary-bg);
   color: var(--color-primary);

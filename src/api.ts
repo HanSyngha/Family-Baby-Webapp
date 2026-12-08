@@ -1338,6 +1338,16 @@ export const api = {
   deleteLedgerEntry: (id: number) =>
     request<{ ok: boolean }>(`/ledger/entries/${id}`, { method: 'DELETE' }),
 
+  // 집 구하기 (승하·하람 전용 — 다른 계정은 404)
+  getHousing: () => request<HousingData>('/housing/listings'),
+  setHousingStar: (id: string, on: boolean) =>
+    request<{ pick: HousingPick | null }>(`/housing/listings/${encodeURIComponent(id)}/star`, { method: 'PUT', body: JSON.stringify({ on }) }),
+  setHousingMemo: (id: string, text: string) =>
+    request<{ pick: HousingPick | null }>(`/housing/listings/${encodeURIComponent(id)}/memo`, { method: 'PUT', body: JSON.stringify({ text }) }),
+  // v = 자료의 updatedAt. 사진을 갈아 끼우면 주소가 바뀌어 1년 캐시를 새로 받는다.
+  housingPhotoUrl: (file: string, v: string | null) =>
+    `${BASE}/housing/photos/${encodeURIComponent(file)}${v ? `?v=${encodeURIComponent(v)}` : ''}`,
+
   // Media URLs
   // w: 640 | 1280 → 서버가 원본에서 파생본을 만들어 캐시해 돌려준다. 생략하면 기존 300px.
   thumbUrl: (id: number, v?: string, w?: 640 | 1280 | 2048) => {
@@ -1522,4 +1532,87 @@ export interface LedgerEntryInput {
   source?: string;
   original?: string | null;
   memo?: string;
+}
+
+// ============================================================
+// 집 구하기 (승하·하람 전용) — 자료 형식은 서버 housing/listings.json 그대로
+// ============================================================
+
+export interface HousingPlace {
+  name: string;
+  walkMin: number | null;
+  transitMin: number | null;
+}
+
+export interface HousingListing {
+  id: string;
+  name: string;
+  area: string;
+  address: string;
+  rank: Record<string, number | undefined>;
+  rentSgd: number;
+  negotiable?: boolean;
+  priceNote?: string | null;
+  sizeSqft?: number | null;
+  sizeM2?: number | null;
+  beds?: number | null;
+  baths?: number | null;
+  mrt?: string | null;
+  walkMin?: number | null;
+  commuteMin?: number | null;
+  commuteMeasured?: boolean;
+  built?: number | string | null;
+  lease?: string | null;
+  life?: {
+    restaurants?: number | null;
+    cafes?: number | null;
+    shops?: number | null;
+    nearbyWord?: string | null;
+    hawker?: HousingPlace | null;
+    mall?: HousingPlace | null;
+    clinic?: HousingPlace | null;
+  } | null;
+  babyBedRoom?: string | null;
+  stairs?: boolean | null;
+  pool?: boolean | null;
+  gym?: boolean | null;
+  churchBus?: { stop: string; walkMin: number | null } | null;
+  onMarketDays?: number | null;
+  priceChangeSgd?: number | null;
+  url?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  tags?: string[];
+  oneLine?: string | null;
+  photos?: { file: string; floorPlan: boolean }[];
+}
+
+export interface HousingRanking {
+  key: string;
+  title: string;
+  desc: string;
+}
+
+export interface HousingPick {
+  stars: { userId: number; name: string }[];
+  memo: { text: string; updatedByName: string; updatedAt: string } | null;
+}
+
+export interface HousingGone {
+  id: string;
+  name: string | null;
+  area: string | null;
+  rentSgd: number | null;
+  url: string | null;
+  lastSeenAt: string | null;
+}
+
+export interface HousingData {
+  available: boolean;
+  updatedAt: string | null;
+  fxKrwPerSgd?: number | null;
+  rankings: HousingRanking[];
+  listings: HousingListing[];
+  picks: Record<string, HousingPick>;
+  gone: HousingGone[];
 }

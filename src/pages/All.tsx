@@ -10,6 +10,7 @@ interface Props {
 function toneClassFor(path: string): string {
   if (path === '/immigration') return styles.toneImmigration;
   if (path === '/ledger') return styles.toneLedger;
+  if (path === '/housing') return styles.toneHousing;
   if (path === '/parenting') return styles.toneParenting;
   if (path === '/life') return styles.toneLife;
   return styles.toneDefault;

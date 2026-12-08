@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { reconcilePeanutReferences } from './peanut-sync.js';
 import { ADMIN_USER_IDS } from './admins.js';
+import { HOUSING_SCHEMA } from './housing.js';
 
 const DATA_DIR = path.resolve('data');
 const DB_PATH = path.join(DATA_DIR, 'peanut-family.db');
@@ -944,6 +945,13 @@ try {
     );
   `);
 } catch (e) { console.error('[DB] media_places schema error:', e); }
+
+// ============================================================
+// 집 구하기 (관리자 2명 전용) — 별·공용 메모·나간 매물 기억. 매물 자료 자체는 파일(data/housing/).
+// ============================================================
+try {
+  db.exec(HOUSING_SCHEMA);
+} catch (e) { console.error('[DB] housing schema error:', e); }
 
 // 기존 파일들의 해시를 채워넣기 (quick hash: head+tail+size)
 import crypto from 'crypto';
