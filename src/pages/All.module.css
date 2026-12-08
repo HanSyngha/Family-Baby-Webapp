@@ -135,6 +135,11 @@
   color: var(--color-info);
 }
 
+.toneDocs {
+  background: rgba(92, 64, 140, 0.1);
+  color: #5C408C;
+}
+
 .toneParenting {
   background: var(--color-primary-bg);
   color: var(--color-primary);

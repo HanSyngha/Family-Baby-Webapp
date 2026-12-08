@@ -20,6 +20,8 @@ const Immigration = lazy(() => import('../../pages/Immigration'));
 const Ledger = lazy(() => import('../../pages/Ledger'));
 // 집 구하기는 승하·하람만 쓰므로 별도 청크 — 지도(Leaflet)는 그 안에서 또 따로 받는다.
 const Housing = lazy(() => import('../../pages/Housing'));
+// 문서는 승하·하람만 쓰므로 별도 청크 — PDF 보기(pdf.js)는 그 안에서 또 따로 받는다.
+const Docs = lazy(() => import('../../pages/Docs'));
 
 interface Props {
   user: User;
@@ -40,6 +42,7 @@ export interface NavItem {
   immigrationOnly?: boolean;
   ledgerOnly?: boolean;
   housingOnly?: boolean;
+  docsOnly?: boolean;
   archived?: boolean;
 }
 
@@ -47,6 +50,7 @@ export interface NavItem {
 // immigrationOnly: 승하·하람만 (서버 /api/immigration/summary가 200일 때만 보인다).
 // ledgerOnly: 승하(id=1)만 (클라 user.id === 1일 때만 /api/ledger/summary를 불러 200이면 보인다).
 // housingOnly: 승하·하람만 (HOUSING_USER_IDS). 진짜 게이트는 서버(/api/housing/* 404).
+// docsOnly: 승하·하람만 (DOCS_USER_IDS). 진짜 게이트는 서버(/api/docs/* 404).
 // archived: true로 두면 하단 탭·사이드바 대신 '전체' 화면(/all) 안에 보관된다.
 //           하단 탭·사이드바로 되돌리려면 해당 항목의 archived: true 를 지우거나 false로 바꾸면
 //           아래에 적힌 원래 자리로 그대로 돌아온다. 보관 항목이 하나도 없으면 '전체' 탭도 스스로 숨는다.
@@ -57,6 +61,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/immigration', label: '이민', description: '싱가포르 이주 안건·할 일', icon: ImmigrationIcon, immigrationOnly: true, archived: true },
   { path: '/ledger', label: '가계부', description: '싱가포르 생활비 지출 (SGD)', icon: LedgerIcon, ledgerOnly: true, archived: true },
   { path: '/housing', label: '집 구하기', description: '싱가포르 월세집 후보', icon: HousingIcon, housingOnly: true, archived: true },
+  { path: '/docs', label: '문서', description: '중요 문서·보고서 모음', icon: DocsIcon, docsOnly: true, archived: true },
   { path: '/trip', label: '여행', icon: TripIcon, hidden: !SHOW_TRIP_TAB },
   { path: '/parenting', label: '육아', description: '수유·수면·기저귀·성장 기록', icon: ParentingIcon, archived: true },
   { path: '/life', label: '생활', description: '캘린더·할 일·노트', icon: LifeIcon, archived: true },
@@ -68,6 +73,8 @@ const EXTERNAL_URL = 'https://syngha.synology.me:2280?from=family';
 
 // 집 구하기를 보는 두 사람 — server/admins.ts의 ADMIN_USER_IDS(1=한승하, 3=황하람)와 같게 둔다.
 const HOUSING_USER_IDS: readonly number[] = [1, 3];
+// 문서를 쓰는 두 사람 — 위와 같다.
+const DOCS_USER_IDS: readonly number[] = [1, 3];
 
 export default function AppShell({ user, onLogout }: Props) {
   const location = useLocation();
@@ -165,11 +172,13 @@ export default function AppShell({ user, onLogout }: Props) {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [user]);
   const canHousing = HOUSING_USER_IDS.includes(user.id);
+  const canDocs = DOCS_USER_IDS.includes(user.id);
   const accessibleItems = NAV_ITEMS.filter(
     item => !item.hidden
       && (!item.immigrationOnly || immAccess)
       && (!item.ledgerOnly || (user.id === 1 && ledgerAccess === 'granted'))
-      && (!item.housingOnly || canHousing),
+      && (!item.housingOnly || canHousing)
+      && (!item.docsOnly || canDocs),
   );
   const archivedItems = accessibleItems.filter(item => item.archived);
   const hasArchived = archivedItems.length > 0;
@@ -534,6 +543,10 @@ export default function AppShell({ user, onLogout }: Props) {
               path="housing/*"
               element={canHousing ? <Suspense fallback={null}><Housing user={user} /></Suspense> : <Navigate to="/all" replace />}
             />
+            <Route
+              path="docs/*"
+              element={canDocs ? <Suspense fallback={null}><Docs user={user} /></Suspense> : <Navigate to="/all" replace />}
+            />
             <Route path="parenting/*" element={<Parenting user={user} />} />
             <Route path="life/*" element={<Life user={user} />} />
             <Route
@@ -653,6 +666,17 @@ function HousingIcon({ active }: IconProps) {
       <path d="M5 9v10.5a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V9" {...fillIf(active)} />
       <circle cx="11.5" cy="14" r="2.6" />
       <path d="m13.4 15.9 2.1 2.1" />
+    </svg>
+  );
+}
+
+function DocsIcon({ active }: IconProps) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M7.5 3.5h6.2L18.5 8.3V19a1.5 1.5 0 0 1-1.5 1.5H7.5A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1.5-1.5z" {...fillIf(active)} />
+      <path d="M13.5 3.5V8.5h5" />
+      <circle cx="11.5" cy="14" r="2.4" />
+      <path d="m13.3 15.8 1.9 1.9" />
     </svg>
   );
 }

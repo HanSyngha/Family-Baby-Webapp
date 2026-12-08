@@ -25,6 +25,7 @@
     "hls.js": "^1.6.15",
     "jsonwebtoken": "^9.0.2",
     "leaflet": "^1.9.4",
+    "pdfjs-dist": "^4.10.38",
     "sharp": "^0.33.5",
     "uuid": "^11.0.5",
     "web-push": "^3.6.7",

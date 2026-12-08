@@ -1348,6 +1348,52 @@ export const api = {
   housingPhotoUrl: (file: string, v: string | null) =>
     `${BASE}/housing/photos/${encodeURIComponent(file)}${v ? `?v=${encodeURIComponent(v)}` : ''}`,
 
+  // 문서 (승하·하람 전용 — 다른 계정은 404). space를 빼고 q를 주면 두 공간을 함께 찾는다.
+  getDocs: (params: { space?: DocSpace; q?: string; category?: string | null; cursor?: string | null }) => {
+    const qs = new URLSearchParams();
+    if (params.space) qs.set('space', params.space);
+    if (params.q) qs.set('q', params.q);
+    if (params.category) qs.set('category', params.category);
+    if (params.cursor) qs.set('cursor', params.cursor);
+    return request<{ items: DocItem[]; nextCursor: string | null }>(`/docs?${qs}`);
+  },
+  getDocCategories: (space: DocSpace) =>
+    request<{ total: number; categories: { name: string; count: number }[] }>(`/docs/categories?space=${space}`),
+  updateDoc: (id: number, patch: DocPatch) =>
+    request<{ doc: DocItem }>(`/docs/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteDoc: (id: number) => request<{ ok: boolean }>(`/docs/${id}`, { method: 'DELETE' }),
+  // v = 파일 판(sha256 앞부분). 파일을 바꾸면 주소가 바뀌어 하루 캐시를 새로 받는다.
+  docFileUrl: (doc: Pick<DocItem, 'id' | 'v'>, download = false) =>
+    `${BASE}/docs/${doc.id}/file?v=${encodeURIComponent(doc.v)}${download ? '&download=1' : ''}`,
+  /** 문서 한 개 올리기(진행률). 409(이미 있음)는 ApiError.data.doc에 그 문서가 온다. */
+  uploadDoc: (form: FormData, onProgress?: (percent: number) => void) => {
+    const attempt = () => new Promise<{ status: number; text: string }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${BASE}/docs`);
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('X-App-Mode', IS_PWA ? 'pwa' : 'browser');
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && onProgress) onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+      };
+      xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText });
+      xhr.onerror = () => reject(new ApiError('서버에 연결할 수 없어요', 0));
+      xhr.onabort = () => reject(new ApiError('올리기를 멈췄어요', 0));
+      xhr.send(form);
+    });
+    return attempt()
+      .then(async (res) => {
+        if (res.status === 401 && (await refreshSession()) === 'ok') return attempt();
+        return res;
+      })
+      .then((res) => {
+        const data = (() => { try { return JSON.parse(res.text); } catch { return {}; } })() as any;
+        if (res.status >= 200 && res.status < 300) return data as { doc: DocItem };
+        throw new ApiError(data.error || `HTTP ${res.status}`, res.status, undefined, data);
+      });
+  },
+  /** 문서 파일을 직접 받는 곳(PDF 보기)이 401을 받았을 때 세션을 이어 붙인다. */
+  refreshDocSession: async () => (await refreshSession()) === 'ok',
+
   // Media URLs
   // w: 640 | 1280 → 서버가 원본에서 파생본을 만들어 캐시해 돌려준다. 생략하면 기존 300px.
   thumbUrl: (id: number, v?: string, w?: 640 | 1280 | 2048) => {
@@ -1615,4 +1661,43 @@ export interface HousingData {
   listings: HousingListing[];
   picks: Record<string, HousingPick>;
   gone: HousingGone[];
+}
+
+// ============================================================
+// 문서 (승하·하람 전용) — 개인공간(me)·공유공간(both)
+// ============================================================
+
+export type DocSpace = 'mine' | 'shared';
+
+export interface DocItem {
+  id: number;
+  kind: 'file' | 'html';
+  title: string;
+  category: string;
+  tags: string[];
+  summary: string;
+  docDate: string | null;
+  origName: string;
+  mime: string;
+  size: number;
+  pages: number | null;
+  visibility: 'me' | 'both';
+  space: DocSpace;
+  mine: boolean;
+  createdBy: number;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+  v: string;
+  preview: string | null;
+  snippet?: string | null;
+}
+
+export interface DocPatch {
+  title?: string;
+  category?: string;
+  tags?: string[] | string;
+  summary?: string;
+  docDate?: string | null;
+  visibility?: 'me' | 'both';
 }
