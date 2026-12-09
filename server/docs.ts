@@ -9,14 +9,19 @@ import { isAdminUserId } from './admins.js';
 import { formatShortName } from './notes-db.js';
 
 /**
- * 문서 — 중요 문서(여권·비자·계약서 등 원본 파일)와 HTML 보고서를 승하·하람이 보관하고 찾는다.
+ * 파일(옛 이름 '문서') — 중요 문서·HTML 보고서·백업 파일을 승하·하람이 보관하고 폴더처럼 찾아본다.
  *
  * - 문서마다 visibility: 'me'(기본, 올린 사람의 개인공간 — 올린 사람만 본다) 또는 'both'(공유공간).
- *   'me' 문서는 상대에게 목록·검색·분류 개수·파일 어디에도 나오지 않는다(404).
+ *   'me' 문서는 상대에게 목록·검색·분류 개수·폴더(tree)·파일 어디에도 나오지 않는다(404).
  * - 공유하기·공유 취소·정보 고치기·파일 교체·삭제는 올린 사람만. 상대는 공유 문서를 보기·내려받기만.
- * - 파일은 <dir>/<UUID>.<확장자>. 갤러리(media·originals)와 섞지 않아 땅콩땅콩 동기화·Peanut World에 안 걸린다.
- * - kind='html' 보고서는 CSP sandbox(불투명 출처)로만 내보낸다 → 보고서 스크립트가 앱 쿠키·API에 닿지 못한다.
- * - 매우 민감한 문서라 로그엔 id·kind·크기만 남긴다(제목·파일명·본문 금지).
+ * - 파일 위치는 relPath 하나로 정한다:
+ *   relPath 있음 → <filesDir>/<relPath> (실제 폴더 tree, 원래 파일 이름. 새 업로드·색인 스크립트가 넣은 백업)
+ *   relPath NULL → <dir>/<filename> (옛 방식, UUID 이름)
+ *   folder 칸은 화면의 폴더 자리일 뿐이다(relPath가 NULL인 옛 문서도 폴더에 놓일 수 있다).
+ *   갤러리(media·originals)와 섞지 않아 땅콩땅콩 동기화·Peanut World에 안 걸린다.
+ * - 브라우저가 앱 출처에서 실행할 수 있는 형식은 inline으로 주지 않는다(servedAs).
+ *   kind='html' 보고서는 CSP sandbox(불투명 출처)로만 내보낸다 → 보고서 스크립트가 앱 쿠키·API에 닿지 못한다.
+ * - 매우 민감한 문서라 로그엔 id·kind·크기만 남긴다(제목·파일명·폴더 이름·경로·본문 금지).
  * - 라우트 등록은 db·폴더·인증을 주입받는다(테스트가 메모리 DB와 임시 폴더로 돌릴 수 있게).
  */
 
@@ -39,20 +44,49 @@ export const DOCS_SCHEMA = `
     visibility TEXT NOT NULL DEFAULT 'me' CHECK (visibility IN ('me', 'both')),
     createdBy INTEGER NOT NULL,
     createdAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours')),
-    updatedAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours'))
+    updatedAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours')),
+    relPath TEXT,
+    folder TEXT NOT NULL DEFAULT ''
   );
   CREATE INDEX IF NOT EXISTS idx_docs_owner ON docs(createdBy, visibility);
   CREATE INDEX IF NOT EXISTS idx_docs_visibility ON docs(visibility);
   CREATE INDEX IF NOT EXISTS idx_docs_hash ON docs(hash);
 `;
 
+/**
+ * 폴더 tree 칸(relPath·folder). DOCS_SCHEMA 다음에 부른다.
+ * 옛 DB엔 칸을 더하고(이미 있으면 ALTER가 실패해 건너뜀 — server/db.ts와 같은 방식), 기존 행은 그대로(folder='', relPath=NULL).
+ * 인덱스는 칸이 생긴 뒤에야 만들 수 있어 DOCS_SCHEMA와 따로 둔다.
+ */
+export function migrateDocsSchema(db: Database.Database) {
+  try { db.exec('ALTER TABLE docs ADD COLUMN relPath TEXT'); } catch { /* 이미 있음 */ }
+  try { db.exec("ALTER TABLE docs ADD COLUMN folder TEXT NOT NULL DEFAULT ''"); } catch { /* 이미 있음 */ }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_docs_relpath ON docs(relPath) WHERE relPath IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_docs_folder ON docs(folder);
+  `);
+}
+
 export const DOC_CATEGORIES = [
   '신분·비자', '회사·계약', '급여·경력', '학력', '집·이사',
   '금융·세금', '건강·육아', '여행·항공', '보고서', '기타',
 ] as const;
 
-export const DOC_MAX_BYTES = 50 * 1024 * 1024;
+export const DOC_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 export const DOC_PAGE_SIZE = 30;
+/** 폴더 안 목록(이름순) 한 쪽 */
+export const DOC_FOLDER_PAGE_SIZE = 60;
+/** 폴더 기본 자리(앱 업로드에서 folder를 비웠을 때) */
+export const DEFAULT_UPLOAD_FOLDER = '올린 파일';
+export const DEFAULT_REPORT_FOLDER = '보고서';
+const FOLDER_SEG_MAX = 100;
+const FOLDER_DEPTH_MAX = 12;
+const FOLDER_PATH_MAX = 400;
+// 디스크 한 칸 이름은 255바이트까지. ' (9999)' 붙일 자리를 남긴다.
+const NAME_BYTES_MAX = 240;
+const NAME_TRIES = 9999;
+// 본문 글자를 서버가 뽑을 때(txt·md·html) 앞에서부터 읽는 최대 바이트 — 옛 업로드 한도와 같다
+const DERIVE_READ_MAX = 50 * 1024 * 1024;
 export const SEARCH_TEXT_MAX = 200_000;
 const TITLE_MAX = 200;
 const SUMMARY_MAX = 2000;
@@ -71,21 +105,63 @@ const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 
-/** 허용 형식(확장자 → 저장 확장자·내보낼 MIME). 이 밖은 400. html은 kind='html'일 때만. */
-const TYPES: Record<string, { ext: string; mime: string; html?: true; text?: true }> = {
+const OCTET = 'application/octet-stream';
+
+type FileType = { ext: string; mime: string; html?: true; text?: true };
+
+/**
+ * 아는 형식(확장자 → 저장 확장자·저장할 MIME). 모르는 확장자도 받는다(MIME은 octet-stream).
+ * 저장 MIME은 '무엇인지'일 뿐이고, 어떻게 내보낼지는 servedAs가 따로 정한다(svg·xml·html 등은 늘 내려받기).
+ * html은 앱 업로드에선 kind='html'(보고서)일 때만 받는다.
+ */
+const TYPES: Record<string, FileType> = {
   pdf: { ext: 'pdf', mime: 'application/pdf' },
   jpg: { ext: 'jpg', mime: 'image/jpeg' },
   jpeg: { ext: 'jpg', mime: 'image/jpeg' },
   png: { ext: 'png', mime: 'image/png' },
   webp: { ext: 'webp', mime: 'image/webp' },
+  gif: { ext: 'gif', mime: 'image/gif' },
+  bmp: { ext: 'bmp', mime: 'image/bmp' },
   heic: { ext: 'heic', mime: 'image/heic' },
+  heif: { ext: 'heif', mime: 'image/heif' },
+  svg: { ext: 'svg', mime: 'image/svg+xml' },
+  psd: { ext: 'psd', mime: 'image/vnd.adobe.photoshop' },
+  mp4: { ext: 'mp4', mime: 'video/mp4' },
+  m4v: { ext: 'm4v', mime: 'video/mp4' },
+  webm: { ext: 'webm', mime: 'video/webm' },
+  mov: { ext: 'mov', mime: 'video/quicktime' },
+  mkv: { ext: 'mkv', mime: 'video/x-matroska' },
+  avi: { ext: 'avi', mime: 'video/x-msvideo' },
+  mp3: { ext: 'mp3', mime: 'audio/mpeg' },
+  m4a: { ext: 'm4a', mime: 'audio/mp4' },
+  wav: { ext: 'wav', mime: 'audio/wav' },
+  ogg: { ext: 'ogg', mime: 'audio/ogg' },
+  flac: { ext: 'flac', mime: 'audio/flac' },
+  aac: { ext: 'aac', mime: 'audio/aac' },
+  zip: { ext: 'zip', mime: 'application/zip' },
+  '7z': { ext: '7z', mime: 'application/x-7z-compressed' },
+  rar: { ext: 'rar', mime: 'application/vnd.rar' },
+  egg: { ext: 'egg', mime: OCTET },
+  gz: { ext: 'gz', mime: 'application/gzip' },
+  tar: { ext: 'tar', mime: 'application/x-tar' },
   docx: { ext: 'docx', mime: DOCX },
   xlsx: { ext: 'xlsx', mime: XLSX },
   pptx: { ext: 'pptx', mime: PPTX },
+  doc: { ext: 'doc', mime: 'application/msword' },
+  xls: { ext: 'xls', mime: 'application/vnd.ms-excel' },
+  ppt: { ext: 'ppt', mime: 'application/vnd.ms-powerpoint' },
+  hwp: { ext: 'hwp', mime: 'application/x-hwp' },
+  hwpx: { ext: 'hwpx', mime: 'application/vnd.hancom.hwpx' },
   txt: { ext: 'txt', mime: 'text/plain; charset=utf-8', text: true },
   md: { ext: 'md', mime: 'text/markdown; charset=utf-8', text: true },
+  csv: { ext: 'csv', mime: 'text/csv; charset=utf-8' },
+  json: { ext: 'json', mime: 'application/json' },
+  xml: { ext: 'xml', mime: 'application/xml' },
   html: { ext: 'html', mime: 'text/html; charset=utf-8', html: true, text: true },
   htm: { ext: 'html', mime: 'text/html; charset=utf-8', html: true, text: true },
+  js: { ext: 'js', mime: 'text/javascript' },
+  apk: { ext: 'apk', mime: 'application/vnd.android.package-archive' },
+  exe: { ext: 'exe', mime: 'application/vnd.microsoft.portable-executable' },
 };
 
 // 확장자가 없는 파일(폰 카메라 등)은 보낸 MIME으로 형식을 정한다.
@@ -94,7 +170,14 @@ const EXT_BY_MIME: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp',
+  'image/gif': 'gif',
   'image/heic': 'heic',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+  'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a',
+  'application/zip': 'zip',
   [DOCX]: 'docx',
   [XLSX]: 'xlsx',
   [PPTX]: 'pptx',
@@ -103,8 +186,30 @@ const EXT_BY_MIME: Record<string, string> = {
   'text/html': 'html',
 };
 
-/** 미리 볼 수 없어 보기 화면이 본문 앞부분(preview)을 보여 주는 형식 */
-const PREVIEW_MIMES = new Set([DOCX, XLSX, PPTX, 'image/heic', 'text/plain; charset=utf-8', 'text/markdown; charset=utf-8']);
+/** 미리 볼 수 없어 보기 화면이 본문 앞부분(preview)을 보여 주는 형식. zip은 '들어 있는 파일' 목록(searchText). */
+const PREVIEW_MIMES = new Set([DOCX, XLSX, PPTX, 'image/heic', 'text/plain; charset=utf-8', 'text/markdown; charset=utf-8', 'application/zip']);
+
+/**
+ * 브라우저가 앱 출처에서 그대로 열어도 아무것도 실행하지 않는 형식만 inline으로 준다(그림·PDF·영상·소리).
+ * 글 형식은 text/plain으로만. 그 밖(svg·xml·html(kind=file)·js·exe·zip·모르는 형식 전부)은 늘 내려받기 + octet-stream.
+ * 저장된 mime 값으로 판단하므로, 색인 스크립트가 mime을 잘못 넣어도 이 목록 밖이면 내려받기가 된다.
+ */
+const INLINE_MIMES = new Set([
+  'application/pdf',
+  'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/bmp', 'image/x-ms-bmp', 'image/heic',
+  'video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v',
+  'audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/wav', 'audio/x-wav', 'audio/wave',
+]);
+const TEXT_INLINE_MIMES = new Set(['text/plain', 'text/markdown', 'text/csv', 'application/json']);
+
+/** 파일 응답의 Content-Type과 inline 가능 여부 */
+export function servedAs(row: { kind: string; mime: string }): { type: string; inline: boolean } {
+  if (row.kind === 'html') return { type: 'text/html; charset=utf-8', inline: true };
+  const base = row.mime.split(';')[0].trim().toLowerCase();
+  if (INLINE_MIMES.has(base)) return { type: base, inline: true };
+  if (TEXT_INLINE_MIMES.has(base)) return { type: 'text/plain; charset=utf-8', inline: true };
+  return { type: OCTET, inline: false };
+}
 
 /**
  * 보고서 화면이 '아래로 스크롤하면 위 바를 숨기려고' 보고서 끝에 붙여 내보내는 작은 스크립트.
@@ -140,6 +245,8 @@ interface DocRow {
   createdBy: number;
   createdAt: string;
   updatedAt: string;
+  relPath: string | null;
+  folder: string;
   userName?: string | null;
   searchText?: string | null;
   preview?: string | null;
@@ -168,7 +275,26 @@ export interface DocItem {
   /** 파일 주소에 붙이는 판 표시(파일 sha256 앞 12자) — 파일을 바꾸면 주소가 바뀐다 */
   v: string;
   preview: string | null;
+  /** 폴더 자리('a/b', 맨 위는 '') */
+  folder: string;
+  /** 파일이 폴더 tree(filesDir)에 있는지(아니면 옛 UUID 저장소) */
+  inTree: boolean;
   snippet?: string | null;
+}
+
+export interface DocFolder {
+  name: string;
+  path: string;
+  /** 이 폴더 아래(하위 폴더 포함) 내가 볼 수 있는 파일 수·바이트 */
+  files: number;
+  size: number;
+}
+
+export interface DocTree {
+  path: string;
+  folders: DocFolder[];
+  files: number;
+  size: number;
 }
 
 class BadRequest extends Error {
@@ -201,11 +327,90 @@ function stripExt(name: string): string {
   return ext ? name.slice(0, -ext.length) : name;
 }
 
-/** 확장자(없으면 MIME)로 형식을 정한다. 허용 밖이면 null. */
-function typeOf(origName: string, mimetype: string | undefined) {
+/**
+ * 확장자(없으면 보낸 MIME)로 형식을 정한다. 모르는 형식도 받는다(octet-stream, 확장자는 안전한 글자일 때만 그대로).
+ * 색인 스크립트가 mime을 고를 때도 이 표를 따르면 된다(export).
+ */
+export function docFileType(origName: string, mimetype?: string): FileType {
   let ext = path.extname(origName).slice(1).toLowerCase();
   if (!ext) ext = EXT_BY_MIME[String(mimetype ?? '').split(';')[0].trim().toLowerCase()] ?? '';
-  return TYPES[ext] ?? null;
+  return TYPES[ext] ?? { ext: /^[a-z0-9]{1,10}$/.test(ext) ? ext : '', mime: OCTET };
+}
+
+const segmentError = () => new BadRequest('폴더 이름에 쓸 수 없는 글자나 조각이 있어요 (., .., :, 제어 문자)');
+
+/**
+ * 새로 만들 폴더 경로(앱 업로드)를 한 가지 모양으로: NFC, '\'→'/', 조각마다 앞뒤 빈칸 제거, 빈 조각 제거, 앞뒤 '/' 없음. 맨 위는 ''.
+ * '.'·'..'·':'가 든 조각(C: 같은 드라이브 표시 포함)·제어 문자는 400. 조각 100자(255바이트)·깊이 12·전체 400자까지.
+ * 절대 경로('/a/b')는 루트 아래 상대 경로('a/b')가 된다.
+ */
+function folderSegments(v: string): string[] {
+  return v.normalize('NFC').replace(/\\/g, '/').split('/').map(s => s.trim()).filter(Boolean);
+}
+
+/**
+ * 찾기용(tree의 path·목록의 folder): 같은 모양(NFC, '/', 앞뒤 빈칸·빈 조각 없음)으로만 맞춘다.
+ * 디스크를 건드리지 않고 DB 값과 비교만 하므로 길이·깊이 제한을 두지 않는다
+ * — 색인 스크립트가 넣은 깊거나 긴 폴더도 열 수 있게. '.'·'..'만 400.
+ */
+export function folderQuery(v: unknown): string {
+  if (v === undefined || v === null) return '';
+  if (typeof v !== 'string') throw new BadRequest('폴더 경로가 올바르지 않아요');
+  const segs = folderSegments(v);
+  if (segs.some(s => s === '.' || s === '..')) throw segmentError();
+  return segs.join('/');
+}
+
+export function cleanFolderPath(v: unknown): string {
+  if (v === undefined || v === null) return '';
+  if (typeof v !== 'string') throw new BadRequest('폴더 경로가 올바르지 않아요');
+  const segs: string[] = [];
+  for (const seg of folderSegments(v)) {
+    if (seg === '.' || seg === '..' || seg.includes(':') || /[\u0000-\u001f\u007f-\u009f]/.test(seg)) throw segmentError();
+    if (Array.from(seg).length > FOLDER_SEG_MAX || Buffer.byteLength(seg) > 255) {
+      throw new BadRequest(`폴더 이름은 ${FOLDER_SEG_MAX}자까지예요`);
+    }
+    segs.push(seg);
+  }
+  if (segs.length > FOLDER_DEPTH_MAX) throw new BadRequest(`폴더는 ${FOLDER_DEPTH_MAX}단계까지예요`);
+  const out = segs.join('/');
+  if (Array.from(out).length > FOLDER_PATH_MAX) throw new BadRequest(`폴더 경로는 ${FOLDER_PATH_MAX}자까지예요`);
+  return out;
+}
+
+/** 끝에서부터 글자(코드 포인트)를 덜어 바이트 수를 맞춘다 */
+function cutBytes(s: string, max: number): string {
+  const chars = Array.from(s);
+  while (chars.length && Buffer.byteLength(chars.join('')) > max) chars.pop();
+  return chars.join('');
+}
+
+/** tree에 저장할 이름: 원래 이름(NFC), 디스크 한도(바이트)에 맞게 확장자는 지키고 앞부분을 줄인다 */
+function treeFileName(origName: string, ext: string): string {
+  let name = origName.normalize('NFC');
+  if (!name || name === '.' || name === '..') name = ext ? `file.${ext}` : 'file';
+  if (Buffer.byteLength(name) <= NAME_BYTES_MAX) return name;
+  let dot = path.extname(name);
+  if (dot.length > 17) dot = '';
+  const base = cutBytes(dot ? name.slice(0, -dot.length) : name, NAME_BYTES_MAX - Buffer.byteLength(dot)).trim();
+  return (base || 'file') + dot;
+}
+
+/** child가 root 안(같은 경로 허용 여부는 allowSame)인지 — 둘 다 resolve된 절대 경로 */
+function within(root: string, child: string, allowSame = false): boolean {
+  if (child === root) return allowSame;
+  return child.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+}
+
+function limitLabel(bytes: number): string {
+  return bytes >= 1024 ** 3 ? `${Math.round(bytes / 1024 ** 3)}GB` : `${Math.round(bytes / 1024 ** 2)}MB`;
+}
+
+const collator = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' });
+
+/** 이름순(한글·숫자 자연 정렬: '2권' < '10권'), 같으면 id */
+function byName(a: { title: string; id: number }, b: { title: string; id: number }): number {
+  return collator.compare(a.title, b.title) || a.id - b.id;
 }
 
 /** '신분 · 비자', '신분・비자' 같은 표기 차이는 맞춰 준다. 목록 밖이면 null. */
@@ -270,13 +475,25 @@ function htmlToText(html: string): string {
     .trim();
 }
 
-/** searchText를 안 보냈으면 글자 형식(txt·md·html)은 파일에서 직접 뽑는다. 그 밖은 null. */
+/**
+ * searchText를 안 보냈으면 글자 형식(txt·md·html)은 파일에서 직접 뽑는다. 그 밖은 null.
+ * 큰 글 파일(최대 2GB)을 통째로 메모리에 올리지 않게 앞 50MB만 읽는다.
+ */
 function deriveSearchText(filePath: string, type: { html?: true; text?: true }): string | null {
   if (!type.text) return null;
   try {
-    const raw = fs.readFileSync(filePath, 'utf8');
+    const fd = fs.openSync(filePath, 'r');
+    let raw: string;
+    try {
+      const buf = Buffer.alloc(Math.min(fs.fstatSync(fd).size, DERIVE_READ_MAX));
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      raw = buf.subarray(0, n).toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
     const text = type.html ? htmlToText(raw) : raw;
-    return cleanText(text, SEARCH_TEXT_MAX) || null;
+    // 코드 포인트는 UTF-16 두 칸까지라 2배를 남기고 자른다(cleanText가 글자 단위로 다시 자른다)
+    return cleanText(text.slice(0, SEARCH_TEXT_MAX * 2 + 2), SEARCH_TEXT_MAX) || null;
   } catch {
     return null;
   }
@@ -349,24 +566,26 @@ function unlinkQuiet(p: string) {
 interface ReceivedFile {
   tmpPath: string;
   origName: string;
-  type: (typeof TYPES)[string];
+  type: FileType;
   size: number;
   hash: string;
 }
 
 /**
  * multipart를 끝까지 읽는다(필드가 파일 앞이든 뒤든). 파일은 임시 이름으로 저장하면서 sha256을 잰다.
+ * 임시 파일은 최종 저장소(dir) 맨 위에 둔다 → 같은 볼륨이라 rename으로 옮긴다(2GB를 다시 복사하지 않음).
  * 문제가 있으면 남은 본문까지 비우고 BadRequest를 던진다(중간에 끊으면 클라가 응답 대신 연결 끊김을 본다).
  */
-async function receiveUpload(request: FastifyRequest, dir: string): Promise<{ file: ReceivedFile; fields: Record<string, string> }> {
+async function receiveUpload(request: FastifyRequest, dir: string, maxBytes: number): Promise<{ file: ReceivedFile; fields: Record<string, string> }> {
   if (!request.isMultipart()) throw new BadRequest('multipart/form-data로 file을 보내 주세요');
   const fields: Record<string, string> = {};
   const tmpPath = path.join(dir, `.upload-${crypto.randomUUID()}`);
+  const tooBig = () => new BadRequest(`파일은 ${limitLabel(maxBytes)}까지 올릴 수 있어요`, 413);
   let file: ReceivedFile | null = null;
   let problem: BadRequest | null = null;
   try {
     const parts = request.parts({
-      limits: { fileSize: DOC_MAX_BYTES, files: 1, fields: 20, parts: 24, fieldSize: FIELD_MAX_BYTES },
+      limits: { fileSize: maxBytes, files: 1, fields: 20, parts: 24, fieldSize: FIELD_MAX_BYTES },
     });
     for await (const part of parts) {
       if (part.type !== 'file') {
@@ -378,12 +597,7 @@ async function receiveUpload(request: FastifyRequest, dir: string): Promise<{ fi
         continue;
       }
       const origName = cleanOrigName(part.filename);
-      const type = typeOf(origName, part.mimetype);
-      if (!type) {
-        problem = new BadRequest('올릴 수 없는 형식이에요 (pdf·jpg·png·webp·heic·docx·xlsx·pptx·txt·md·html만)');
-        await drain(part.file);
-        continue;
-      }
+      const type = docFileType(origName, part.mimetype);
       const hash = crypto.createHash('sha256');
       let size = 0;
       const tap = new Transform({
@@ -396,15 +610,15 @@ async function receiveUpload(request: FastifyRequest, dir: string): Promise<{ fi
       await pipeline(part.file, tap, fs.createWriteStream(tmpPath));
       if (part.file.truncated) {
         unlinkQuiet(tmpPath);
-        problem = new BadRequest('파일은 50MB까지 올릴 수 있어요', 413);
+        problem = tooBig();
         continue;
       }
-      file = { tmpPath, origName: origName || `document.${type.ext}`, type, size, hash: hash.digest('hex') };
+      file = { tmpPath, origName: origName || (type.ext ? `document.${type.ext}` : 'document'), type, size, hash: hash.digest('hex') };
     }
   } catch (e) {
     unlinkQuiet(tmpPath);
     const code = (e as { code?: string }).code;
-    if (code === 'FST_REQ_FILE_TOO_LARGE') throw new BadRequest('파일은 50MB까지 올릴 수 있어요', 413);
+    if (code === 'FST_REQ_FILE_TOO_LARGE') throw tooBig();
     if (code === 'FST_FILES_LIMIT') throw new BadRequest('파일은 한 번에 하나씩 올려 주세요');
     if (code === 'FST_FIELDS_LIMIT' || code === 'FST_PARTS_LIMIT') throw new BadRequest('보낸 항목이 너무 많아요');
     throw new BadRequest('올린 파일을 읽지 못했어요');
@@ -425,16 +639,103 @@ async function receiveUpload(request: FastifyRequest, dir: string): Promise<{ fi
 
 const SELECT_COLS = `
   d.id, d.kind, d.title, d.category, d.tags, d.summary, d.docDate, d.filename, d.origName, d.mime, d.size,
-  d.pages, d.hash, d.visibility, d.createdBy, d.createdAt, d.updatedAt, u.name AS userName,
+  d.pages, d.hash, d.visibility, d.createdBy, d.createdAt, d.updatedAt, d.relPath, d.folder, u.name AS userName,
   CASE WHEN d.kind = 'file' AND d.mime IN (${[...PREVIEW_MIMES].map(m => `'${m}'`).join(', ')})
     THEN substr(d.searchText, 1, ${PREVIEW_MAX}) ELSE NULL END AS preview`;
 const SORT_KEY = 'COALESCE(d.docDate, substr(d.createdAt, 1, 10))';
 
-export function createDocsStore(db: Db, dir: string) {
+/** 폴더 목록 커서: 마지막 항목의 (이름, id)를 불투명 문자열로 */
+function encodeNameCursor(row: { title: string; id: number }): string {
+  return Buffer.from(JSON.stringify([row.title, row.id]), 'utf8').toString('base64url');
+}
+
+export function decodeNameCursor(raw: string): { title: string; id: number } | null {
+  if (!/^[A-Za-z0-9_-]{1,2000}$/.test(raw)) return null;
+  try {
+    const v = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as unknown;
+    if (Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && Number.isInteger(v[1])) return { title: v[0], id: v[1] };
+  } catch { /* 아래 null */ }
+  return null;
+}
+
+export function createDocsStore(db: Db, dir: string, filesDir: string) {
   fs.mkdirSync(dir, { recursive: true });
-  // 지난번에 중간에 끊긴 업로드 임시 파일 정리
-  for (const f of fs.readdirSync(dir)) {
-    if (f.startsWith('.upload-')) unlinkQuiet(path.join(dir, f));
+  fs.mkdirSync(filesDir, { recursive: true });
+  // 지난번에 중간에 끊긴 업로드 임시 파일 정리(두 저장소 모두 맨 위만)
+  for (const root of [dir, filesDir]) {
+    for (const f of fs.readdirSync(root)) {
+      if (f.startsWith('.upload-')) unlinkQuiet(path.join(root, f));
+    }
+  }
+  const roots = { dir: path.resolve(dir), files: path.resolve(filesDir) };
+  const realRoots = { dir: fs.realpathSync(roots.dir), files: fs.realpathSync(roots.files) };
+
+  /** 행의 파일 자리(글자로만 계산). relPath가 있으면 tree, 없으면 옛 저장소. 루트 밖이면 null. */
+  function lexicalPath(row: Pick<DocRow, 'relPath' | 'filename'>): string | null {
+    const tree = row.relPath !== null && row.relPath !== undefined;
+    const root = tree ? roots.files : roots.dir;
+    const full = path.resolve(root, tree ? row.relPath! : row.filename);
+    return within(root, full) ? full : null;
+  }
+
+  /**
+   * 실제로 있는 파일 자리. 루트 밖(글자 또는 심볼릭 링크로)이거나 없으면 null.
+   * 서빙·교체·삭제는 전부 이걸 거친다 — rsync로 들어온 링크가 루트 밖을 가리켜도 읽거나 지우지 않는다.
+   */
+  function existingPath(row: Pick<DocRow, 'relPath' | 'filename'>): string | null {
+    const full = lexicalPath(row);
+    if (!full) return null;
+    try {
+      const real = fs.realpathSync(full);
+      const realRoot = row.relPath !== null && row.relPath !== undefined ? realRoots.files : realRoots.dir;
+      return within(realRoot, real) && fs.statSync(real).isFile() ? full : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 임시 파일을 tree의 folder 안에 name으로 놓고 relPath를 돌려준다.
+   * 같은 이름이 디스크나 DB에 있으면 'name (2).ext', 'name (3).ext'… — 'wx'로 이름을 먼저 잡아 덮어쓰지 않는다
+   * (rsync로 먼저 들어온 백업 파일이 색인 전이어도 안전). own(교체할 행의 지금 relPath)과 같은 이름이면 그 자리에 덮어쓴다.
+   */
+  function placeInTree(tmpPath: string, folder: string, name: string, own?: string | null): string {
+    const dirFull = path.resolve(roots.files, folder);
+    if (!within(roots.files, dirFull, true)) throw new BadRequest('폴더 경로가 올바르지 않아요');
+    try {
+      fs.mkdirSync(dirFull, { recursive: true });
+      if (!within(realRoots.files, fs.realpathSync(dirFull), true)) throw new Error('outside');
+    } catch {
+      throw new BadRequest('그 폴더에는 저장할 수 없어요');
+    }
+    const dot = path.extname(name);
+    const base = dot ? name.slice(0, -dot.length) : name;
+    const taken = db.prepare('SELECT 1 FROM docs WHERE relPath = ?');
+    for (let n = 1; n <= NAME_TRIES; n++) {
+      const candidate = n === 1 ? name : `${base} (${n})${dot}`;
+      const rel = folder ? `${folder}/${candidate}` : candidate;
+      const full = path.join(dirFull, candidate);
+      if (own && rel === own) {
+        fs.renameSync(tmpPath, full);
+        return rel;
+      }
+      if (taken.get(rel)) continue;
+      try {
+        fs.closeSync(fs.openSync(full, 'wx'));
+      } catch (e) {
+        const code = (e as { code?: string }).code;
+        if (code === 'EEXIST' || code === 'EISDIR') continue;
+        throw e;
+      }
+      try {
+        fs.renameSync(tmpPath, full);
+      } catch (e) {
+        unlinkQuiet(full);
+        throw e;
+      }
+      return rel;
+    }
+    throw new BadRequest('같은 이름의 파일이 너무 많아요', 409);
   }
 
   function toItem(row: DocRow, me: number, words?: string[]): DocItem {
@@ -459,6 +760,8 @@ export function createDocsStore(db: Db, dir: string) {
       updatedAt: row.updatedAt,
       v: row.hash.slice(0, 12),
       preview: row.preview ?? null,
+      folder: row.folder ?? '',
+      inTree: row.relPath !== null && row.relPath !== undefined,
     };
     if (words) item.snippet = makeSnippet(row.searchText, words);
     return item;
@@ -478,12 +781,16 @@ export function createDocsStore(db: Db, dir: string) {
     return { sql: "(d.visibility = 'both' OR (d.createdBy = ? AND d.visibility = 'me'))", params: [me] };
   }
 
-  function list(opts: { me: number; space: Space | 'all'; words: string[]; category: string | null; cursor: { key: string; id: number } | null }) {
+  function filterWhere(opts: { me: number; space: Space | 'all'; words: string[]; category: string | null; folder?: string }) {
     const where: string[] = [];
     const params: unknown[] = [];
     const sp = spaceWhere(opts.space, opts.me);
     where.push(sp.sql);
     params.push(...sp.params);
+    if (opts.folder !== undefined) {
+      where.push('d.folder = ?');
+      params.push(opts.folder);
+    }
     if (opts.category) {
       where.push('d.category = ?');
       params.push(opts.category);
@@ -493,6 +800,71 @@ export function createDocsStore(db: Db, dir: string) {
       where.push(`(d.title LIKE ? ESCAPE '\\' OR d.tags LIKE ? ESCAPE '\\' OR d.summary LIKE ? ESCAPE '\\' OR d.searchText LIKE ? ESCAPE '\\')`);
       params.push(like, like, like, like);
     }
+    return { where, params };
+  }
+
+  /**
+   * 폴더 하나 안의 파일을 이름순(자연 정렬)으로. SQLite엔 자연 정렬이 없어 id·이름만 먼저 읽어 JS로 줄 세우고,
+   * 커서(마지막 이름·id) 다음부터 한 쪽만 다시 읽는다. 한 폴더 수백 개 규모라 가볍다.
+   */
+  function listFolder(opts: { me: number; space: Space | 'all'; folder: string; words: string[]; category: string | null; cursor: { title: string; id: number } | null }) {
+    const { where, params } = filterWhere(opts);
+    const keys = db.prepare(`SELECT d.id, d.title FROM docs d WHERE ${where.join(' AND ')}`).all(...params) as { id: number; title: string }[];
+    keys.sort(byName);
+    let start = 0;
+    if (opts.cursor) {
+      const c = opts.cursor;
+      start = keys.findIndex(k => byName(k, c) > 0);
+      if (start < 0) start = keys.length;
+    }
+    const pageKeys = keys.slice(start, start + DOC_FOLDER_PAGE_SIZE);
+    const more = start + DOC_FOLDER_PAGE_SIZE < keys.length;
+    if (pageKeys.length === 0) return { items: [] as DocItem[], nextCursor: null };
+    const rows = db.prepare(`
+      SELECT ${SELECT_COLS}${opts.words.length ? ', d.searchText' : ''}
+      FROM docs d LEFT JOIN users u ON u.id = d.createdBy
+      WHERE d.id IN (${pageKeys.map(() => '?').join(', ')})
+    `).all(...pageKeys.map(k => k.id)) as DocRow[];
+    const byId = new Map(rows.map(r => [r.id, r]));
+    const items = pageKeys.map(k => byId.get(k.id)).filter((r): r is DocRow => !!r)
+      .map(r => toItem(r, opts.me, opts.words.length ? opts.words : undefined));
+    return { items, nextCursor: more ? encodeNameCursor(pageKeys[pageKeys.length - 1]) : null };
+  }
+
+  /**
+   * 폴더 tree: path 바로 아래 하위 폴더들(각각 그 아래 전체 파일 수·크기)과 path 아래 전체 합계.
+   * 내가 그 공간에서 볼 수 있는 행의 folder 값에서만 만든다(디스크를 훑지 않음) → 남의 개인 폴더는 이름도 안 나온다.
+   */
+  function tree(space: Space, me: number, at: string): DocTree {
+    const sp = spaceWhere(space, me);
+    const groups = db.prepare(`SELECT d.folder AS folder, COUNT(*) AS n, COALESCE(SUM(d.size), 0) AS s FROM docs d WHERE ${sp.sql} GROUP BY d.folder`)
+      .all(...sp.params) as { folder: string; n: number; s: number }[];
+    const prefix = at ? `${at}/` : '';
+    const children = new Map<string, { files: number; size: number }>();
+    let files = 0;
+    let size = 0;
+    for (const g of groups) {
+      const folder = g.folder ?? '';
+      if (at && folder !== at && !folder.startsWith(prefix)) continue;
+      files += g.n;
+      size += g.s;
+      const rest = folder.slice(prefix.length);
+      if (!rest || folder === at) continue;
+      const name = rest.split('/')[0];
+      if (!name) continue;
+      const c = children.get(name) ?? { files: 0, size: 0 };
+      c.files += g.n;
+      c.size += g.s;
+      children.set(name, c);
+    }
+    const folders = [...children.entries()]
+      .map(([name, c]) => ({ name, path: prefix + name, files: c.files, size: c.size }))
+      .sort((a, b) => collator.compare(a.name, b.name) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return { path: at, folders, files, size };
+  }
+
+  function list(opts: { me: number; space: Space | 'all'; words: string[]; category: string | null; cursor: { key: string; id: number } | null }) {
+    const { where, params } = filterWhere(opts);
     if (opts.cursor) {
       where.push(`(${SORT_KEY} < ? OR (${SORT_KEY} = ? AND d.id < ?))`);
       params.push(opts.cursor.key, opts.cursor.key, opts.cursor.id);
@@ -534,18 +906,19 @@ export function createDocsStore(db: Db, dir: string) {
     return null;
   }
 
-  function filePath(filename: string): string {
-    return path.join(dir, filename);
-  }
-
-  return { toItem, visibleRow, list, categories, findDuplicate, filePath };
+  return { toItem, visibleRow, list, listFolder, tree, categories, findDuplicate, lexicalPath, existingPath, placeInTree, roots };
 }
 
 // ---------- 라우트 ----------
 
-export function registerDocsApi(app: FastifyInstance, deps: { db: Db; dir: string; authenticate: PreHandler }) {
+/**
+ * dir: 옛 저장소(UUID 이름), filesDir: 폴더 tree 저장소(새 업로드·색인된 백업).
+ * maxBytes: 업로드 한도(기본 2GB — 시험에서만 작게 준다).
+ */
+export function registerDocsApi(app: FastifyInstance, deps: { db: Db; dir: string; filesDir: string; authenticate: PreHandler; maxBytes?: number }) {
   const { db, dir } = deps;
-  const store = createDocsStore(db, dir);
+  const maxBytes = deps.maxBytes ?? DOC_MAX_BYTES;
+  const store = createDocsStore(db, dir, deps.filesDir);
 
   // 두 사람(server/admins.ts)이 아니면 존재 자체를 숨긴다.
   const requireDocs: PreHandler = (request, reply, done) => {
@@ -562,7 +935,11 @@ export function registerDocsApi(app: FastifyInstance, deps: { db: Db; dir: strin
   const notFound = (reply: FastifyReply) => reply.code(404).send({ error: 'Not found' });
   const fail = (reply: FastifyReply, e: unknown) => {
     if (e instanceof BadRequest) return reply.code(e.status).send({ error: e.message });
-    throw e;
+    // 파일 시스템 오류 메시지엔 경로(폴더·파일 이름)가 들어 있다 → 어떤 호출이 왜 실패했는지만 남긴다
+    const err = e as { code?: string; syscall?: string };
+    if (err?.syscall) console.error(`[Docs] 파일 처리 실패 ${err.syscall} ${err.code ?? ''}`);
+    else console.error('[Docs] 처리 실패', e);
+    return reply.code(500).send({ error: '저장하지 못했어요. 잠시 후 다시 시도해 주세요' });
   };
   const parseId = (raw: string): number | null => (/^\d{1,12}$/.test(raw) ? Number(raw) : null);
 
@@ -591,9 +968,9 @@ export function registerDocsApi(app: FastifyInstance, deps: { db: Db; dir: strin
     });
   }
 
-  // 목록·검색
+  // 목록·검색. folder를 주면 그 폴더(정확히 그 자리)만 이름순, 안 주면 날짜순.
   app.get('/api/docs', guard, async (request, reply) => {
-    const query = request.query as { space?: string; q?: string; category?: string; cursor?: string };
+    const query = request.query as { space?: string; q?: string; category?: string; cursor?: string; folder?: string };
     const words = searchWords(query.q);
     let space: Space | 'all';
     if (query.space === 'mine' || query.space === 'shared') space = query.space;
@@ -605,6 +982,20 @@ export function registerDocsApi(app: FastifyInstance, deps: { db: Db; dir: strin
       category = normalizeCategory(query.category);
       if (!category) return reply.code(400).send({ error: '없는 분류예요' });
     }
+    if (query.folder !== undefined) {
+      let folder: string;
+      try {
+        folder = folderQuery(query.folder);
+      } catch (e) {
+        return fail(reply, e);
+      }
+      let nameCursor: { title: string; id: number } | null = null;
+      if (query.cursor) {
+        nameCursor = decodeNameCursor(query.cursor);
+        if (!nameCursor) return reply.code(400).send({ error: '잘못된 cursor예요' });
+      }
+      return store.listFolder({ me: me(request), space, folder, words, category, cursor: nameCursor });
+    }
     let cursor: { key: string; id: number } | null = null;
     if (query.cursor) {
       const m = /^(\d{4}-\d{2}-\d{2})\|(\d+)$/.exec(query.cursor);
@@ -614,6 +1005,17 @@ export function registerDocsApi(app: FastifyInstance, deps: { db: Db; dir: strin
     return store.list({ me: me(request), space, words, category, cursor });
   });
 
+  // 폴더 tree 한 단계: path 바로 아래 폴더들(아래 전체 합계)과 path 아래 전체 합계
+  app.get('/api/docs/tree', guard, async (request, reply) => {
+    const { space = 'mine', path: at } = request.query as { space?: string; path?: string };
+    if (space !== 'mine' && space !== 'shared') return reply.code(400).send({ error: "space는 'mine' 또는 'shared'예요" });
+    try {
+      return store.tree(space, me(request), folderQuery(at));
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
   // 분류별 개수
   app.get('/api/docs/categories', guard, async (request, reply) => {
     const { space = 'mine' } = request.query as { space?: string };
@@ -621,12 +1023,12 @@ export function registerDocsApi(app: FastifyInstance, deps: { db: Db; dir: strin
     return store.categories(space, me(request));
   });
 
-  // 올리기
+  // 올리기 — 폴더 tree(filesDir/<folder>/<원래 이름>)에 저장
   app.post('/api/docs', guard, async (request, reply) => {
     const userId = me(request);
     let received: Awaited<ReturnType<typeof receiveUpload>>;
     try {
-      received = await receiveUpload(request, dir);
+      received = await receiveUpload(request, store.roots.files, maxBytes);
     } catch (e) {
       return fail(reply, e);
     }
@@ -638,6 +1040,7 @@ export function registerDocsApi(app: FastifyInstance, deps: { db: Db; dir: strin
       if (file.type.html && kind !== 'html') throw new BadRequest("html 파일은 kind='html'(보고서)로만 올릴 수 있어요");
       if (!file.type.html && kind === 'html') throw new BadRequest('보고서(kind=html)는 html 파일만 올릴 수 있어요');
 
+      const folder = cleanFolderPath(fields.folder) || (kind === 'html' ? DEFAULT_REPORT_FOLDER : DEFAULT_UPLOAD_FOLDER);
       const visibility = parseVisibility(fields.visibility, 'me');
       let category = kind === 'html' ? '보고서' : '기타';
       if (fields.category) {
@@ -659,14 +1062,15 @@ export function registerDocsApi(app: FastifyInstance, deps: { db: Db; dir: strin
       }
 
       const searchText = cleanText(fields.searchText, SEARCH_TEXT_MAX) || deriveSearchText(file.tmpPath, file.type);
-      const filename = `${crypto.randomUUID()}.${file.type.ext}`;
-      finalPath = store.filePath(filename);
-      fs.renameSync(file.tmpPath, finalPath);
+      // filename은 경로로 쓰지 않지만(tree 행) 칸이 NOT NULL UNIQUE라 옛 방식처럼 UUID로 채운다
+      const filename = `${crypto.randomUUID()}${file.type.ext ? `.${file.type.ext}` : ''}`;
+      const relPath = store.placeInTree(file.tmpPath, folder, treeFileName(file.origName, file.type.ext));
+      finalPath = store.lexicalPath({ relPath, filename });
       const now = kstNow();
       const r = db.prepare(`
-        INSERT INTO docs (kind, title, category, tags, summary, docDate, filename, origName, mime, size, pages, searchText, hash, visibility, createdBy, createdAt, updatedAt)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(kind, title, category, tags, summary, docDate, filename, file.origName, file.type.mime, file.size, pages, searchText, file.hash, visibility, userId, now, now);
+        INSERT INTO docs (kind, title, category, tags, summary, docDate, filename, origName, mime, size, pages, searchText, hash, visibility, createdBy, createdAt, updatedAt, relPath, folder)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(kind, title, category, tags, summary, docDate, filename, file.origName, file.type.mime, file.size, pages, searchText, file.hash, visibility, userId, now, now, relPath, folder);
       const id = Number(r.lastInsertRowid);
       console.log(`[Docs] 올림 doc=${id} kind=${kind} vis=${visibility} size=${file.size} user=${userId}`);
       return reply.code(201).send({ doc: store.toItem(store.visibleRow(id, userId)!, userId) });
@@ -731,14 +1135,16 @@ export function registerDocsApi(app: FastifyInstance, deps: { db: Db; dir: strin
     const row = ownRow(request, reply);
     if (!row) return;
     const userId = me(request);
+    const inTree = row.relPath !== null;
     let received: Awaited<ReturnType<typeof receiveUpload>>;
     try {
-      received = await receiveUpload(request, dir);
+      received = await receiveUpload(request, inTree ? store.roots.files : store.roots.dir, maxBytes);
     } catch (e) {
       return fail(reply, e);
     }
     const { file, fields } = received;
     let finalPath: string | null = null;
+    const oldPath = store.existingPath(row);
     try {
       if (row.kind === 'html' && !file.type.html) throw new BadRequest('보고서는 html 파일로만 바꿀 수 있어요');
       if (row.kind === 'file' && file.type.html) throw new BadRequest('html 파일은 보고서로만 올릴 수 있어요');
@@ -753,51 +1159,65 @@ export function registerDocsApi(app: FastifyInstance, deps: { db: Db; dir: strin
         return duplicateReply(reply, dup, userId);
       }
       const searchText = cleanText(fields.searchText, SEARCH_TEXT_MAX) || deriveSearchText(file.tmpPath, file.type);
-      const filename = `${crypto.randomUUID()}.${file.type.ext}`;
-      finalPath = store.filePath(filename);
-      fs.renameSync(file.tmpPath, finalPath);
+      const filename = `${crypto.randomUUID()}${file.type.ext ? `.${file.type.ext}` : ''}`;
+      // tree 행은 같은 폴더에 새 파일 이름으로(이름이 같으면 그 자리에 덮어씀), 옛 행은 지금처럼 UUID 저장소에
+      let relPath: string | null = null;
+      if (inTree) {
+        const at = path.posix.dirname(row.relPath!);
+        relPath = store.placeInTree(file.tmpPath, at === '.' ? '' : at, treeFileName(file.origName, file.type.ext), row.relPath);
+      } else {
+        const target = store.lexicalPath({ relPath: null, filename });
+        if (!target) throw new BadRequest('저장할 수 없는 이름이에요');
+        fs.renameSync(file.tmpPath, target);
+      }
+      finalPath = store.lexicalPath({ relPath, filename });
       db.prepare(`
-        UPDATE docs SET filename = ?, origName = ?, mime = ?, size = ?, pages = ?, searchText = ?, hash = ?, updatedAt = ?
+        UPDATE docs SET filename = ?, relPath = ?, origName = ?, mime = ?, size = ?, pages = ?, searchText = ?, hash = ?, updatedAt = ?
         WHERE id = ?
-      `).run(filename, file.origName, file.type.mime, file.size, pages, searchText, file.hash, kstNow(), row.id);
-      unlinkQuiet(store.filePath(row.filename));
+      `).run(filename, relPath, file.origName, file.type.mime, file.size, pages, searchText, file.hash, kstNow(), row.id);
+      if (oldPath && oldPath !== finalPath) unlinkQuiet(oldPath);
       console.log(`[Docs] 파일 교체 doc=${row.id} kind=${row.kind} size=${file.size} user=${userId}`);
       return { doc: store.toItem(store.visibleRow(row.id, userId)!, userId) };
     } catch (e) {
       unlinkQuiet(file.tmpPath);
-      if (finalPath && !(e instanceof BadRequest)) unlinkQuiet(finalPath);
+      // 같은 자리에 덮어쓴 경우는 지우지 않는다(옛 파일 자리이기도 하다)
+      if (finalPath && finalPath !== oldPath && !(e instanceof BadRequest)) unlinkQuiet(finalPath);
       return fail(reply, e);
     }
   });
 
-  // 삭제 (올린 사람만) — 행과 파일
+  // 삭제 (올린 사람만) — 행과 파일. tree에서 파일을 지워도 빈 폴더는 그대로 둔다.
   app.delete('/api/docs/:id', guard, async (request, reply) => {
     const row = ownRow(request, reply);
     if (!row) return;
+    const full = store.existingPath(row);
     db.prepare('DELETE FROM docs WHERE id = ?').run(row.id);
-    unlinkQuiet(store.filePath(row.filename));
-    console.log(`[Docs] 삭제 doc=${row.id} kind=${row.kind} user=${me(request)}`);
+    if (full) unlinkQuiet(full);
+    console.log(`[Docs] 삭제 doc=${row.id} kind=${row.kind} tree=${row.relPath !== null ? 1 : 0} user=${me(request)}`);
     return { ok: true };
   });
 
   // 파일 (Range 지원, 본인 기기에 하루 캐시 — 주소에 ?v=<판>이 붙어 파일을 바꾸면 주소도 바뀐다)
+  // 수 GB 파일도 스트림으로만 보낸다(통째로 읽는 건 앱 안에서 여는 html 보고서뿐).
   app.get('/api/docs/:id/file', guard, async (request, reply) => {
     const id = parseId((request.params as { id: string }).id);
     const row = id === null ? null : store.visibleRow(id, me(request));
     if (!row) return notFound(reply);
-    const full = store.filePath(row.filename);
-    let stat: fs.Stats;
+    const full = store.existingPath(row);
+    let stat: fs.Stats | null = null;
     try {
-      stat = fs.statSync(full);
-    } catch {
+      if (full) stat = fs.statSync(full);
+    } catch { /* 아래 404 */ }
+    if (!full || !stat) {
       console.warn(`[Docs] 파일 없음 doc=${row.id}`);
       return notFound(reply);
     }
     const download = (request.query as { download?: string }).download === '1';
-    reply.header('Content-Type', row.mime);
+    const served = servedAs(row);
+    reply.header('Content-Type', served.type);
     reply.header('Cache-Control', 'private, max-age=86400');
     reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('Content-Disposition', contentDisposition(download ? 'attachment' : 'inline', row.origName));
+    reply.header('Content-Disposition', contentDisposition(served.inline && !download ? 'inline' : 'attachment', row.origName));
     if (row.kind === 'html') reply.header('Content-Security-Policy', DOC_HTML_CSP);
 
     // 보고서를 앱 안에서 볼 때는 스크롤 알림 스크립트를 끝에 붙여 통째로 준다(Range 없음).

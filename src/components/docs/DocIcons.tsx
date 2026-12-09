@@ -37,6 +37,33 @@ export function TypeIcon({ type, size = 22 }: { type: DocType; size?: number }) 
       </Svg>
     );
   }
+  if (type === 'video') {
+    return (
+      <Svg size={size} stroke={1.8}>
+        <rect x="2.5" y="5" width="14" height="14" rx="2.5" />
+        <path d="m16.5 10.2 4.2-2.6a.6.6 0 0 1 .9.5v7.8a.6.6 0 0 1-.9.5l-4.2-2.6" />
+        <path d="M8 9.6v4.8l3.8-2.4z" strokeWidth={1.5} />
+      </Svg>
+    );
+  }
+  if (type === 'audio') {
+    return (
+      <Svg size={size} stroke={1.8}>
+        <path d="M9 18V5.5l11-2v12.5" />
+        <circle cx="6.5" cy="18" r="2.5" />
+        <circle cx="17.5" cy="16" r="2.5" />
+      </Svg>
+    );
+  }
+  if (type === 'archive') {
+    return (
+      <Svg size={size} stroke={1.8}>
+        <path d="M4 7.5h16v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" />
+        <path d="M3 4.5h18v3H3z" />
+        <path d="M10 11.5h4" />
+      </Svg>
+    );
+  }
   return (
     <Svg size={size} stroke={1.8}>
       <path d="M14 2.5H7a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5z" />
@@ -82,4 +109,16 @@ export const CheckIcon = ({ size = 16 }: { size?: number }) => (
 );
 export const AlertIcon = ({ size = 16 }: { size?: number }) => (
   <Svg size={size}><circle cx="12" cy="12" r="9.5" /><path d="M12 7.5v5.5M12 16.5h.01" /></Svg>
+);
+export const FolderIcon = ({ size = 20 }: { size?: number }) => (
+  <Svg size={size} stroke={1.8}><path d="M3 7.5a2 2 0 0 1 2-2h4.2l2 2.2H19a2 2 0 0 1 2 2v8.8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M3 10.5h18" /></Svg>
+);
+export const ChevronIcon = ({ size = 18 }: { size?: number }) => (
+  <Svg size={size} stroke={2.2}><path d="m9 6 6 6-6 6" /></Svg>
+);
+export const StackIcon = ({ size = 16 }: { size?: number }) => (
+  <Svg size={size}><path d="M5 6.5h14M5 12h14M5 17.5h9" /></Svg>
+);
+export const HomeFolderIcon = ({ size = 16 }: { size?: number }) => (
+  <Svg size={size}><path d="M3.5 11 12 4l8.5 7" /><path d="M5.5 9.5V19a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5V9.5" /></Svg>
 );

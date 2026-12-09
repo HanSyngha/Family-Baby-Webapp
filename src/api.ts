@@ -1348,15 +1348,20 @@ export const api = {
   housingPhotoUrl: (file: string, v: string | null) =>
     `${BASE}/housing/photos/${encodeURIComponent(file)}${v ? `?v=${encodeURIComponent(v)}` : ''}`,
 
-  // 문서 (승하·하람 전용 — 다른 계정은 404). space를 빼고 q를 주면 두 공간을 함께 찾는다.
-  getDocs: (params: { space?: DocSpace; q?: string; category?: string | null; cursor?: string | null }) => {
+  // 파일(옛 문서) (승하·하람 전용 — 다른 계정은 404). space를 빼고 q를 주면 두 공간을 함께 찾는다.
+  // folder를 주면 정확히 그 폴더('' = 맨 위)만 이름순, 안 주면 날짜순.
+  getDocs: (params: { space?: DocSpace; q?: string; category?: string | null; folder?: string | null; cursor?: string | null }) => {
     const qs = new URLSearchParams();
     if (params.space) qs.set('space', params.space);
     if (params.q) qs.set('q', params.q);
     if (params.category) qs.set('category', params.category);
+    if (params.folder !== undefined && params.folder !== null) qs.set('folder', params.folder);
     if (params.cursor) qs.set('cursor', params.cursor);
     return request<{ items: DocItem[]; nextCursor: string | null }>(`/docs?${qs}`);
   },
+  /** 폴더 한 단계: path 바로 아래 폴더들(각각 아래 전체 합계)과 path 아래 전체 합계 */
+  getDocTree: (space: DocSpace, path: string) =>
+    request<DocTree>(`/docs/tree?${new URLSearchParams({ space, path })}`),
   getDocCategories: (space: DocSpace) =>
     request<{ total: number; categories: { name: string; count: number }[] }>(`/docs/categories?space=${space}`),
   updateDoc: (id: number, patch: DocPatch) =>
@@ -1694,7 +1699,25 @@ export interface DocItem {
   updatedAt: string;
   v: string;
   preview: string | null;
+  /** 폴더 자리('a/b', 맨 위는 '') */
+  folder: string;
+  /** 파일이 폴더 tree에 원래 이름으로 있는지(아니면 옛 저장소) */
+  inTree: boolean;
   snippet?: string | null;
+}
+
+export interface DocFolder {
+  name: string;
+  path: string;
+  files: number;
+  size: number;
+}
+
+export interface DocTree {
+  path: string;
+  folders: DocFolder[];
+  files: number;
+  size: number;
 }
 
 export interface DocPatch {

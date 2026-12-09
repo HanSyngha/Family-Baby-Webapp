@@ -3,9 +3,9 @@ import { api, ApiError, type DocItem, type DocSpace, type User } from '../../api
 import { useBackClose } from '../../hooks/useBackClose';
 import { showToast } from '../ui/Toast';
 import { Sheet, useEscape } from './DocViewer';
-import { AlertIcon, CheckIcon, CloseIcon, LockIcon, PeopleIcon, TypeIcon } from './DocIcons';
+import { AlertIcon, CheckIcon, CloseIcon, FolderIcon, LockIcon, PeopleIcon, TypeIcon } from './DocIcons';
 import {
-  DOC_CATEGORIES, DOC_MAX_BYTES, fileExt, fmtSize, isAllowedFile, isHtmlFile, partnerName, titleFromFileName,
+  DOC_CATEGORIES, DOC_MAX_BYTES, PDF_TEXT_MAX_BYTES, fileExt, fmtSize, folderLabel, isHtmlFile, partnerName, titleFromFileName, typeFromExt,
   type DocType,
 } from './format';
 
@@ -28,6 +28,8 @@ interface Entry {
 interface Props {
   files: File[];
   space: DocSpace;
+  /** 폴더 보기에서 열었으면 지금 폴더('' = 서버 기본 폴더) */
+  folder: string;
   user: User;
   onClose: () => void;
   /** 한 건이라도 올라갔으면(목록 새로고침) */
@@ -39,16 +41,12 @@ const PDF_TEXT_TIMEOUT_MS = 20_000;
 
 function entryType(e: Entry): DocType {
   if (e.html) return 'report';
-  const ext = fileExt(e.file.name, e.file.type);
-  if (ext === 'pdf') return 'pdf';
-  if (ext === 'jpg' || ext === 'jpeg' || ext === 'png' || ext === 'webp' || ext === 'heic') return 'image';
-  return 'other';
+  return typeFromExt(fileExt(e.file.name, e.file.type));
 }
 
 function makeEntries(files: File[]): Entry[] {
   return files.map((file, i) => {
     const html = isHtmlFile(file);
-    const allowed = isAllowedFile(file);
     const tooBig = file.size > DOC_MAX_BYTES;
     return {
       key: `${i}-${file.name}-${file.size}`,
@@ -58,9 +56,9 @@ function makeEntries(files: File[]): Entry[] {
       category: html ? '보고서' : '기타',
       tags: '',
       docDate: '',
-      status: !allowed || tooBig || file.size === 0 ? 'skip' : 'ready',
+      status: tooBig || file.size === 0 ? 'skip' : 'ready',
       progress: 0,
-      message: !allowed ? '올릴 수 없는 형식이에요' : tooBig ? '50MB가 넘어요' : file.size === 0 ? '빈 파일이에요' : '',
+      message: tooBig ? '2GB가 넘어요' : file.size === 0 ? '빈 파일이에요' : '',
       doc: null,
     };
   });
@@ -79,8 +77,9 @@ async function readPdfText(file: File): Promise<{ text: string; pages: number } 
   }
 }
 
-export default function UploadSheet({ files, space, user, onClose, onUploaded, onOpenDoc }: Props) {
+export default function UploadSheet({ files, space, folder: initialFolder, user, onClose, onUploaded, onOpenDoc }: Props) {
   const [entries, setEntries] = useState<Entry[]>(() => makeEntries(files));
+  const [folder, setFolder] = useState(initialFolder);
   const [phase, setPhase] = useState<'edit' | 'running' | 'finished'>('edit');
   const [run, setRun] = useState({ i: 0, n: 0 });
   const stopRef = useRef(false);
@@ -109,7 +108,7 @@ export default function UploadSheet({ files, space, user, onClose, onUploaded, o
     const queue = entries.filter(e => e.status === 'ready' || e.status === 'error');
     if (queue.length === 0) return;
     if (queue.some(e => !e.title.trim())) {
-      showToast('제목이 빈 문서가 있어요');
+      showToast('제목이 빈 파일이 있어요');
       return;
     }
     stopRef.current = false;
@@ -125,7 +124,8 @@ export default function UploadSheet({ files, space, user, onClose, onUploaded, o
       if (e.docDate) form.append('docDate', e.docDate);
       form.append('visibility', shared ? 'both' : 'me');
       form.append('kind', e.html ? 'html' : 'file');
-      if (entryType(e) === 'pdf') {
+      if (folder.trim()) form.append('folder', folder.trim());
+      if (entryType(e) === 'pdf' && e.file.size <= PDF_TEXT_MAX_BYTES) {
         update(e.key, { status: 'reading', message: '' });
         const extracted = await readPdfText(e.file);
         if (extracted) {
@@ -152,10 +152,10 @@ export default function UploadSheet({ files, space, user, onClose, onUploaded, o
   };
 
   return (
-    <Sheet label="문서 올리기" onClose={phase === 'running' ? () => {} : close} wide>
+    <Sheet label="파일 올리기" onClose={phase === 'running' ? () => {} : close} wide>
       <div className="dc-sheetHead">
         <div className="dc-sheetTitleWrap">
-          <h2 className="dc-sheetTitle">문서 올리기</h2>
+          <h2 className="dc-sheetTitle">파일 올리기</h2>
           <span className="dc-sheetSub">{entries.length}개 고름</span>
         </div>
         <button type="button" className="dc-iconBtn" onClick={close} aria-label="닫기"><CloseIcon /></button>
@@ -168,6 +168,25 @@ export default function UploadSheet({ files, space, user, onClose, onUploaded, o
           <span>{shared ? `${partner}님도 볼 수 있어요` : '나만 볼 수 있어요. 나중에 공유할 수 있어요.'}</span>
         </div>
       </div>
+
+      <label className="dc-field dc-folderField">
+        <span className="dc-fieldLabel">폴더 <small>‘/’로 하위 폴더 · 비우면 ‘올린 파일’(보고서는 ‘보고서’)</small></span>
+        <span className="dc-folderInputWrap">
+          <span className="dc-folderInputIcon" aria-hidden="true"><FolderIcon size={18} /></span>
+          <input
+            className="dc-input dc-folderInput"
+            value={folder}
+            maxLength={400}
+            placeholder="올린 파일"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            disabled={phase !== 'edit'}
+            onChange={ev => setFolder(ev.target.value)}
+          />
+        </span>
+      </label>
+      <p className="dc-uploadLimit">어떤 형식이든 한 파일 2GB까지 올릴 수 있어요.</p>
 
       <div className="dc-uploadList">
         {entries.map(e => (
@@ -185,7 +204,7 @@ export default function UploadSheet({ files, space, user, onClose, onUploaded, o
       <div className="dc-uploadFooter">
         {phase === 'edit' && (
           <button type="button" className="dc-primaryBtn dc-uploadGo" onClick={start} disabled={runnable.length === 0}>
-            {runnable.length > 0 ? `${runnable.length}개 올리기` : '올릴 수 있는 문서가 없어요'}
+            {runnable.length > 0 ? `${runnable.length}개 올리기` : '올릴 수 있는 파일이 없어요'}
           </button>
         )}
         {phase === 'running' && (
@@ -196,7 +215,7 @@ export default function UploadSheet({ files, space, user, onClose, onUploaded, o
         )}
         {phase === 'finished' && (
           <div className="dc-uploadFinished">
-            <span className="dc-uploadSummary">{doneCount > 0 ? `${doneCount}개 올렸어요` : '새로 올린 문서가 없어요'}</span>
+            <span className="dc-uploadSummary">{doneCount > 0 ? `${doneCount}개 올렸어요` : '새로 올린 파일이 없어요'}</span>
             {runnable.length > 0 && (
               <button type="button" className="dc-secondaryBtn" onClick={start}>실패한 것 다시</button>
             )}
@@ -245,7 +264,7 @@ function UploadCard({ entry: e, editable, onChange, onRemove, onOpen }: {
               </select>
             </label>
             <label className="dc-field">
-              <span className="dc-fieldLabel">문서 날짜</span>
+              <span className="dc-fieldLabel">날짜</span>
               <input className="dc-input" type="date" value={e.docDate} onChange={ev => onChange({ docDate: ev.target.value })} />
             </label>
           </div>
@@ -266,11 +285,13 @@ function UploadCard({ entry: e, editable, onChange, onRemove, onOpen }: {
               <span className="dc-progress"><span style={{ width: `${e.progress}%` }} /></span>
             </>
           )}
-          {e.status === 'done' && <span className="dc-uploadMsg dc-uploadMsgOk">{e.title}</span>}
+          {e.status === 'done' && (
+            <span className="dc-uploadMsg dc-uploadMsgOk">{e.title}{e.doc ? <span className="dc-uploadWhere">· {folderLabel(e.doc.folder)}</span> : null}</span>
+          )}
           {e.status === 'dup' && (
             <span className="dc-uploadMsg dc-uploadMsgWarn">
               {e.message}
-              {e.doc && <button type="button" className="dc-linkBtn" onClick={() => onOpen(e.doc!)}>그 문서 열기</button>}
+              {e.doc && <button type="button" className="dc-linkBtn" onClick={() => onOpen(e.doc!)}>그 파일 열기</button>}
             </span>
           )}
           {e.status === 'error' && <span className="dc-uploadMsg dc-uploadMsgErr"><AlertIcon size={14} /> {e.message}</span>}

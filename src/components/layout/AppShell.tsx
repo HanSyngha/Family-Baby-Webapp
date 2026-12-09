@@ -61,7 +61,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/immigration', label: '이민', description: '싱가포르 이주 안건·할 일', icon: ImmigrationIcon, immigrationOnly: true, archived: true },
   { path: '/ledger', label: '가계부', description: '싱가포르 생활비 지출 (SGD)', icon: LedgerIcon, ledgerOnly: true, archived: true },
   { path: '/housing', label: '집 구하기', description: '싱가포르 월세집 후보', icon: HousingIcon, housingOnly: true, archived: true },
-  { path: '/docs', label: '문서', description: '중요 문서·보고서 모음', icon: DocsIcon, docsOnly: true, archived: true },
+  { path: '/docs', label: '파일', description: '문서·백업 파일 보관함', icon: DocsIcon, docsOnly: true, archived: true },
   { path: '/trip', label: '여행', icon: TripIcon, hidden: !SHOW_TRIP_TAB },
   { path: '/parenting', label: '육아', description: '수유·수면·기저귀·성장 기록', icon: ParentingIcon, archived: true },
   { path: '/life', label: '생활', description: '캘린더·할 일·노트', icon: LifeIcon, archived: true },

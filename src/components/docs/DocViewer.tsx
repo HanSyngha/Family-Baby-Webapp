@@ -4,8 +4,8 @@ import { createPortal } from 'react-dom';
 import { api, ApiError, type DocItem, type User } from '../../api';
 import { useBackClose } from '../../hooks/useBackClose';
 import { showToast } from '../ui/Toast';
-import { DOC_CATEGORIES, docDateLabel, docType, fmtDate, fmtSize, partnerName, typeLabel } from './format';
-import { AlertIcon, CloseIcon, DownloadIcon, EditIcon, LockIcon, MoreIcon, PeopleIcon, TrashIcon, TypeIcon } from './DocIcons';
+import { DOC_CATEGORIES, docDateLabel, docType, fmtDate, fmtSize, folderLabel, isViewableImage, partnerName, typeLabel } from './format';
+import { AlertIcon, CloseIcon, DownloadIcon, EditIcon, FolderIcon, LockIcon, MoreIcon, PeopleIcon, TrashIcon, TypeIcon } from './DocIcons';
 import { ZoomImage } from './zoom';
 
 // pdf.js는 PDF를 열 때만 받는다(별도 청크).
@@ -60,7 +60,8 @@ export default function DocViewer({ doc, user, onClose, onChanged, onDeleted }: 
     return () => window.removeEventListener('message', onMessage);
   }, [type]);
 
-  const dark = type === 'pdf' || type === 'image';
+  const viewableImage = type === 'image' && isViewableImage(doc);
+  const dark = !failed && (type === 'pdf' || viewableImage || type === 'video');
   const partner = partnerName(user.id);
 
   return createPortal(
@@ -115,10 +116,16 @@ export default function DocViewer({ doc, user, onClose, onChanged, onDeleted }: 
               <PdfView key={fileUrl} url={fileUrl} onFail={setFailed} />
             </Suspense>
           ))}
-        {type === 'image' && (failed
+        {type === 'image' && (viewableImage && !failed
+          ? <ZoomImage key={fileUrl} src={fileUrl} alt={doc.title} onError={() => setFailed('사진을 불러오지 못했어요')} />
+          : <Fallback doc={doc} message={failed ?? undefined} />)}
+        {type === 'video' && (failed
           ? <Fallback doc={doc} message={failed} />
-          : <ZoomImage key={fileUrl} src={fileUrl} alt={doc.title} onError={() => setFailed('사진을 불러오지 못했어요')} />)}
-        {type === 'other' && <Fallback doc={doc} />}
+          : <MediaView key={fileUrl} kind="video" doc={doc} url={fileUrl} onFail={setFailed} />)}
+        {type === 'audio' && (failed
+          ? <Fallback doc={doc} message={failed} />
+          : <MediaView key={fileUrl} kind="audio" doc={doc} url={fileUrl} onFail={setFailed} />)}
+        {(type === 'archive' || type === 'other') && <Fallback doc={doc} />}
       </div>
 
       {menuOpen && (
@@ -162,32 +169,88 @@ export default function DocViewer({ doc, user, onClose, onChanged, onDeleted }: 
   );
 }
 
-/** 앱에서 바로 못 보는 형식(docx 등)·열기 실패: 아이콘 + 내려받기 + 본문 앞부분 */
+/**
+ * 영상·소리: 서버 주소(Range 스트리밍)를 그대로 재생한다. 재생 오류면 세션을 한 번 이어 붙여 다시 해 보고,
+ * 그래도 안 되면(mov·mkv 코덱 등) 내려받기 카드로.
+ */
+function MediaView({ kind, doc, url, onFail }: { kind: 'video' | 'audio'; doc: DocItem; url: string; onFail: (msg: string) => void }) {
+  const [attempt, setAttempt] = useState(0);
+  const failMsg = kind === 'video'
+    ? '이 영상은 앱에서 재생할 수 없어요. 내려받아서 열어 주세요.'
+    : '이 소리 파일은 앱에서 재생할 수 없어요. 내려받아서 열어 주세요.';
+  const onError = () => {
+    if (attempt > 0) {
+      onFail(failMsg);
+      return;
+    }
+    void api.refreshDocSession().then(ok => (ok ? setAttempt(1) : onFail(failMsg)), () => onFail(failMsg));
+  };
+  if (kind === 'video') {
+    return (
+      <div className="dc-videoStage">
+        <video key={attempt} className="dc-video" src={url} controls playsInline preload="metadata" onError={onError} />
+      </div>
+    );
+  }
+  return (
+    <div className="dc-fallback">
+      <div className="dc-fallbackCard dc-audioCard">
+        <span className="dc-typeTile dc-typeTileLg dc-type-audio"><TypeIcon type="audio" size={30} /></span>
+        <div className="dc-fallbackName">{doc.title}</div>
+        <div className="dc-fallbackMeta">{typeLabel(doc)} · {fmtSize(doc.size)}</div>
+        <audio key={attempt} className="dc-audio" src={url} controls preload="metadata" onError={onError} />
+        <FileFacts doc={doc} />
+        <a className="dc-secondaryBtn" href={api.docFileUrl(doc, true)} download={doc.origName}>
+          <DownloadIcon size={18} /> 내려받기
+        </a>
+      </div>
+    </div>
+  );
+}
+
+/** 날짜·폴더·원래 파일 이름 */
+function FileFacts({ doc }: { doc: DocItem }) {
+  return (
+    <dl className="dc-facts">
+      <div><dt>날짜</dt><dd>{docDateLabel(doc)}</dd></div>
+      <div><dt>폴더</dt><dd><FolderIcon size={13} /> {folderLabel(doc.folder)}</dd></div>
+      <div><dt>파일</dt><dd className="dc-factsName">{doc.origName}</dd></div>
+    </dl>
+  );
+}
+
+/** 앱에서 바로 못 보는 형식(docx·압축 등)·열기 실패: 아이콘·이름·크기·날짜·폴더 + 내려받기 + 본문 앞부분(압축은 들어 있는 파일) */
 function Fallback({ doc, message }: { doc: DocItem; message?: string }) {
   const type = docType(doc);
   const heic = doc.mime === 'image/heic';
   const text = doc.mime.startsWith('text/') && !!doc.preview;
+  const archive = type === 'archive';
   return (
     <div className="dc-fallback">
       <div className="dc-fallbackCard">
         <span className={`dc-typeTile dc-typeTileLg dc-type-${type}`}><TypeIcon type={type} size={30} /></span>
         <div className="dc-fallbackName">{doc.title}</div>
         <div className="dc-fallbackMeta">{typeLabel(doc)} · {fmtSize(doc.size)}</div>
+        <FileFacts doc={doc} />
         <p className="dc-fallbackMsg">
           {message ?? (heic
             ? 'HEIC 사진은 앱에서 바로 볼 수 없어요. 내려받아서 열어 주세요.'
             : text
               ? '글 파일이에요. 아래에서 내용을 볼 수 있어요.'
-              : '이 형식은 앱에서 바로 볼 수 없어요. 내려받아서 열어 주세요.')}
+              : archive
+                ? (doc.preview ? '압축 파일이에요. 아래에서 들어 있는 파일을 볼 수 있어요.' : '압축 파일은 앱에서 열 수 없어요. 내려받아서 열어 주세요.')
+                : '미리 볼 수 없는 형식이에요. 내려받아서 열어 주세요.')}
         </p>
         <a className="dc-primaryBtn" href={api.docFileUrl(doc, true)} download={doc.origName}>
           <DownloadIcon size={18} /> 내려받기
         </a>
       </div>
       {doc.preview && (
-        <section className="dc-previewText" aria-label="본문 미리보기">
-          <div className="dc-previewLabel">본문 미리보기</div>
-          <p>{doc.preview}{doc.preview.length >= 1500 ? '…' : ''}</p>
+        <section className={`dc-previewText ${archive ? 'dc-previewList' : ''}`} aria-label={archive ? '들어 있는 파일' : '본문 미리보기'}>
+          <div className="dc-previewLabel">{archive ? '들어 있는 파일' : '본문 미리보기'}</div>
+          {archive
+            ? <pre>{doc.preview}{doc.preview.length >= 1500 ? '\n…' : ''}</pre>
+            : <p>{doc.preview}{doc.preview.length >= 1500 ? '…' : ''}</p>}
         </section>
       )}
     </div>
@@ -207,7 +270,7 @@ function MoreSheet({ doc, partner, onClose, onPick }: {
   useBackClose(true, onClose, 'docs-more');
   useEscape(onClose);
   return (
-    <Sheet label="문서 더보기" onClose={onClose}>
+    <Sheet label="파일 더보기" onClose={onClose}>
       <div className="dc-infoHead">
         <div className="dc-sheetTitle">{doc.title}</div>
         <div className="dc-infoMeta">
@@ -219,7 +282,7 @@ function MoreSheet({ doc, partner, onClose, onPick }: {
           <div className="dc-tags">{doc.tags.map(t => <span key={t} className="dc-tag">#{t}</span>)}</div>
         )}
         {doc.summary && <p className="dc-infoSummary">{doc.summary}</p>}
-        <div className="dc-infoFile">파일 {doc.origName} · {fmtDate(doc.createdAt)} 올림{doc.space === 'shared' ? ` · ${doc.createdByName}` : ''}</div>
+        <div className="dc-infoFile">폴더 {folderLabel(doc.folder)} · 파일 {doc.origName} · {fmtDate(doc.createdAt)} 올림{doc.space === 'shared' ? ` · ${doc.createdByName}` : ''}</div>
       </div>
       <div className="dc-actions">
         <a className="dc-action" href={api.docFileUrl(doc, true)} download={doc.origName} onClick={onClose}>
@@ -245,7 +308,7 @@ function MoreSheet({ doc, partner, onClose, onPick }: {
           </>
         ) : (
           <p className="dc-readOnlyNote">
-            <AlertIcon /> {doc.createdByName}님이 올린 문서예요. 보기·내려받기만 할 수 있어요.
+            <AlertIcon /> {doc.createdByName}님이 올린 파일이에요. 보기·내려받기만 할 수 있어요.
           </p>
         )}
       </div>
@@ -276,7 +339,7 @@ function ConfirmSheet({ kind, doc, partner, onClose, onDone }: {
       button: '공유 취소',
     },
     delete: {
-      title: '이 문서를 지울까요?',
+      title: '이 파일을 지울까요?',
       desc: `파일까지 지워지고 되돌릴 수 없어요.${doc.space === 'shared' ? ` ${partner}님도 더 이상 볼 수 없어요.` : ''}`,
       button: '지우기',
     },
@@ -365,7 +428,7 @@ function EditSheet({ doc, onClose, onSaved }: { doc: DocItem; onClose: () => voi
             </select>
           </label>
           <label className="dc-field">
-            <span className="dc-fieldLabel">문서 날짜</span>
+            <span className="dc-fieldLabel">날짜</span>
             <input className="dc-input" type="date" value={docDate} onChange={e => setDocDate(e.target.value)} />
           </label>
         </div>

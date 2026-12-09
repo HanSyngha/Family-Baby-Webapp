@@ -34,7 +34,26 @@ import { discardPendingUploadPushes } from './upload-queue.js';
 import db from './db.js';
 
 // Node 20 기본 requestTimeout(5분)은 국제망 대용량 영상 업로드를 강제 종료시키므로 해제한다.
-const app = Fastify({ logger: true, requestTimeout: 0 });
+const app = Fastify({
+  logger: {
+    serializers: {
+      // Fastify 기본 요청 기록과 같되, 파일 탭(/api/docs) 주소의 쿼리(폴더 이름·검색어·커서)는 남기지 않는다.
+      req(req) {
+        const r = req as typeof req & { host?: string; ip?: string };
+        const url = String(req.url ?? '');
+        return {
+          method: req.method,
+          url: url.startsWith('/api/docs') ? url.split('?')[0] : url,
+          version: req.headers?.['accept-version'] as string | undefined,
+          host: r.host,
+          remoteAddress: r.ip,
+          remotePort: req.socket ? req.socket.remotePort : undefined,
+        };
+      },
+    },
+  },
+  requestTimeout: 0,
+});
 
 // 플러그인 등록
 await app.register(fastifyCors, { origin: true, credentials: true });

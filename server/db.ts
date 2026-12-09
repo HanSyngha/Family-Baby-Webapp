@@ -4,7 +4,7 @@ import fs from 'fs';
 import { reconcilePeanutReferences } from './peanut-sync.js';
 import { ADMIN_USER_IDS } from './admins.js';
 import { HOUSING_SCHEMA } from './housing.js';
-import { DOCS_SCHEMA } from './docs.js';
+import { DOCS_SCHEMA, migrateDocsSchema } from './docs.js';
 
 const DATA_DIR = path.resolve('data');
 const DB_PATH = path.join(DATA_DIR, 'peanut-family.db');
@@ -956,9 +956,11 @@ try {
 
 // ============================================================
 // 문서 (관리자 2명 전용) — 중요 문서·보고서. 파일 자체는 data/docs/ (갤러리 originals와 분리).
+// 폴더 tree 칸(relPath·folder)은 migrateDocsSchema가 옛 DB에 더한다(파일은 data/files/).
 // ============================================================
 try {
   db.exec(DOCS_SCHEMA);
+  migrateDocsSchema(db);
 } catch (e) { console.error('[DB] docs schema error:', e); }
 
 // 기존 파일들의 해시를 채워넣기 (quick hash: head+tail+size)
