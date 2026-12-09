@@ -61,9 +61,17 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
          */
         fun putChunkWithCookie(url: String, cookie: String?, appMode: String?, bytes: ByteArray): Int {
             val req = Request.Builder().url(url).put(bytes.toRequestBody(octetType))
+                .header("X-Chunk-Sha256", sha256Hex(bytes, bytes.size))
             if (!cookie.isNullOrEmpty()) req.header("Cookie", cookie)
             if (!appMode.isNullOrEmpty()) req.header("X-App-Mode", appMode)
             return chunkClient.newCall(req.build()).execute().use { it.code }
+        }
+
+        /** 조각 체크섬: 서버가 받은 바이트와 대조해 다르면 그 조각을 받지 않는다 */
+        fun sha256Hex(buf: ByteArray, len: Int): String {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            md.update(buf, 0, len)
+            return md.digest().joinToString("") { "%02x".format(it) }
         }
 
         /** 이어 올리기 기록의 이름 */
@@ -355,10 +363,12 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
     /** 조각 하나. 실패하면 두 번 더 시도한다. 반환: HTTP 코드(네트워크 오류면 0). */
     private fun putChunk(token: String, uploadId: String, idx: Int, buf: ByteArray, len: Int): Int {
         var last = 0
+        val sha = sha256Hex(buf, len)
         for (attempt in 0 until 3) {
             last = try {
                 val req = Request.Builder().url("$baseUrl/api/media/upload/chunk/$uploadId/$idx")
                     .header("Authorization", "Bearer $token")
+                    .header("X-Chunk-Sha256", sha)
                     .put(buf.toRequestBody(octetType, 0, len)).build()
                 chunkClient.newCall(req).execute().use { it.code }
             } catch (e: Exception) { 0 }

@@ -3,7 +3,9 @@ package me.synology.syngha.peanutfamily
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ContentUris
 import android.content.Context
+import android.provider.MediaStore
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -29,6 +31,45 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     private val chunkResume get() = ctx.getSharedPreferences("peanut_backup_chunks", Context.MODE_PRIVATE)
     private val shouldStop: () -> Boolean = { isStopped || BackupPrefs.stopRequested(ctx) }
 
+    // 올렸지만 서버 갤러리에 등록됐는지 아직 확인 못 한 항목("v:<id>"/"p:<id>" → "보낸 시각|이름|형식").
+    // 서버는 파일을 받으면 바로 '받았다'고 답하고 등록(썸네일·영상 처리)은 그 뒤에 한다. 그 사이 처리 실패나
+    // 서버 재시작이 있으면 파일이 갤러리에 없는데 폰은 백업된 줄 알게 된다 → 등록을 확인한 뒤에만 '백업됨'으로 적는다.
+    private val sent get() = ctx.getSharedPreferences("peanut_backup_sent", Context.MODE_PRIVATE)
+    private fun sentKey(id: Long, isVideo: Boolean) = (if (isVideo) "v:" else "p:") + id
+    private fun rememberSent(item: MediaItem) {
+        sent.edit().putString(sentKey(item.id, item.isVideo), "${now()}|${item.displayName}|${item.mimeType}").apply()
+    }
+
+    /**
+     * 지난 회차에 올린 항목이 서버에 등록됐는지 확인한다. 등록됐으면 '백업됨'으로 적고,
+     * 30분이 지나도 없으면(처리 실패·서버 재시작으로 유실) 다시 올린다.
+     */
+    private fun confirmSent(api: BackupApi, token: String, hasLocation: Boolean) {
+        for ((key, raw) in sent.all) {
+            if (shouldStop()) return
+            val parts = (raw as? String)?.split('|', limit = 3) ?: continue
+            val at = parts.getOrNull(0)?.toLongOrNull() ?: continue
+            if (now() - at < CONFIRM_AFTER_MS) continue
+            val isVideo = key.startsWith("v:")
+            val id = key.substring(2).toLongOrNull() ?: continue
+            try {
+                val base = if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                val readUri = MediaScanner.readUri(ContentUris.withAppendedId(base, id), hasLocation)
+                val size = MediaScanner.sizeOf(ctx.contentResolver, readUri)
+                if (size == null) { sent.edit().remove(key).apply(); continue }    // 폰에서 지워진 파일
+                val hash = QuickHash.compute(ctx.contentResolver, readUri, size)
+                when (api.isDuplicate(token, hash)) {
+                    true -> { VerifiedStore.mark(ctx, id, isVideo); sent.edit().remove(key).apply() }
+                    false -> {
+                        val code = api.uploadSmart(token, readUri, parts.getOrElse(1) { "file" }, parts.getOrElse(2) { if (isVideo) "video/mp4" else "image/jpeg" }, size, hash, chunkResume, shouldStop)
+                        if (code in 200..299) sent.edit().putString(key, "${now()}|${parts.getOrElse(1) { "file" }}|${parts.getOrElse(2) { "" }}").apply()
+                    }
+                    null -> {}   // 확인 실패 → 다음 회차에 다시
+                }
+            } catch (e: Exception) { /* 다음 회차에 다시 */ }
+        }
+    }
+
     companion object {
         // 주기(periodic) 작업과 '지금 백업'(oneshot)은 유니크 이름이 달라 동시에 돌 수 있다.
         // 둘 다 같은 포그라운드 알림 id(42)로 setForeground를 호출하면, 한쪽이 끝날 때 공유 알림/
@@ -39,6 +80,8 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         // 전체 대조 스윕의 회차당 시간 예산. WorkManager 포그라운드 작업은 10분 근처에서
         // 잘리므로, 업로드 루프가 쓴 시간까지 감안해 넉넉히 남긴다.
         private const val SWEEP_BUDGET_MS = 4 * 60 * 1000L
+        /** 올린 뒤 이만큼 지나도 서버에 없으면 유실로 보고 다시 올린다(영상 처리 시간 여유) */
+        private const val CONFIRM_AFTER_MS = 30 * 60 * 1000L
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -75,6 +118,8 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             BackupPrefs.setState(ctx, now(), 0, false, "토큰 갱신 실패(네트워크)")
             return@withContext Result.success()
         }
+
+        confirmSent(api, access, hasLocationPermission())
 
         // 커서 최초 초기화: 기존 전체 백업 옵션이 아니면 '지금'부터
         if (!BackupPrefs.cursorInitialized(ctx)) {
@@ -119,7 +164,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             // 이미 서버에 있다고 확인된 항목은 파일을 읽지 않고 지나간다. 커서가 0(기존 사진 전부 백업)이면
             // date_added NULL 항목(dateAdded=0)은 커서를 전진시키지 못해 회차마다 처음부터 다시 오는데,
             // 여기서 거르지 않으면 수만 장을 매번 다시 해싱하느라 영영 앞으로 못 간다.
-            if ((if (item.isVideo) verifiedVideos else verifiedPhotos).contains(item.id)) {
+            if ((if (item.isVideo) verifiedVideos else verifiedPhotos).contains(item.id) || sent.contains(sentKey(item.id, item.isVideo))) {
                 if (advance) BackupPrefs.setCursor(ctx, item.dateAdded)
                 done++
                 continue
@@ -131,7 +176,8 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 val realSize = MediaScanner.sizeOf(ctx.contentResolver, readUri) ?: item.size
                 val hash = QuickHash.compute(ctx.contentResolver, readUri, realSize)
 
-                if (api.isDuplicate(token, hash) != true) {
+                val already = api.isDuplicate(token, hash) == true
+                if (!already) {
                     var code = api.uploadSmart(token, readUri, item.displayName, item.mimeType, realSize, hash, chunkResume, shouldStop)
                     if (code == 401) {  // access 만료 → 1회 재발급 후 재시도
                         access = api.refreshAccessToken(refresh)
@@ -149,9 +195,9 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                         continue
                     }
                 }
-                // 업로드 성공 또는 이미 존재(중복) → 서버에 원본이 있다는 게 확인된 것.
-                // 진행률을 내려고 나중에 다시 해싱하지 않도록 여기서 남겨둔다.
-                VerifiedStore.mark(ctx, item.id, item.isVideo)
+                // 이미 존재(중복)면 서버에 원본이 있다는 게 확인된 것 → 바로 남긴다.
+                // 방금 올린 것은 서버가 등록을 마쳤는지 다음 회차에 확인한 뒤에 남긴다(confirmSent).
+                if (already) VerifiedStore.mark(ctx, item.id, item.isVideo) else rememberSent(item)
                 chunkResume.edit().remove(BackupApi.resumeKey(hash, realSize)).apply()
                 if (advance) BackupPrefs.setCursor(ctx, item.dateAdded)
                 done++
@@ -205,6 +251,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             val verifiedVideos = VerifiedStore.idsOf(ctx, true)
             for (item in all) {
                 if ((if (item.isVideo) verifiedVideos else verifiedPhotos).contains(item.id)) continue
+                if (sent.contains(sentKey(item.id, item.isVideo))) { reachedEnd = false; continue }   // 등록 확인 대기 중(confirmSent 담당)
                 if (isStopped || BackupPrefs.stopRequested(ctx) || now() > deadline) {
                     reachedEnd = false
                     break
@@ -219,7 +266,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                         false -> if (!uploadMissing) missing++ else {
                             val code = api.uploadSmart(accessToken, readUri, item.displayName, item.mimeType, realSize, hash, chunkResume, shouldStop)
                             when {
-                                code in 200..299 -> { VerifiedStore.mark(ctx, item.id, item.isVideo); uploaded++ }
+                                code in 200..299 -> { rememberSent(item); uploaded++ }
                                 // 서버가 받지 않는 형식 등 다시 해도 같은 결과 → 재시도 대상에서 뺀다
                                 code in 400..499 && code != 401 && code != 408 && code != 429 -> missing++
                                 else -> errors++

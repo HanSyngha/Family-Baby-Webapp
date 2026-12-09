@@ -503,6 +503,8 @@ export function registerMediaRoutes(app: FastifyInstance) {
       visibility: vis,
       ownerId,
       albumId: targetAlbumId,
+      // 올리는 쪽이 원본에서 구한 빠른 해시. 마무리 때 합친 파일의 해시와 다르면 받지 않는다.
+      hash: typeof body.hash === 'string' && /^[0-9a-f]{64}$/.test(body.hash) ? body.hash : null,
       createdAt: Date.now(),
     }));
 
@@ -543,6 +545,16 @@ export function registerMediaRoutes(app: FastifyInstance) {
       if (stat.size !== expectedBytes) {
         fs.unlinkSync(tmpPath);
         return reply.code(400).send({ error: `Chunk size mismatch (${stat.size} != ${expectedBytes})` });
+      }
+      // 조각 체크섬(앱이 보냄): 보낸 바이트와 받은 바이트가 다르면 받지 않는다 → 올리는 쪽이 그 조각만 다시 보낸다.
+      const wantSha = request.headers['x-chunk-sha256'];
+      if (typeof wantSha === 'string' && wantSha) {
+        const gotSha = crypto.createHash('sha256').update(fs.readFileSync(tmpPath)).digest('hex');
+        if (gotSha !== wantSha.toLowerCase()) {
+          fs.unlinkSync(tmpPath);
+          app.log.warn({ uploadId, chunkIndex }, 'Chunk checksum mismatch');
+          return reply.code(400).send({ error: 'Chunk checksum mismatch' });
+        }
       }
       fs.renameSync(tmpPath, finalPath);
       // 세션 활동 시각 갱신 (오래 걸리는 대용량 업로드가 정리 대상에 걸리지 않게)
@@ -611,6 +623,12 @@ export function registerMediaRoutes(app: FastifyInstance) {
       }
 
       const fileHash = await computeQuickHash(filePath, stat.size);
+      // 합친 파일이 올리는 쪽 원본과 다르면(앞·뒤 4MB·크기 기준) 깨진 파일이다 → 등록하지 않고 지운다. 올리는 쪽은 처음부터 다시 올린다.
+      if (meta.hash && meta.hash !== fileHash) {
+        try { fs.unlinkSync(filePath); } catch {}
+        app.log.error({ uploadId, size: stat.size }, 'Chunked upload hash mismatch → discarded');
+        return { code: 409, body: { error: 'Hash mismatch' } };
+      }
       const existing = db.prepare('SELECT id FROM media WHERE hash = ?').get(fileHash) as any;
       if (existing) {
         fs.unlinkSync(filePath);
