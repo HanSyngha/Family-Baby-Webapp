@@ -222,6 +222,17 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
 
     private class CompleteResult(val code: Int, val missing: List<Int>?)
 
+    /** 올리기 중계(Cloudflare 터널): 서버 init이 준 조각 전용 주소와 열쇠. server/routes/media.ts uploadRelayBase 참고. */
+    private class Relay(val base: String, val key: String)
+
+    /** 중계 주소에 '한국 밖에서 올리는 중인지'를 묻는다(Cloudflare가 접속 국가를 안다). 실패하면 직통. */
+    private fun relayWanted(base: String): Boolean = try {
+        val req = Request.Builder().url("$base/api/media/upload/relay").get().build()
+        client.newBuilder().callTimeout(6, TimeUnit.SECONDS).build().newCall(req).execute().use { res ->
+            res.isSuccessful && JSONObject(res.body?.string() ?: "{}").optBoolean("use", false)
+        }
+    } catch (e: Exception) { false }
+
     private fun uploadChunked(
         token: String, uri: Uri, displayName: String, mimeType: String,
         size: Long, hash: String, resume: SharedPreferences?, shouldStop: () -> Boolean
@@ -232,6 +243,7 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
         var chunkSize = chunkSizeFor(size)
         var uploadId: String? = null
         var pending: List<Int> = emptyList()
+        var relay: Relay? = null    // 한국 밖에서 올릴 때 조각을 보낼 중계 주소(이어 올리기 회차에는 직통)
 
         // 이어 올리기: 지난 회차의 세션이 서버에 남아 있으면(2시간) 빠진 조각만 보낸다
         val saved = resume?.getString(key, null)?.split('|')
@@ -262,6 +274,9 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
                 val o = JSONObject(res.body?.string() ?: "{}")
                 if (o.optBoolean("duplicate", false)) return res.code   // 서버에 이미 있음
                 uploadId = o.optString("uploadId").takeIf { it.isNotEmpty() } ?: return 0
+                val r = o.optJSONObject("relay")
+                val rb = r?.optString("base").orEmpty(); val rk = r?.optString("key").orEmpty()
+                if (rb.startsWith("https://") && rk.isNotEmpty() && relayWanted(rb)) relay = Relay(rb, rk)
             }
             resume?.edit()?.putString(key, "$uploadId|$chunkSize")?.apply()
             pending = List(total) { it }
@@ -271,7 +286,12 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
         // 조각 보내기 → 마무리. 마무리에서 빠진 조각이 나오면 그것만 한 번 더 보낸다.
         var result = CompleteResult(0, null)
         for (round in 0 until 2) {
-            val stop = sendChunks(token, uri, id, chunkSize, size, pending, shouldStop)
+            var stop = sendChunks(token, uri, id, chunkSize, size, pending, shouldStop, relay)
+            if (relay != null && stop != 0 && stop != STOPPED && stop != READ_ERROR) {
+                // 중계로 안 되면 직통으로 한 번 더(받은 조각은 서버에 남아 있어 마무리 때 빠진 것만 다시 간다)
+                relay = null
+                stop = sendChunks(token, uri, id, chunkSize, size, pending, shouldStop, null)
+            }
             when (stop) {
                 0 -> {}
                 STOPPED -> return STOPPED
@@ -313,7 +333,7 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
     /** 조각들을 PARALLEL개 연결로 동시에 보낸다. 0=다 보냄, STOPPED, -1=네트워크 오류, READ_ERROR, 그 외=멈춘 HTTP 코드. */
     private fun sendChunks(
         token: String, uri: Uri, uploadId: String, chunkSize: Int, size: Long,
-        indexes: List<Int>, shouldStop: () -> Boolean
+        indexes: List<Int>, shouldStop: () -> Boolean, relay: Relay?
     ): Int {
         if (indexes.isEmpty()) return 0
         val queue = ConcurrentLinkedQueue(indexes)
@@ -334,7 +354,7 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
                                 val len = minOf(chunkSize.toLong(), size - offset).toInt()
                                 val code = try {
                                     readAt(ch, buf, len, offset)
-                                    putChunk(token, uploadId, idx, buf, len)
+                                    putChunk(token, uploadId, idx, buf, len, relay)
                                 } catch (e: IOException) { READ_ERROR } catch (e: Exception) { 0 }
                                 if (code !in 200..299) stop.compareAndSet(0, if (code == 0) -1 else code)
                             }
@@ -361,13 +381,13 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
     }
 
     /** 조각 하나. 실패하면 두 번 더 시도한다. 반환: HTTP 코드(네트워크 오류면 0). */
-    private fun putChunk(token: String, uploadId: String, idx: Int, buf: ByteArray, len: Int): Int {
+    private fun putChunk(token: String, uploadId: String, idx: Int, buf: ByteArray, len: Int, relay: Relay?): Int {
         var last = 0
         val sha = sha256Hex(buf, len)
         for (attempt in 0 until 3) {
             last = try {
-                val req = Request.Builder().url("$baseUrl/api/media/upload/chunk/$uploadId/$idx")
-                    .header("Authorization", "Bearer $token")
+                val req = Request.Builder().url("${relay?.base ?: baseUrl}/api/media/upload/chunk/$uploadId/$idx")
+                    .header(if (relay != null) "X-Upload-Key" else "Authorization", relay?.key ?: "Bearer $token")
                     .header("X-Chunk-Sha256", sha)
                     .put(buf.toRequestBody(octetType, 0, len)).build()
                 chunkClient.newCall(req).execute().use { it.code }
