@@ -58,6 +58,8 @@ interface PeanutBackupPlugin {
   setConfig(cfg: BackupConfig): Promise<void>;
   runNow(): Promise<void>;
   stopBackup(): Promise<void>;
+  /** 앱 2.7+. 손으로 올리는 파일의 조각 하나를 네이티브가 연결을 따로 써서 보낸다. data는 base64. */
+  putChunk(opts: { path: string; data: string; appMode: string }): Promise<{ status: number }>;
   listFolders(opts: { includeVideos: boolean }): Promise<{ folders: FolderInfo[] }>;
   ensurePermissions(): Promise<{ granted: boolean }>;
   openBatterySettings(): Promise<void>;
@@ -69,6 +71,13 @@ export const backup = registerPlugin<PeanutBackupPlugin>('PeanutBackup');
 
 /** Capacitor 네이티브 앱(안드로이드 APK) 안에서 실행 중인지. */
 export const isNativeApp = Capacitor.isNativePlatform();
+
+/** 설치된 앱이 그 명령을 갖고 있는지(옛 앱에는 새 명령이 없다). */
+export function backupHas(method: string): boolean {
+  if (!isNativeApp) return false;
+  const headers = (window as any).Capacitor?.PluginHeaders as { name: string; methods?: { name: string }[] }[] | undefined;
+  return !!headers?.find(h => h.name === 'PeanutBackup')?.methods?.some(m => m.name === method);
+}
 
 /** 로그인 상태와 네이티브 백업 refresh token을 같은 사용자로 맞춘다. */
 export async function syncBackupAuth(user: User): Promise<void> {

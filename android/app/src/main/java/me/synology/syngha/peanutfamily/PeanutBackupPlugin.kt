@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Base64
+import android.webkit.CookieManager
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.PermissionState
@@ -35,6 +37,13 @@ import org.json.JSONObject
     ]
 )
 class PeanutBackupPlugin : Plugin() {
+
+    private companion object {
+        val CHUNK_PATH = Regex("^/api/media/upload/chunk/[0-9a-fA-F-]{36}/[0-9]{1,5}$")
+        // 플러그인 호출은 한 스레드에서 차례로 실행되므로, 조각 전송은 따로 돌려 동시에 여러 개가 나가게 한다
+        val chunkExecutor: java.util.concurrent.ExecutorService =
+            java.util.concurrent.Executors.newFixedThreadPool(BackupApi.PARALLEL)
+    }
 
     /**
      * WebView 밖으로 나가는 커스텀 스킴 처리.
@@ -160,6 +169,31 @@ class PeanutBackupPlugin : Plugin() {
         // 최초 전체 대조가 아직 안 끝났으면 숫자가 실제보다 낮게 보일 수 있다는 걸 알려준다
         ret.put("sweepDone", BackupPrefs.sweepDone(context))
         call.resolve(ret)
+    }
+
+    /**
+     * 화면에서 손으로 올리는 파일의 조각 하나를 대신 보낸다(연결을 따로 써서 — BackupApi.putChunkWithCookie 참고).
+     * 받는 주소는 조각 올리기 하나뿐이다. 결과: { status } (HTTP 코드, 보내지 못했으면 0).
+     */
+    @PluginMethod
+    fun putChunk(call: PluginCall) {
+        val path = call.getString("path")
+        val data = call.getString("data")
+        if (path == null || data == null || !CHUNK_PATH.matches(path)) {
+            call.reject("bad request")
+            return
+        }
+        val appMode = call.getString("appMode")
+        chunkExecutor.execute {
+            val status = try {
+                val base = BackupPrefs.baseUrl(context)
+                val cookie = CookieManager.getInstance().getCookie(base)
+                BackupApi.putChunkWithCookie(base + path, cookie, appMode, Base64.decode(data, Base64.DEFAULT))
+            } catch (e: Exception) { 0 }
+            val ret = JSObject()
+            ret.put("status", status)
+            call.resolve(ret)
+        }
     }
 
     @PluginMethod

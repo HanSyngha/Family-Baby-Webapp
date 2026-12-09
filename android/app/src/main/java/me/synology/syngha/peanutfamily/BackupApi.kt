@@ -1,11 +1,14 @@
 package me.synology.syngha.peanutfamily
 
 import android.content.ContentResolver
+import android.content.SharedPreferences
 import android.net.Uri
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -13,7 +16,14 @@ import okio.BufferedSink
 import okio.source
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.FileInputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** 서버 통신: 토큰 갱신 / 중복 체크 / 업로드. */
 class BackupApi(private val baseUrl: String, private val resolver: ContentResolver) {
@@ -27,6 +37,63 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
         .build()
 
     private val jsonType = "application/json".toMediaType()
+
+    companion object {
+        /**
+         * 조각 올리기 전용(앱 전체에서 하나). HTTP/1.1로 고정해 조각 요청마다 TCP 연결을 따로 쓴다.
+         * 싱가포르→한국 구간은 패킷 유실 때문에 연결 하나가 초당 0.2~0.5MB에 묶이고(2026-12-09 실측),
+         * HTTP/2는 요청을 한 연결에 겹쳐 보내 그대로 느리다. 연결 수에 비례해 빨라지므로 PARALLEL개로 나눠 보낸다.
+         */
+        private val chunkClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .protocols(listOf(Protocol.HTTP_1_1))
+                .connectionPool(ConnectionPool(PARALLEL, 1, TimeUnit.MINUTES))
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(60, TimeUnit.SECONDS)
+                .readTimeout(120, TimeUnit.SECONDS)
+                .build()
+        }
+        private val octetType = "application/octet-stream".toMediaType()
+
+        /**
+         * 앱 화면(WebView)에서 손으로 올릴 때의 조각 하나. WebView는 HTTP/2라 조각을 한 연결에 겹쳐 보내므로,
+         * 화면이 조각을 넘겨주면 여기서 연결을 따로 써서 보낸다. 로그인은 WebView의 쿠키 그대로. 반환: HTTP 코드.
+         */
+        fun putChunkWithCookie(url: String, cookie: String?, appMode: String?, bytes: ByteArray): Int {
+            val req = Request.Builder().url(url).put(bytes.toRequestBody(octetType))
+            if (!cookie.isNullOrEmpty()) req.header("Cookie", cookie)
+            if (!appMode.isNullOrEmpty()) req.header("X-App-Mode", appMode)
+            return chunkClient.newCall(req.build()).execute().use { it.code }
+        }
+
+        /** 이어 올리기 기록의 이름 */
+        fun resumeKey(hash: String, size: Long) = "$hash:$size"
+
+        /** 동시에 쓰는 연결 수 */
+        const val PARALLEL = 16
+        /** 이보다 작으면 조각내지 않고 한 번에 보낸다 */
+        const val CHUNKED_MIN = 1L * 1024 * 1024
+        /** uploadSmart 반환값: 중지 요청으로 멈춤(실패가 아님 — 다음 회차에 이어 보낸다) */
+        const val STOPPED = -2
+        // 서버(server/routes/media.ts upload/init)의 한도: 조각 512KB~16MB, 6000개까지
+        private const val MAX_CHUNKS = 6000
+        private const val MAX_CHUNK_SIZE = 16 * 1024 * 1024
+        private const val READ_ERROR = -3
+
+        /**
+         * 작은 파일일수록 잘게 나눠야 연결을 여러 개 쓴다(4MB 사진 = 512KB × 8, 24MB 영상 = 512KB × 47).
+         * 조각 수가 연결 수의 몇 배는 돼야 끝부분에서 연결이 놀지 않는다.
+         */
+        fun chunkSizeFor(size: Long): Int {
+            var c = when {
+                size <= 64L * 1024 * 1024 -> 512 * 1024
+                size <= 1024L * 1024 * 1024 -> 1024 * 1024
+                else -> 2 * 1024 * 1024
+            }
+            while ((size + c - 1) / c > MAX_CHUNKS && c < MAX_CHUNK_SIZE) c *= 2
+            return c
+        }
+    }
 
     /** 마지막 refreshAccessToken 호출의 HTTP 상태(네트워크 오류면 0). 401이면 refresh token 자체가 폐기된 것. */
     var lastRefreshStatus = 0
@@ -126,5 +193,194 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
             .header("Authorization", "Bearer $accessToken")
             .post(multipart).build()
         client.newCall(req).execute().use { res -> return res.code }
+    }
+
+    /**
+     * 개인공간으로 올린다. 1MB 넘는 파일은 조각내 여러 연결로 동시에 보내고(끊겨도 다음 회차에 빠진 조각만 이어 보냄),
+     * 작은 파일이나 조각 올리기가 없는 서버에는 예전처럼 한 번에 보낸다.
+     * 반환: HTTP 상태코드(2xx 성공, 401 토큰 만료), STOPPED(중지 요청), 0(네트워크 오류 — 다음 회차에 다시).
+     */
+    fun uploadSmart(
+        accessToken: String, uri: Uri, displayName: String, mimeType: String,
+        size: Long, hash: String, resume: SharedPreferences?, shouldStop: () -> Boolean
+    ): Int {
+        if (size <= CHUNKED_MIN) return upload(accessToken, uri, displayName, mimeType)
+        return try {
+            uploadChunked(accessToken, uri, displayName, mimeType, size, hash, resume, shouldStop)
+        } catch (e: UnsupportedOperationException) {
+            upload(accessToken, uri, displayName, mimeType)
+        }
+    }
+
+    private class CompleteResult(val code: Int, val missing: List<Int>?)
+
+    private fun uploadChunked(
+        token: String, uri: Uri, displayName: String, mimeType: String,
+        size: Long, hash: String, resume: SharedPreferences?, shouldStop: () -> Boolean
+    ): Int {
+        val key = resumeKey(hash, size)
+        fun forget() { resume?.edit()?.remove(key)?.apply() }
+
+        var chunkSize = chunkSizeFor(size)
+        var uploadId: String? = null
+        var pending: List<Int> = emptyList()
+
+        // 이어 올리기: 지난 회차의 세션이 서버에 남아 있으면(2시간) 빠진 조각만 보낸다
+        val saved = resume?.getString(key, null)?.split('|')
+        val savedChunk = saved?.getOrNull(1)?.toIntOrNull()
+        if (saved != null && saved.size == 2 && savedChunk != null) {
+            val r = completeWaiting(token, saved[0], shouldStop) ?: return STOPPED
+            when {
+                r.code in 200..299 -> { forget(); return r.code }
+                r.code == 401 -> return 401
+                r.code == 0 || r.code >= 500 -> return 0    // 서버에 못 닿음 → 기록은 두고 다음 회차에 다시
+                r.code == 400 && r.missing != null -> { uploadId = saved[0]; chunkSize = savedChunk; pending = r.missing }
+                else -> forget()    // 404 등: 세션이 사라짐 → 처음부터
+            }
+        }
+
+        if (uploadId == null) {
+            val total = ((size + chunkSize - 1) / chunkSize).toInt()
+            val init = JSONObject()
+                .put("filename", displayName).put("mimeType", mimeType).put("size", size)
+                .put("totalChunks", total).put("chunkSize", chunkSize)
+                .put("hash", hash).put("visibility", "private")
+            val req = Request.Builder().url("$baseUrl/api/media/upload/init")
+                .header("Authorization", "Bearer $token")
+                .post(init.toString().toRequestBody(jsonType)).build()
+            client.newCall(req).execute().use { res ->
+                if (res.code == 404 || res.code == 405) throw UnsupportedOperationException()
+                if (!res.isSuccessful) return res.code
+                val o = JSONObject(res.body?.string() ?: "{}")
+                if (o.optBoolean("duplicate", false)) return res.code   // 서버에 이미 있음
+                uploadId = o.optString("uploadId").takeIf { it.isNotEmpty() } ?: return 0
+            }
+            resume?.edit()?.putString(key, "$uploadId|$chunkSize")?.apply()
+            pending = List(total) { it }
+        }
+        val id = uploadId ?: return 0
+
+        // 조각 보내기 → 마무리. 마무리에서 빠진 조각이 나오면 그것만 한 번 더 보낸다.
+        var result = CompleteResult(0, null)
+        for (round in 0 until 2) {
+            val stop = sendChunks(token, uri, id, chunkSize, size, pending, shouldStop)
+            when (stop) {
+                0 -> {}
+                STOPPED -> return STOPPED
+                404 -> { forget(); return 0 }       // 세션 만료 → 다음 회차에 처음부터
+                // 파일을 위치 지정으로 못 읽는 경우(드묾) → 예전 방식(통째로 한 번에)으로 보낸다
+                READ_ERROR -> { forget(); throw UnsupportedOperationException() }
+                -1 -> return 0                       // 네트워크 오류 → 다음 회차에 이어서
+                else -> return stop                  // 401 등
+            }
+            result = completeWaiting(token, id, shouldStop) ?: return STOPPED
+            val missing = result.missing
+            if (result.code == 400 && !missing.isNullOrEmpty()) pending = missing else break
+        }
+        return when {
+            result.code in 200..299 -> { forget(); result.code }
+            result.code == 401 -> 401
+            result.code == 0 || result.code >= 500 -> 0                 // 응답을 못 받음 → 기록을 두고 다음 회차에 마무리부터
+            result.code == 400 && !result.missing.isNullOrEmpty() -> 0  // 아직 빠진 조각이 있음 → 다음 회차에 이어서
+            else -> { forget(); 0 }                                     // 세션 없음 등 → 다음 회차에 처음부터
+        }
+    }
+
+    /**
+     * 마무리를 부르고 답을 기다린다. 큰 파일은 서버가 조각을 붙이는 동안 프록시 제한(60초)에 걸려 응답만 끊길 수 있는데,
+     * 다시 물으면 서버가 같은 작업을 또 하지 않고 진행 중인(끝난) 결과를 돌려준다. 중지 요청이면 null.
+     */
+    private fun completeWaiting(token: String, uploadId: String, shouldStop: () -> Boolean): CompleteResult? {
+        var result = complete(token, uploadId)
+        var asked = 0
+        while ((result.code == 0 || result.code >= 500) && asked < 10) {
+            if (shouldStop()) return null
+            try { Thread.sleep(3_000) } catch (e: InterruptedException) { return null }
+            result = complete(token, uploadId)
+            asked++
+        }
+        return result
+    }
+
+    /** 조각들을 PARALLEL개 연결로 동시에 보낸다. 0=다 보냄, STOPPED, -1=네트워크 오류, READ_ERROR, 그 외=멈춘 HTTP 코드. */
+    private fun sendChunks(
+        token: String, uri: Uri, uploadId: String, chunkSize: Int, size: Long,
+        indexes: List<Int>, shouldStop: () -> Boolean
+    ): Int {
+        if (indexes.isEmpty()) return 0
+        val queue = ConcurrentLinkedQueue(indexes)
+        val stop = AtomicInteger(0)
+        val pfd = resolver.openFileDescriptor(uri, "r") ?: throw IOException("파일을 열 수 없음")
+        pfd.use {
+            FileInputStream(pfd.fileDescriptor).channel.use { ch ->
+                val workers = minOf(PARALLEL, indexes.size)
+                val pool = Executors.newFixedThreadPool(workers)
+                try {
+                    val jobs = (0 until workers).map {
+                        pool.submit {
+                            val buf = ByteArray(chunkSize)
+                            while (stop.get() == 0) {
+                                if (shouldStop()) { stop.compareAndSet(0, STOPPED); break }
+                                val idx = queue.poll() ?: break
+                                val offset = idx.toLong() * chunkSize
+                                val len = minOf(chunkSize.toLong(), size - offset).toInt()
+                                val code = try {
+                                    readAt(ch, buf, len, offset)
+                                    putChunk(token, uploadId, idx, buf, len)
+                                } catch (e: IOException) { READ_ERROR } catch (e: Exception) { 0 }
+                                if (code !in 200..299) stop.compareAndSet(0, if (code == 0) -1 else code)
+                            }
+                        }
+                    }
+                    jobs.forEach { runCatching { it.get() } }
+                } finally {
+                    pool.shutdownNow()
+                }
+            }
+        }
+        return stop.get()
+    }
+
+    /** 파일의 offset부터 len바이트를 읽는다(위치 지정 읽기라 여러 스레드가 한 채널을 같이 써도 된다). */
+    private fun readAt(ch: FileChannel, buf: ByteArray, len: Int, offset: Long) {
+        val bb = ByteBuffer.wrap(buf, 0, len)
+        var pos = offset
+        while (bb.hasRemaining()) {
+            val n = ch.read(bb, pos)
+            if (n < 0) throw IOException("파일이 예상보다 짧음")
+            pos += n
+        }
+    }
+
+    /** 조각 하나. 실패하면 두 번 더 시도한다. 반환: HTTP 코드(네트워크 오류면 0). */
+    private fun putChunk(token: String, uploadId: String, idx: Int, buf: ByteArray, len: Int): Int {
+        var last = 0
+        for (attempt in 0 until 3) {
+            last = try {
+                val req = Request.Builder().url("$baseUrl/api/media/upload/chunk/$uploadId/$idx")
+                    .header("Authorization", "Bearer $token")
+                    .put(buf.toRequestBody(octetType, 0, len)).build()
+                chunkClient.newCall(req).execute().use { it.code }
+            } catch (e: Exception) { 0 }
+            if (last in 200..299 || last == 401 || last == 403 || last == 404) return last
+            try { Thread.sleep(1000L * (attempt + 1)) } catch (e: InterruptedException) { return 0 }
+        }
+        return last
+    }
+
+    private fun complete(token: String, uploadId: String): CompleteResult {
+        return try {
+            val req = Request.Builder().url("$baseUrl/api/media/upload/complete/$uploadId")
+                .header("Authorization", "Bearer $token")
+                .post("{}".toRequestBody(jsonType)).build()
+            client.newCall(req).execute().use { res ->
+                var missing: List<Int>? = null
+                if (res.code == 400) {
+                    val arr = runCatching { JSONObject(res.body?.string() ?: "{}").optJSONArray("missing") }.getOrNull()
+                    if (arr != null) missing = List(arr.length()) { arr.getInt(it) }
+                }
+                CompleteResult(res.code, missing)
+            }
+        } catch (e: Exception) { CompleteResult(0, null) }
     }
 }

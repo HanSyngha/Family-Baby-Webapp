@@ -25,6 +25,10 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
     private val ctx get() = applicationContext
 
+    // 조각 올리기를 이어 보내기 위한 기록(해시:크기 → 서버 세션). 서버가 세션을 2시간 보관한다.
+    private val chunkResume get() = ctx.getSharedPreferences("peanut_backup_chunks", Context.MODE_PRIVATE)
+    private val shouldStop: () -> Boolean = { isStopped || BackupPrefs.stopRequested(ctx) }
+
     companion object {
         // 주기(periodic) 작업과 '지금 백업'(oneshot)은 유니크 이름이 달라 동시에 돌 수 있다.
         // 둘 다 같은 포그라운드 알림 id(42)로 setForeground를 호출하면, 한쪽이 끝날 때 공유 알림/
@@ -128,11 +132,16 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 val hash = QuickHash.compute(ctx.contentResolver, readUri, realSize)
 
                 if (api.isDuplicate(token, hash) != true) {
-                    var code = api.upload(token, readUri, item.displayName, item.mimeType)
+                    var code = api.uploadSmart(token, readUri, item.displayName, item.mimeType, realSize, hash, chunkResume, shouldStop)
                     if (code == 401) {  // access 만료 → 1회 재발급 후 재시도
                         access = api.refreshAccessToken(refresh)
                         val renewed = access
-                        code = if (renewed != null) api.upload(renewed, readUri, item.displayName, item.mimeType) else 401
+                        code = if (renewed != null) api.uploadSmart(renewed, readUri, item.displayName, item.mimeType, realSize, hash, chunkResume, shouldStop) else 401
+                    }
+                    if (code == BackupApi.STOPPED) {    // 중지 요청 — 실패가 아니다. 보낸 조각은 다음 회차에 이어서 쓴다
+                        BackupPrefs.setStopRequested(ctx, false)
+                        BackupPrefs.setState(ctx, now(), items.size - done, false, "백업 중지됨")
+                        return@withContext Result.success()
                     }
                     if (code !in 200..299) {
                         lastError = "업로드 실패(HTTP $code): ${item.displayName}"
@@ -143,6 +152,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 // 업로드 성공 또는 이미 존재(중복) → 서버에 원본이 있다는 게 확인된 것.
                 // 진행률을 내려고 나중에 다시 해싱하지 않도록 여기서 남겨둔다.
                 VerifiedStore.mark(ctx, item.id, item.isVideo)
+                chunkResume.edit().remove(BackupApi.resumeKey(hash, realSize)).apply()
                 if (advance) BackupPrefs.setCursor(ctx, item.dateAdded)
                 done++
                 BackupPrefs.setState(ctx, now(), items.size - done, true, lastError)
@@ -207,7 +217,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                         true -> { VerifiedStore.mark(ctx, item.id, item.isVideo); hashMatched++ }
                         null -> errors++
                         false -> if (!uploadMissing) missing++ else {
-                            val code = api.upload(accessToken, readUri, item.displayName, item.mimeType)
+                            val code = api.uploadSmart(accessToken, readUri, item.displayName, item.mimeType, realSize, hash, chunkResume, shouldStop)
                             when {
                                 code in 200..299 -> { VerifiedStore.mark(ctx, item.id, item.isVideo); uploaded++ }
                                 // 서버가 받지 않는 형식 등 다시 해도 같은 결과 → 재시도 대상에서 뺀다

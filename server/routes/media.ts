@@ -556,15 +556,30 @@ export function registerMediaRoutes(app: FastifyInstance) {
     }
   });
 
+  // 마무리 결과를 2시간 기억한다. 큰 파일은 조각을 붙이는 데 프록시 제한(60초)보다 오래 걸려 응답만 끊길 수 있다.
+  // 응답을 못 받은 쪽이 다시 부르면 같은 작업을 또 하지 않고, 진행 중이거나 끝난 그 결과를 돌려준다.
+  const completions = new Map<string, { uploaderId: number; at: number; done: Promise<{ code: number; body: any }> }>();
+
   app.post('/api/media/upload/complete/:uploadId', { preHandler: authenticate }, async (request, reply) => {
     const { uploadId } = request.params as { uploadId: string };
     if (!UUID_RE.test(uploadId)) return reply.code(400).send({ error: 'Invalid uploadId' });
+    const { userId } = (request as any).user;
+
+    for (const [id, c] of completions) {
+      if (Date.now() - c.at > 2 * 60 * 60 * 1000) completions.delete(id);
+    }
+    const prior = completions.get(uploadId);
+    if (prior) {
+      if (prior.uploaderId !== userId) return reply.code(403).send({ error: 'Forbidden' });
+      const r = await prior.done;
+      return reply.code(r.code).send(r.body);
+    }
+
     const chunkDir = path.join(CHUNKS_DIR, uploadId);
     const metaPath = path.join(chunkDir, 'meta.json');
     if (!fs.existsSync(metaPath)) return reply.code(404).send({ error: 'Upload session not found' });
 
     const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-    const { userId } = (request as any).user;
     if (meta.uploaderId !== userId) return reply.code(403).send({ error: 'Forbidden' });
 
     const missing: number[] = [];
@@ -575,52 +590,64 @@ export function registerMediaRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: 'Missing chunks', missing });
     }
 
-    const ext = path.extname(meta.originalName) || (meta.type === 'video' ? '.mp4' : '.jpg');
-    const filename = uuidv4() + ext;
-    const filePath = path.join(DATA_DIR, 'originals', filename);
+    const finish = async (): Promise<{ code: number; body: any }> => {
+      const ext = path.extname(meta.originalName) || (meta.type === 'video' ? '.mp4' : '.jpg');
+      const filename = uuidv4() + ext;
+      const filePath = path.join(DATA_DIR, 'originals', filename);
 
-    try {
-      await assembleChunks(chunkDir, meta.totalChunks, filePath);
-    } catch (err) {
-      app.log.error({ uploadId, err: String(err) }, 'Chunk assembly failed');
-      return reply.code(500).send({ error: 'Assembly failed' });
-    } finally {
-      try { fs.rmSync(chunkDir, { recursive: true, force: true }); } catch {}
-    }
-
-    const stat = fs.statSync(filePath);
-    if (stat.size !== meta.size) {
-      try { fs.unlinkSync(filePath); } catch {}
-      return reply.code(400).send({ error: 'Assembled file size mismatch' });
-    }
-
-    const fileHash = await computeQuickHash(filePath, stat.size);
-    const existing = db.prepare('SELECT id FROM media WHERE hash = ?').get(fileHash) as any;
-    if (existing) {
-      fs.unlinkSync(filePath);
-      const r = meta.visibility === 'shared' ? shareExisting(fileHash, meta.uploaderId, meta.albumId ?? null, true) : null;
-      if (r?.result === 'shared') {
-        app.log.info({ originalName: meta.originalName, existingId: r.id, albumId: meta.albumId }, 'Chunked upload: existing original shared instead of stored');
-        return { ok: true, duplicate: true, shared: true, existingId: r.id };
+      try {
+        await assembleChunks(chunkDir, meta.totalChunks, filePath);
+      } catch (err) {
+        app.log.error({ uploadId, err: String(err) }, 'Chunk assembly failed');
+        return { code: 500, body: { error: 'Assembly failed' } };
+      } finally {
+        try { fs.rmSync(chunkDir, { recursive: true, force: true }); } catch {}
       }
-      app.log.info({ originalName: meta.originalName, existingId: existing.id }, 'Chunked upload duplicate skipped');
-      return { ok: true, duplicate: true, existingId: existing.id };
-    }
 
-    enqueue({
-      filename,
-      originalName: meta.originalName,
-      mimeType: meta.mimeType,
-      type: meta.type,
-      size: stat.size,
-      uploaderId: meta.uploaderId,
-      hash: fileHash,
-      visibility: meta.visibility,
-      ownerId: meta.ownerId,
-      albumId: meta.albumId,
+      const stat = fs.statSync(filePath);
+      if (stat.size !== meta.size) {
+        try { fs.unlinkSync(filePath); } catch {}
+        return { code: 400, body: { error: 'Assembled file size mismatch' } };
+      }
+
+      const fileHash = await computeQuickHash(filePath, stat.size);
+      const existing = db.prepare('SELECT id FROM media WHERE hash = ?').get(fileHash) as any;
+      if (existing) {
+        fs.unlinkSync(filePath);
+        const r = meta.visibility === 'shared' ? shareExisting(fileHash, meta.uploaderId, meta.albumId ?? null, true) : null;
+        if (r?.result === 'shared') {
+          app.log.info({ originalName: meta.originalName, existingId: r.id, albumId: meta.albumId }, 'Chunked upload: existing original shared instead of stored');
+          return { code: 200, body: { ok: true, duplicate: true, shared: true, existingId: r.id } };
+        }
+        app.log.info({ originalName: meta.originalName, existingId: existing.id }, 'Chunked upload duplicate skipped');
+        return { code: 200, body: { ok: true, duplicate: true, existingId: existing.id } };
+      }
+
+      enqueue({
+        filename,
+        originalName: meta.originalName,
+        mimeType: meta.mimeType,
+        type: meta.type,
+        size: stat.size,
+        uploaderId: meta.uploaderId,
+        hash: fileHash,
+        visibility: meta.visibility,
+        ownerId: meta.ownerId,
+        albumId: meta.albumId,
+      });
+      app.log.info({ uploadId, originalName: meta.originalName, size: stat.size, filename }, 'Chunked upload completed & enqueued');
+      return { code: 200, body: { ok: true, filename } };
+    };
+
+    const done = finish().catch((err) => {
+      app.log.error({ uploadId, err: String(err) }, 'Chunked upload complete failed');
+      return { code: 500, body: { error: 'Complete failed' } };
     });
-    app.log.info({ uploadId, originalName: meta.originalName, size: stat.size, filename }, 'Chunked upload completed & enqueued');
-    return { ok: true, filename };
+    completions.set(uploadId, { uploaderId: userId, at: Date.now(), done });
+    const r = await done;
+    // 실패는 기억하지 않는다(조각 폴더도 이미 없다) → 다시 부르면 404가 되어 올리는 쪽이 처음부터 다시 시작한다
+    if (r.code >= 400) completions.delete(uploadId);
+    return reply.code(r.code).send(r.body);
   });
 
   // 날짜 수정

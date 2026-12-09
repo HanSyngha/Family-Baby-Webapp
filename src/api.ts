@@ -32,6 +32,29 @@ function buildFetchOptions(fetchOptions?: RequestInit): RequestInit {
   };
 }
 
+// 앱(안드로이드 2.7+)의 조각 전송기. 브라우저·옛 앱이면 null → 화면이 직접(XHR) 보낸다.
+type NativeChunkSender = (path: string, blob: Blob) => Promise<number>;
+let nativeChunkSender: NativeChunkSender | null | undefined;
+async function getNativeChunkSender(): Promise<NativeChunkSender | null> {
+  if (nativeChunkSender !== undefined) return nativeChunkSender;
+  nativeChunkSender = null;
+  try {
+    const { backup, backupHas } = await import('./lib/backup');
+    if (backupHas('putChunk')) {
+      nativeChunkSender = async (path, blob) => {
+        const data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => { const s = String(reader.result); resolve(s.slice(s.indexOf(',') + 1)); };
+          reader.onerror = () => reject(reader.error ?? new Error('read failed'));
+          reader.readAsDataURL(blob);
+        });
+        return (await backup.putChunk({ path, data, appMode: IS_PWA ? 'pwa' : 'browser' })).status;
+      };
+    }
+  } catch { /* 브라우저 */ }
+  return nativeChunkSender;
+}
+
 async function refreshSession(): Promise<RefreshResult> {
   if (!refreshPromise) {
     refreshPromise = fetch(BASE + '/auth/refresh', buildFetchOptions({ method: 'POST' }))
@@ -793,11 +816,18 @@ export const api = {
     onProgress?: (pct: number) => void,
     visibility?: string,
     albumId?: number,
-    options?: { hash?: string; resume?: { uploadId?: string; completed: Set<number> } },
+    options?: { hash?: string; resume?: { uploadId?: string; chunkSize?: number; completed: Set<number> } },
   ): Promise<{ ok: boolean; filename?: string; duplicate?: boolean; shared?: boolean }> => {
-    const CHUNK_THRESHOLD = 4 * 1024 * 1024; // 4MB 초과는 2MB 청크 분할·병렬 업로드 (저속 국제망에서도 60초 프록시 제한 안전 회피)
-    const CHUNK_SIZE = 2 * 1024 * 1024;
-    const CHUNK_CONCURRENCY = 3;
+    // 앱(2.7+)에서는 조각을 네이티브가 연결을 따로 써서 보낸다. WebView·브라우저는 HTTP/2라 조각을 몇 개 동시에 보내도
+    // TCP 연결 하나에 겹쳐 실려, 싱가포르→한국처럼 연결 하나의 속도가 묶인 구간에서는 빨라지지 않는다(2026-12-09 실측).
+    // 그래서 앱에서는 더 작은 파일부터, 더 잘게 나눠, 16개씩 보낸다(앱의 BackupApi.PARALLEL과 같은 수).
+    const nativePut = await getNativeChunkSender();
+    const MB = 1024 * 1024;
+    const CHUNK_THRESHOLD = nativePut ? MB : 4 * MB; // 이보다 크면 조각 분할·병렬 업로드 (저속 국제망에서도 60초 프록시 제한 안전 회피)
+    const CHUNK_SIZE = options?.resume?.uploadId && options.resume.chunkSize
+      ? options.resume.chunkSize   // 이어 올리기는 처음 정한 크기 그대로
+      : !nativePut ? 2 * MB : file.size <= 64 * MB ? MB / 2 : file.size <= 1024 * MB ? MB : 2 * MB;
+    const CHUNK_CONCURRENCY = nativePut ? 16 : 3;
     const CHUNK_MAX_ATTEMPTS = 4;
     const XHR_TIMEOUT_MS = 90_000;
 
@@ -832,6 +862,14 @@ export const api = {
         }
         return res;
       });
+    };
+
+    // 네이티브로 조각 하나 보내기(진행률은 조각이 끝날 때 한 번에 오른다)
+    const sendNative = async (path: string, blob: Blob): Promise<{ status: number; text: string }> => {
+      let status = await nativePut!(path, blob);
+      if (status === 401 && (await refreshSession()) === 'ok') status = await nativePut!(path, blob);
+      if (status === 0) throw Object.assign(new Error('네트워크 오류'), { status: 0 });
+      return { status, text: '' };
     };
 
     const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -877,6 +915,7 @@ export const api = {
       if (init.duplicate) return { ok: true, duplicate: true, shared: init.shared };
       if (!init.uploadId) throw new Error('업로드 초기화 실패');
       resume.uploadId = init.uploadId;
+      resume.chunkSize = CHUNK_SIZE;
       resume.completed.clear();
     }
 
@@ -911,16 +950,18 @@ export const api = {
       for (let attempt = 0; attempt < CHUNK_MAX_ATTEMPTS; attempt++) {
         if (firstError) return;
         try {
-          const res = await sendXhr(
-            'PUT',
-            `${BASE}/media/upload/chunk/${uploadId}/${idx}`,
-            blob,
-            'application/octet-stream',
-            (loaded) => {
-              chunkLoaded[idx] = Math.min(expected, loaded);
-              emitProgress();
-            },
-          );
+          const res = nativePut
+            ? await sendNative(`${BASE}/media/upload/chunk/${uploadId}/${idx}`, blob)
+            : await sendXhr(
+              'PUT',
+              `${BASE}/media/upload/chunk/${uploadId}/${idx}`,
+              blob,
+              'application/octet-stream',
+              (loaded) => {
+                chunkLoaded[idx] = Math.min(expected, loaded);
+                emitProgress();
+              },
+            );
           if (res.status >= 200 && res.status < 300) {
             chunkLoaded[idx] = expected;
             resume.completed.add(idx);
