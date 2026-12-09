@@ -1590,6 +1590,8 @@ export interface HousingPlace {
   transitMin: number | null;
 }
 
+export interface HousingShuttleLeg { stop: string; walkMin: number | null; route?: string | null }
+
 export interface HousingListing {
   id: string;
   name: string;
@@ -1623,8 +1625,8 @@ export interface HousingListing {
   pool?: boolean | null;
   gym?: boolean | null;
   churchBus?: { stop: string; walkMin: number | null } | null;
-  /** 출근 셔틀: 가까운 정류장과 걸어서 걸리는 분 */
-  shuttle?: { stop: string; walkMin: number | null; route?: string | null } | null;
+  /** 출근 셔틀: 아침에 타는 정류장(board)과 저녁에 내리는 정류장(alight), 각각 걸어서 걸리는 분 */
+  shuttle?: { board?: HousingShuttleLeg | null; alight?: HousingShuttleLeg | null } | null;
   onMarketDays?: number | null;
   priceChangeSgd?: number | null;
   url?: string | null;

@@ -9,6 +9,7 @@ import {
   type HousingGone,
   type HousingListing,
   type HousingPick,
+  type HousingShuttleLeg,
   type User,
 } from '../api';
 import { useBackClose } from '../hooks/useBackClose';
@@ -39,7 +40,7 @@ interface Filters {
   maxRent: number;
   beds: Beds;
   hideStairs: boolean;
-  /** 출근 셔틀 정류장이 걸어서 SHUTTLE_WALK_MAX분 안인 집만 */
+  /** 출근 셔틀을 탈 때·내릴 때 모두 정류장이 걸어서 SHUTTLE_WALK_MAX분 안인 집만 */
   shuttleNear: boolean;
   /** 고른 동네(subarea)를 뺄지(exclude) 그것만 볼지(only). 고른 게 없으면 전체 */
   areaMode: AreaMode;
@@ -69,6 +70,10 @@ function loadFilters(): Filters {
   } catch {
     return DEFAULT_FILTERS;
   }
+}
+
+function shuttleLegNear(leg: HousingShuttleLeg | null | undefined) {
+  return typeof leg?.walkMin === 'number' && leg.walkMin <= SHUTTLE_WALK_MAX;
 }
 
 function sameFilters(a: Filters, b: Filters) {
@@ -185,7 +190,7 @@ export default function Housing({ user }: Props) {
   const areaOnly = filters.areaMode === 'only';
 
   // 출근 셔틀: 자료에 정류장 정보가 하나라도 있어야 필터가 보이고 걸린다
-  const hasShuttle = useMemo(() => !!listings?.some(l => l.shuttle), [listings]);
+  const hasShuttle = useMemo(() => !!listings?.some(l => l.shuttle?.board || l.shuttle?.alight), [listings]);
   const shuttleOn = filters.shuttleNear && hasShuttle;
 
   // 즐겨찾기만일 때만 별에 따라 목록이 바뀐다(아니면 별을 눌러도 목록을 다시 거르지 않는다)
@@ -203,7 +208,7 @@ export default function Housing({ user }: Props) {
       .filter(l => typeof l.rentSgd !== 'number' || l.rentSgd <= filters.maxRent)
       .filter(l => filters.beds === 'all' || (filters.beds === '2' ? l.beds === 2 : (l.beds ?? 0) >= 3))
       .filter(l => !(filters.hideStairs && l.stairs === true))
-      .filter(l => !shuttleOn || (typeof l.shuttle?.walkMin === 'number' && l.shuttle.walkMin <= SHUTTLE_WALK_MAX))
+      .filter(l => !shuttleOn || (shuttleLegNear(l.shuttle?.board) && shuttleLegNear(l.shuttle?.alight)))
       .filter(l => !areaOn || pickedSubs.has(subareaOf(l)) === areaOnly)
       .sort((a, b) => rankOf(a)! - rankOf(b)!);
   }, [listings, starPicks, filters, rankOf, areaOn, areaOnly, pickedSubs, shuttleOn]);
@@ -538,7 +543,7 @@ export default function Housing({ user }: Props) {
                   onClick={() => setFilters(f => ({ ...f, shuttleNear: !f.shuttleNear }))}
                 >
                   <span className="hs-toggleMark" aria-hidden="true">{filters.shuttleNear ? '✓' : ''}</span>
-                  출근 셔틀 걸어서 {SHUTTLE_WALK_MAX}분 안
+                  출근 셔틀 탈 때·내릴 때 {SHUTTLE_WALK_MAX}분 안
                 </button>
               )}
               <button

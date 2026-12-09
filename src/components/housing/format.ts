@@ -1,4 +1,4 @@
-import type { HousingListing, HousingPlace } from '../../api';
+import type { HousingListing, HousingPlace, HousingShuttleLeg } from '../../api';
 
 /** S$7,000 */
 export function fmtSgd(n: number): string {
@@ -30,6 +30,12 @@ export function fmtWalk(p: Pick<HousingPlace, 'walkMin' | 'transitMin'>): string
   if (p.walkMin == null) return p.transitMin != null ? `대중교통 ${p.transitMin}분` : '';
   const walk = `걸어서 ${p.walkMin}분`;
   return p.walkMin > 20 && p.transitMin != null ? `${walk} (대중교통 ${p.transitMin}분)` : walk;
+}
+
+/** 출근 셔틀 한 방향: '탈 때 ○○ 걸어서 6분' / 정류장이 없으면 '탈 때 가까운 정류장 없음' */
+export function fmtShuttleLeg(label: string, leg: HousingShuttleLeg | null | undefined): string {
+  if (!leg) return `${label} 가까운 정류장 없음`;
+  return `${label} ${leg.stop}${leg.walkMin != null ? ` 걸어서 ${leg.walkMin}분` : ''}`;
 }
 
 /** '25분' / 측정 안 했으면 '약 37분' */
