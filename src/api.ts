@@ -1623,6 +1623,8 @@ export interface HousingListing {
   pool?: boolean | null;
   gym?: boolean | null;
   churchBus?: { stop: string; walkMin: number | null } | null;
+  /** 출근 셔틀: 가까운 정류장과 걸어서 걸리는 분 */
+  shuttle?: { stop: string; walkMin: number | null; route?: string | null } | null;
   onMarketDays?: number | null;
   priceChangeSgd?: number | null;
   url?: string | null;

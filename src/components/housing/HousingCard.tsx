@@ -377,6 +377,7 @@ function HousingCard({
           <dl className="hs-details">
             {l.address && (<><dt>주소</dt><dd>{l.address}</dd></>)}
             {life?.clinic?.name && (<><dt>소아과</dt><dd>{life.clinic.name} {fmtWalk(life.clinic)}</dd></>)}
+            {l.shuttle && (<><dt>출근 셔틀</dt><dd>{l.shuttle.stop}{l.shuttle.walkMin != null ? ` 걸어서 ${l.shuttle.walkMin}분` : ''}</dd></>)}
             {l.churchBus && (<><dt>교회 셔틀</dt><dd>{l.churchBus.stop}{l.churchBus.walkMin != null ? ` 걸어서 ${l.churchBus.walkMin}분` : ''}</dd></>)}
             {l.lease && (<><dt>계약</dt><dd>{l.lease}</dd></>)}
             {facilities.length > 0 && (<><dt>시설</dt><dd>{facilities.join(' · ')}</dd></>)}
