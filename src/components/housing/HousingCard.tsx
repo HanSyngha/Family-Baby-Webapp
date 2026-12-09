@@ -361,7 +361,7 @@ function HousingCard({
 
         <div className="hs-cardActions">
           <button type="button" className="hs-moreBtn" aria-expanded={moreOpen} onClick={() => setMoreOpen(o => !o)}>
-            {moreOpen ? '접기' : '주소·소아과·계약'}
+            {moreOpen ? '접기' : '주소·소아 진료·계약'}
             <svg className={moreOpen ? 'hs-chevUp' : ''} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
           </button>
           <label className={`hs-compareToggle ${compared ? 'hs-compareOn' : ''}`}>
@@ -376,7 +376,7 @@ function HousingCard({
         {moreOpen && (
           <dl className="hs-details">
             {l.address && (<><dt>주소</dt><dd>{l.address}</dd></>)}
-            {life?.clinic?.name && (<><dt>소아과</dt><dd>{life.clinic.name} {fmtWalk(life.clinic)}</dd></>)}
+            {life?.clinic?.name && (<><dt>소아 진료</dt><dd>{life.clinic.name} {fmtWalk(life.clinic)}</dd></>)}
             {(l.shuttle?.board || l.shuttle?.alight) && (<><dt>출근 셔틀</dt><dd>{fmtShuttleLeg('탈 때', l.shuttle.board)} · {fmtShuttleLeg('내릴 때', l.shuttle.alight)}</dd></>)}
             {l.churchBus && (<><dt>교회 셔틀</dt><dd>{l.churchBus.stop}{l.churchBus.walkMin != null ? ` 걸어서 ${l.churchBus.walkMin}분` : ''}</dd></>)}
             {l.lease && (<><dt>계약</dt><dd>{l.lease}</dd></>)}
