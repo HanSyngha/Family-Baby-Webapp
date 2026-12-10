@@ -40,6 +40,8 @@ class PeanutBackupPlugin : Plugin() {
 
     private companion object {
         val CHUNK_PATH = Regex("^/api/media/upload/chunk/[0-9a-fA-F-]{36}/[0-9]{1,5}$")
+        val RELAY_BASE = Regex("^https://[a-z0-9-]{1,40}\\.syngha\\.com$")
+        val RELAY_KEY = Regex("^[0-9a-f]{16,128}$")
         // 플러그인 호출은 한 스레드에서 차례로 실행되므로, 조각 전송은 따로 돌려 동시에 여러 개가 나가게 한다
         val chunkExecutor: java.util.concurrent.ExecutorService =
             java.util.concurrent.Executors.newFixedThreadPool(BackupApi.PARALLEL)
@@ -189,6 +191,31 @@ class PeanutBackupPlugin : Plugin() {
                 val base = BackupPrefs.baseUrl(context)
                 val cookie = CookieManager.getInstance().getCookie(base)
                 BackupApi.putChunkWithCookie(base + path, cookie, appMode, Base64.decode(data, Base64.DEFAULT))
+            } catch (e: Exception) { 0 }
+            val ret = JSObject()
+            ret.put("status", status)
+            call.resolve(ret)
+        }
+    }
+
+    /**
+     * 앱 2.9+. putChunk와 같지만 올리기 중계 주소(Cloudflare 터널)로 보낸다 — 쿠키는 보내지 않고 조각 열쇠만.
+     * 받는 주소는 https://<이름>.syngha.com 의 조각 올리기 하나뿐이다.
+     */
+    @PluginMethod
+    fun putRelayChunk(call: PluginCall) {
+        val base = call.getString("base")
+        val key = call.getString("key")
+        val path = call.getString("path")
+        val data = call.getString("data")
+        if (base == null || key == null || path == null || data == null ||
+            !RELAY_BASE.matches(base) || !CHUNK_PATH.matches(path) || !RELAY_KEY.matches(key)) {
+            call.reject("bad request")
+            return
+        }
+        chunkExecutor.execute {
+            val status = try {
+                BackupApi.putChunkWithKey(base + path, key, Base64.decode(data, Base64.DEFAULT))
             } catch (e: Exception) { 0 }
             val ret = JSObject()
             ret.put("status", status)

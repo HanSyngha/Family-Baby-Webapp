@@ -69,6 +69,14 @@ function buildFetchOptions(fetchOptions?: RequestInit): RequestInit {
 // 앱(안드로이드 2.7+)의 조각 전송기. 브라우저·옛 앱이면 null → 화면이 직접(XHR) 보낸다.
 type NativeChunkSender = (path: string, blob: Blob) => Promise<number>;
 let nativeChunkSender: NativeChunkSender | null | undefined;
+// 앱 2.9+: 중계 주소로도 앱이 연결 16개로 보낸다(화면에서 보내면 한 연결에 겹쳐 실려 3분의 1 속도였다 — 2026-12-10 실측).
+let nativeRelaySender: ((relay: UploadRelay, path: string, blob: Blob) => Promise<number>) | null = null;
+const blobToBase64 = (blob: Blob) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => { const s = String(reader.result); resolve(s.slice(s.indexOf(',') + 1)); };
+  reader.onerror = () => reject(reader.error ?? new Error('read failed'));
+  reader.readAsDataURL(blob);
+});
 async function getNativeChunkSender(): Promise<NativeChunkSender | null> {
   if (nativeChunkSender !== undefined) return nativeChunkSender;
   nativeChunkSender = null;
@@ -76,14 +84,13 @@ async function getNativeChunkSender(): Promise<NativeChunkSender | null> {
     const { backup, backupHas } = await import('./lib/backup');
     if (backupHas('putChunk')) {
       nativeChunkSender = async (path, blob) => {
-        const data = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => { const s = String(reader.result); resolve(s.slice(s.indexOf(',') + 1)); };
-          reader.onerror = () => reject(reader.error ?? new Error('read failed'));
-          reader.readAsDataURL(blob);
-        });
+        const data = await blobToBase64(blob);
         return (await backup.putChunk({ path, data, appMode: IS_PWA ? 'pwa' : 'browser' })).status;
       };
+    }
+    if (backupHas('putRelayChunk')) {
+      nativeRelaySender = async (relay, path, blob) =>
+        (await backup.putRelayChunk({ base: relay.base, key: relay.key, path, data: await blobToBase64(blob) })).status;
     }
   } catch { /* 브라우저 */ }
   return nativeChunkSender;
@@ -986,7 +993,12 @@ export const api = {
       for (let attempt = 0; attempt < CHUNK_MAX_ATTEMPTS; attempt++) {
         if (firstError) return;
         try {
-          const res = relay
+          const res = relay && nativeRelaySender
+            ? await nativeRelaySender(relay, `${BASE}/media/upload/chunk/${uploadId}/${idx}`, blob).then(status => {
+                if (status === 0) throw Object.assign(new Error('네트워크 오류'), { status: 0 });
+                return { status, text: '' };
+              })
+            : relay
             ? await putChunkViaRelay(relay, `${BASE}/media/upload/chunk/${uploadId}/${idx}`, blob, (loaded) => { chunkLoaded[idx] = Math.min(expected, loaded); emitProgress(); })
             : nativePut
             ? await sendNative(`${BASE}/media/upload/chunk/${uploadId}/${idx}`, blob)
@@ -1029,7 +1041,7 @@ export const api = {
       }
     };
 
-    const workers = Array.from({ length: Math.min(relay ? Math.max(8, CHUNK_CONCURRENCY) : CHUNK_CONCURRENCY, pendingIndices.length) }, async () => {
+    const workers = Array.from({ length: Math.min(relay ? (nativeRelaySender ? 16 : Math.max(8, CHUNK_CONCURRENCY)) : CHUNK_CONCURRENCY, pendingIndices.length) }, async () => {
       while (!firstError) {
         const nextPos = cursor++;
         if (nextPos >= pendingIndices.length) return;

@@ -67,6 +67,14 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
             return chunkClient.newCall(req.build()).execute().use { it.code }
         }
 
+        /** 손으로 올리는 조각을 올리기 중계 주소로(앱 2.9+): 로그인 쿠키 대신 그 올리기의 조각 열쇠로 인증한다. */
+        fun putChunkWithKey(url: String, key: String, bytes: ByteArray): Int {
+            val req = Request.Builder().url(url).put(bytes.toRequestBody(octetType))
+                .header("X-Chunk-Sha256", sha256Hex(bytes, bytes.size))
+                .header("X-Upload-Key", key)
+            return chunkClient.newCall(req.build()).execute().use { it.code }
+        }
+
         /** 조각 체크섬: 서버가 받은 바이트와 대조해 다르면 그 조각을 받지 않는다 */
         fun sha256Hex(buf: ByteArray, len: Int): String {
             val md = java.security.MessageDigest.getInstance("SHA-256")

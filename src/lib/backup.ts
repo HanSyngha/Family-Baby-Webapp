@@ -60,6 +60,8 @@ interface PeanutBackupPlugin {
   stopBackup(): Promise<void>;
   /** 앱 2.7+. 손으로 올리는 파일의 조각 하나를 네이티브가 연결을 따로 써서 보낸다. data는 base64. */
   putChunk(opts: { path: string; data: string; appMode: string }): Promise<{ status: number }>;
+  /** 앱 2.9+. 같은 일을 올리기 중계 주소로(쿠키 없이 조각 열쇠로). */
+  putRelayChunk(opts: { base: string; key: string; path: string; data: string }): Promise<{ status: number }>;
   listFolders(opts: { includeVideos: boolean }): Promise<{ folders: FolderInfo[] }>;
   ensurePermissions(): Promise<{ granted: boolean }>;
   openBatterySettings(): Promise<void>;
