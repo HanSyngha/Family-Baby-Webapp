@@ -1,0 +1,101 @@
+/* 오늘의 이동 — 파스텔 지도 + 머문 곳 목록 */
+.mv-page { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--color-bg); color: var(--color-text); z-index: 50; }
+.mv-head { display: flex; align-items: center; gap: 6px; padding: calc(env(safe-area-inset-top, 0px) + 8px) 10px 8px; flex: none; }
+.mv-title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.mv-title strong { font-size: 17px; font-weight: 800; letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mv-title span { font-size: 12.5px; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mv-nav { display: flex; gap: 2px; flex: none; }
+.mv-iconBtn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: var(--color-text); cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background 0.15s, transform 0.15s; }
+.mv-iconBtn:active { background: var(--color-surface-active); transform: scale(0.94); }
+.mv-iconBtn:disabled { opacity: 0.28; cursor: default; }
+
+.mv-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mv-mapWrap { flex: none; padding: 0 12px; }
+.mv-map { position: relative; width: 100%; height: min(46vh, 430px); min-height: 220px; border-radius: 22px; overflow: hidden; background: #BFE3EE; box-shadow: 0 1px 0 rgba(255,255,255,0.7) inset, 0 6px 22px rgba(70, 110, 130, 0.16); border: 1px solid rgba(120, 170, 190, 0.35); }
+.mv-map svg { display: block; touch-action: pan-y; }
+.mv-mapSkeleton { background: linear-gradient(100deg, #C9E6EF 30%, #DDF0F5 50%, #C9E6EF 70%); background-size: 220% 100%; animation: mv-shimmer 1.3s linear infinite; }
+.mv-mapError { animation: none; background: #D9E4E8; }
+@keyframes mv-shimmer { from { background-position: 120% 0; } to { background-position: -100% 0; } }
+
+.mv-sea { fill: #BFE3EE; }
+.mv-land { fill: #FBF3D6; stroke: #E3B97A; stroke-width: 2.4; stroke-linejoin: round; }
+.mv-landWorld { fill: #F6EFCF; stroke: #DDB877; stroke-width: 0.9; }
+.mv-landShadow { fill: #9CCBD9; stroke: #9CCBD9; stroke-width: 5; stroke-linejoin: round; opacity: 0.7; }
+.mv-neighbor { fill: #E4EFD9; stroke: #BCD3AE; stroke-width: 1.4; stroke-linejoin: round; }
+.mv-label { font-size: 11px; font-weight: 700; fill: #8A6A3A; paint-order: stroke; stroke: rgba(255, 250, 232, 0.9); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; user-select: none; }
+.mv-labelSmall { font-size: 10px; font-weight: 600; fill: #A58A5E; }
+.mv-labelOut { fill: #7E9A70; stroke: rgba(236, 245, 228, 0.9); font-weight: 600; }
+
+.mv-routeBack { fill: none; stroke: rgba(255, 255, 255, 0.9); stroke-width: 6.5; stroke-linecap: round; stroke-linejoin: round; }
+.mv-route { fill: none; stroke: var(--color-primary-soft); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 1 8; animation: mv-dash 1.4s linear infinite; }
+@keyframes mv-dash { to { stroke-dashoffset: -18; } }
+.mv-walkerPeanut { overflow: visible; }
+.mv-stem { stroke: rgba(120, 80, 40, 0.55); stroke-width: 1.5; stroke-linecap: round; }
+.mv-dot { fill: #fff; stroke: var(--color-primary); stroke-width: 2.4; }
+.mv-dotOn { fill: var(--color-primary); }
+.mv-pin { cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
+.mv-pinRing { fill: #fff; stroke: #fff; stroke-width: 3; filter: drop-shadow(0 3px 5px rgba(60, 40, 20, 0.35)); transition: stroke 0.15s; }
+.mv-pinOn .mv-pinRing { stroke: var(--color-primary); stroke-width: 4; }
+.mv-pin:focus-visible .mv-pinRing { stroke: var(--color-info); stroke-width: 4; }
+.mv-pinNo { fill: var(--color-primary); stroke: #fff; stroke-width: 2; }
+.mv-pinNoText { font-size: 10.5px; font-weight: 800; fill: #fff; pointer-events: none; }
+
+.mv-zoom, .mv-badge { position: absolute; font-size: 12px; font-weight: 700; border-radius: 999px; }
+.mv-zoom { right: 10px; bottom: 10px; min-height: 36px; padding: 0 14px; border: 0; background: rgba(255, 255, 255, 0.94); color: var(--color-primary); box-shadow: 0 2px 8px rgba(60, 40, 20, 0.18); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.mv-zoom::before { content: ''; position: absolute; inset: -5px; }
+.mv-zoom:active { transform: scale(0.96); }
+.mv-badge { left: 10px; bottom: 12px; padding: 5px 10px; background: rgba(255, 255, 255, 0.82); color: #5E7F8C; pointer-events: none; }
+
+.mv-side { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px 12px calc(env(safe-area-inset-bottom, 0px) + 20px); }
+.mv-summary { margin: 2px 4px 10px; font-size: 14px; color: var(--color-text-secondary); line-height: 1.45; }
+.mv-summary b { color: var(--color-text); font-weight: 800; font-size: 15px; }
+.mv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; position: relative; }
+.mv-row { background: var(--color-surface); border: 1px solid var(--color-border-light); border-radius: 16px; padding: 4px 6px 10px; transition: border-color 0.15s, box-shadow 0.15s; }
+.mv-rowOn { border-color: var(--color-primary-soft); box-shadow: 0 0 0 3px var(--color-primary-bg); }
+.mv-rowHead { width: 100%; min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 4px 6px; border: 0; background: transparent; text-align: left; color: inherit; cursor: pointer; border-radius: 12px; -webkit-tap-highlight-color: transparent; }
+.mv-rowHead:active { background: var(--color-surface-active); }
+.mv-no { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--color-primary); color: #fff; font-size: 13px; font-weight: 800; display: grid; place-items: center; }
+.mv-rowText { min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.mv-place { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-time { font-size: 12.5px; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+.mv-thumbs { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 2px 6px 0 42px; scrollbar-width: none; }
+.mv-thumbs::-webkit-scrollbar { display: none; }
+.mv-thumb { position: relative; flex: none; width: 56px; height: 56px; padding: 0; border: 0; border-radius: 12px; overflow: hidden; background: var(--color-bg-secondary); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.mv-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mv-thumb:active { transform: scale(0.95); }
+.mv-play { position: absolute; right: 4px; bottom: 4px; font-size: 9px; color: #fff; background: rgba(0, 0, 0, 0.55); border-radius: 999px; padding: 2px 5px; }
+.mv-more { flex: none; font-size: 12.5px; font-weight: 700; color: var(--color-text-tertiary); padding: 0 6px; }
+
+.mv-state { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding: 34px 20px; color: var(--color-text-secondary); }
+.mv-state p { margin: 0; font-size: 15px; font-weight: 700; color: var(--color-text); }
+.mv-state span { font-size: 13px; line-height: 1.5; max-width: 280px; }
+.mv-emptyArt { font-size: 40px; }
+.mv-retry { margin-top: 6px; min-height: 44px; padding: 0 20px; border: 0; border-radius: 999px; background: var(--color-primary); color: #fff; font-size: 14px; font-weight: 700; cursor: pointer; }
+
+.mv-viewer { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.94); display: grid; place-items: center; animation: mv-fade 0.18s ease-out; }
+.mv-viewer img, .mv-viewer video { max-width: 100vw; max-height: 100dvh; object-fit: contain; }
+.mv-viewerClose { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 10px); left: 10px; width: 44px; height: 44px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 50%; background: rgba(0, 0, 0, 0.45); color: #fff; display: grid; place-items: center; cursor: pointer; }
+@keyframes mv-fade { from { opacity: 0; } }
+
+/* Fold 접힌 상태 */
+@media (max-width: 320px) {
+  .mv-mapWrap { padding: 0 8px; }
+  .mv-side { padding-left: 8px; padding-right: 8px; }
+  .mv-title strong { font-size: 15.5px; }
+  .mv-iconBtn { width: 40px; }
+  .mv-thumbs { padding-left: 8px; }
+  .mv-thumb { width: 50px; height: 50px; }
+  .mv-label { font-size: 10px; }
+}
+/* 태블릿·큰 화면: 지도 왼쪽, 목록 오른쪽 */
+@media (min-width: 768px) {
+  .mv-head { max-width: 1280px; width: 100%; margin: 0 auto; padding-left: 20px; padding-right: 20px; }
+  .mv-body { flex-direction: row; max-width: 1280px; width: 100%; margin: 0 auto; gap: 8px; padding: 0 8px 20px; }
+  .mv-mapWrap { flex: 1.5; min-width: 0; display: flex; }
+  .mv-map { height: auto; flex: 1; min-height: 0; max-height: 820px; }
+  .mv-side { flex: 1; max-width: 420px; padding-top: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mv-route, .mv-mapSkeleton { animation: none; }
+  .mv-walker { display: none; }
+}

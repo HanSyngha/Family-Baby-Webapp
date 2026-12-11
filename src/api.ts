@@ -1496,6 +1496,8 @@ export const api = {
 
   // Media URLs
   // w: 640 | 1280 → 서버가 원본에서 파생본을 만들어 캐시해 돌려준다. 생략하면 기존 300px.
+  // 오늘의 이동: 그날 찍은 곳을 시간순 '머문 곳'으로 (가족앱 전용)
+  getMoves: (date: string) => request<MovesDay>(`/moves/${date}`),
   thumbUrl: (id: number, v?: string, w?: 640 | 1280 | 2048) => {
     const q = new URLSearchParams({ cv: MEDIA_CV });
     if (v) q.set('v', v);
@@ -1822,4 +1824,22 @@ export interface DocPatch {
   summary?: string;
   docDate?: string | null;
   visibility?: 'me' | 'both';
+}
+
+export interface MoveStop {
+  lat: number;
+  lng: number;
+  label: string | null;
+  from: string;
+  to: string;
+  count: number;
+  items: { id: number; type: string; v: string; at: string }[];
+}
+export interface MovesDay {
+  date: string;
+  prevDate: string | null;
+  nextDate: string | null;
+  total: number;
+  located: number;
+  stops: MoveStop[];
 }

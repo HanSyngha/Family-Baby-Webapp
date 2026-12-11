@@ -237,3 +237,6 @@
 .sentinel {
   height: 1px;
 }
+
+/* 날짜 머리글의 '이 날의 이동' 버튼: 뒤에 연필 버튼이 있으면 오른쪽 여백은 그쪽이 갖는다 */
+.dayMoveBtn:not(:last-child) { margin-right: 0; }

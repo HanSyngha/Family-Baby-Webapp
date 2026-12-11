@@ -161,6 +161,16 @@ export default function Home({ user }: Props) {
       {/* 원본 백업 진행률 — 맨 위. '내 사진이 진짜 서버에 있나'가 가장 먼저 나와야 할 답이다. */}
       <BackupProgress />
 
+      {/* 오늘의 이동: 오늘 찍은 곳을 지도로 */}
+      <button type="button" className={`${styles.card} ${styles.movesCard}`} onClick={() => navigate('/moves/today')}>
+        <span className={styles.movesIcon} aria-hidden="true">🗺️</span>
+        <span className={styles.movesText}>
+          <span className={styles.cardTitle}>오늘의 이동</span>
+          <span className={styles.movesSub}>오늘 찍은 곳을 지도로 이어 봐요</span>
+        </span>
+        <span className={styles.cardArrow}>›</span>
+      </button>
+
       {/* 관리자 전용: 오늘 한 줄 카드 (홈 위쪽, 눈에 잘 띄는 위치) */}
       {showTodayNote && todayNote && (
         <div
