@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
+import { takeGalleryReturn } from '../lib/galleryReturn';
 import { api, type User, type MediaItem } from '../api';
 import { useUploadQueue } from '../hooks/useUploadQueue';
 import { useProcessingStatus } from '../hooks/useProcessingStatus';
@@ -188,7 +189,10 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
   useEffect(() => {
     if (initialLoad.current) return;
     initialLoad.current = true;
-    loadMore().finally(() => setLoading(false));
+    // 하루 이야기·그날의 이동에서 돌아온 것이면 보던 날짜부터 연다(지금 보이는 공간의 갤러리만)
+    const back = active ? takeGalleryReturn() : null;
+    (back ? jumpToDay(back) : loadMore()).finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadMore]);
 
   useEffect(() => {
