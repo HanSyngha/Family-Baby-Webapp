@@ -1,4 +1,5 @@
 import { useRef, useState, useCallback, useEffect, useMemo } from 'react';
+import { useMilestones, coupleLabel } from '../../lib/milestones';
 import type { MediaItem, GalleryEvent } from '../../api';
 import { useBackClose } from '../../hooks/useBackClose';
 import styles from './DateScrubber.module.css';
@@ -21,6 +22,7 @@ function ymLabel(dateKey: string) { return dateKey.slice(2, 7).replace('-', '.')
 function ymdLabel(dateKey: string) { return dateKey.slice(2).replace(/-/g, '.'); }  // 24.08.15
 
 export default function DateScrubber({ items, events, babyBirth, getScrollEl, sectionPrefix = 'month-', hasMore, allMonths, onJumpToMonth, allDays, onJumpToDay }: Props) {
+  const milestones = useMilestones(babyBirth !== undefined);
   const [dragging, setDragging] = useState(false);
   const [bubble, setBubble] = useState<{ y: number; text: string } | null>(null);
   const [showCal, setShowCal] = useState(false);
@@ -59,8 +61,9 @@ export default function DateScrubber({ items, events, babyBirth, getScrollEl, se
       const d = Math.floor((new Date(dateKey + 'T00:00:00').getTime() - new Date(babyBirth.slice(0, 10) + 'T00:00:00').getTime()) / 86400000) + 1;
       if (d >= 1) seol = `설이 ${d}일`;
     }
+    if (!seol) seol = coupleLabel(dateKey, milestones, babyBirth)?.text ?? null;
     return { seol, subtitle };
-  }, [events, babyBirth]);
+  }, [events, babyBirth, milestones]);
 
   // dateKey(YYYY-MM-DD 또는 YYYY-MM)에 해당하는 풍선 라벨: 이벤트 자막 우선
   const labelFor = useCallback((dateKey: string): string => {

@@ -1499,7 +1499,8 @@ export const api = {
   // 오늘의 이동: 그날 찍은 곳을 시간순 '머문 곳'으로 (가족앱 전용)
   getMoves: (date: string) => request<MovesDay>(`/moves/${date}`),
   // 타임라인: 처음부터 지금까지 해·달별 큰 일
-  getTimeline: () => request<Timeline>('/timeline'),
+  getTimeline: (scope: 'shared' | 'private' = 'shared') => request<Timeline>(`/timeline?scope=${scope}`),
+  getMilestones: () => request<{ met: string | null; wedding: string | null }>('/milestones'),
   thumbUrl: (id: number, v?: string, w?: 640 | 1280 | 2048) => {
     const q = new URLSearchParams({ cv: MEDIA_CV });
     if (v) q.set('v', v);
@@ -1839,7 +1840,7 @@ export interface MoveStop {
   items: { id: number; type: string; v: string; at: string }[];
 }
 export interface TimelineItem {
-  date: string; endDate?: string; kind: 'event' | 'story' | 'busy'; title: string | null;
+  date: string; endDate?: string; kind: 'milestone' | 'event' | 'story' | 'busy'; title: string | null;
   count: number; scope: 'shared' | 'private'; cover: { id: number; v: string } | null;
 }
 export interface Timeline {

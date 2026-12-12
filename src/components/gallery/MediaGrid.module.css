@@ -240,3 +240,7 @@
 
 /* 날짜 머리글의 '이 날의 이동' 버튼: 뒤에 연필 버튼이 있으면 오른쪽 여백은 그쪽이 갖는다 */
 .dayMoveBtn:not(:last-child) { margin-right: 0; }
+
+/* 설이가 태어나기 전: 만난 지 N일 · 결혼 N일 */
+.coupleBadge { color: #C2456B; background: color-mix(in srgb, #C2456B 11%, transparent); gap: 4px; }
+.coupleBadgeSpecial { color: #fff; background: #C2456B; }

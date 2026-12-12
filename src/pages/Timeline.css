@@ -63,3 +63,13 @@
   .tl-yearHead b { font-size: 36px; }
 }
 @media (prefers-reduced-motion: reduce) { .tl-item, .tl-skelCard { animation: none; } }
+
+/* 공간 고르기: 우리 이야기(공유) / 내 기록(개인) */
+.tl-scope { flex: none; display: flex; gap: 4px; margin: 2px 14px 8px; padding: 4px; border-radius: 14px; background: var(--color-surface-hover); }
+.tl-scopeBtn { flex: 1; min-height: 40px; border: 0; border-radius: 10px; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; -webkit-tap-highlight-color: transparent; position: relative; transition: background 0.2s, color 0.2s, box-shadow 0.2s; }
+.tl-scopeBtn::before { content: ''; position: absolute; inset: -4px 0; }
+.tl-scopeOn { background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-sm); }
+.tl-item-milestone { border-color: color-mix(in srgb, #C2456B 45%, var(--color-border-light)); background: color-mix(in srgb, #C2456B 6%, var(--color-surface)); }
+.tl-item-milestone .tl-kind { color: #C2456B; }
+.tl-item-milestone .tl-coverEmpty { color: #C2456B; font-size: 24px; }
+@media (min-width: 768px) { .tl-scope { margin-left: max(24px, calc((100% - 1400px) / 2)); margin-right: max(24px, calc((100% - 1400px) / 2)); max-width: 420px; } }

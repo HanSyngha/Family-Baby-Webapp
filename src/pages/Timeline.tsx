@@ -14,7 +14,9 @@ const dayLabel = (d: string) => {
 };
 const rangeLabel = (it: TimelineItem) =>
   it.endDate ? `${Number(it.date.slice(5, 7))}월 ${Number(it.date.slice(8, 10))}일 – ${Number(it.endDate.slice(5, 7))}월 ${Number(it.endDate.slice(8, 10))}일` : dayLabel(it.date);
-const KIND: Record<TimelineItem['kind'], string> = { event: '사건', story: '하루 이야기', busy: '많이 찍은 날' };
+const KIND: Record<TimelineItem['kind'], string> = { milestone: '기념일', event: '사건', story: '하루 이야기', busy: '많이 찍은 날' };
+type Scope = 'shared' | 'private';
+const SCOPE_KEY = 'timelineScope';
 
 export default function Timeline() {
   const navigate = useNavigate();
@@ -24,8 +26,10 @@ export default function Timeline() {
   const bodyRef = useRef<HTMLDivElement>(null);
   const chipsRef = useRef<HTMLDivElement>(null);
 
-  const load = () => { setError(false); api.getTimeline().then(setData).catch(() => setError(true)); };
-  useEffect(load, []);
+  // 공간별 타임라인: 우리(가족 공유공간 — 둘이 만난 뒤의 이야기) / 나(개인공간 — 내 기록 전부)
+  const [scope, setScope] = useState<Scope>(() => (sessionStorage.getItem(SCOPE_KEY) === 'private' ? 'private' : 'shared'));
+  const load = () => { setError(false); setData(null); let alive = true; api.getTimeline(scope).then(d => { if (alive) setData(d); }).catch(() => { if (alive) setError(true); }); return () => { alive = false; }; };
+  useEffect(() => { try { sessionStorage.setItem(SCOPE_KEY, scope); } catch { /* 무시 */ } bodyRef.current?.scrollTo({ top: 0 }); return load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [scope]);
 
   // 지금 보고 있는 해를 위쪽 줄에 표시
   useEffect(() => {
@@ -57,6 +61,11 @@ export default function Timeline() {
         </div>
       </header>
 
+      <div className="tl-scope" role="tablist" aria-label="어느 공간의 타임라인을 볼지">
+        <button type="button" role="tab" aria-selected={scope === 'shared'} className={`tl-scopeBtn ${scope === 'shared' ? 'tl-scopeOn' : ''}`} onClick={() => setScope('shared')}>우리 이야기</button>
+        <button type="button" role="tab" aria-selected={scope === 'private'} className={`tl-scopeBtn ${scope === 'private' ? 'tl-scopeOn' : ''}`} onClick={() => setScope('private')}>내 기록</button>
+      </div>
+
       {data && data.years.length > 1 && (
         <div className="tl-years" ref={chipsRef} role="navigation" aria-label="연도로 이동">
           {data.years.map(y => (
@@ -75,7 +84,7 @@ export default function Timeline() {
             <button type="button" className="tl-retry" onClick={load}>다시 시도</button>
           </div>
         )}
-        {data && data.years.length === 0 && <div className="tl-empty"><p>사진을 올리면 여기에 지나온 날들이 쌓여요</p></div>}
+        {data && data.years.length === 0 && <div className="tl-empty"><p>{scope === 'shared' ? '공유한 사진이 여기에 우리 이야기로 쌓여요' : '사진을 올리면 여기에 지나온 날들이 쌓여요'}</p></div>}
 
         {data?.years.map(y => (
           <section key={y.year} className="tl-year" data-year={y.year}>
@@ -86,7 +95,7 @@ export default function Timeline() {
                   <button type="button" className="tl-monthHead" onClick={() => open(`${m.ym}-31`, m.scope)} aria-label={`${y.year}년 ${Number(m.ym.slice(5))}월 앨범 열기`}>
                     <i className="tl-dot" aria-hidden="true" />
                     <b>{Number(m.ym.slice(5))}월</b>
-                    <span>{m.total.toLocaleString()}장{m.scope === 'private' ? ' · 개인' : ''}</span>
+                    <span>{m.total.toLocaleString()}장</span>
                     <em aria-hidden="true">›</em>
                   </button>
                   {m.items.length > 0 && (
@@ -94,12 +103,12 @@ export default function Timeline() {
                       {m.items.map(it => (
                         <button key={`${it.kind}-${it.date}`} type="button" className={`tl-item tl-item-${it.kind}`} onClick={() => open(it.endDate ?? it.date, it.scope)}>
                           <span className="tl-cover">
-                            {it.cover ? <img src={api.thumbUrl(it.cover.id, it.cover.v)} alt="" loading="lazy" draggable={false} /> : <span className="tl-coverEmpty" aria-hidden="true">✎</span>}
+                            {it.cover ? <img src={api.thumbUrl(it.cover.id, it.cover.v)} alt="" loading="lazy" draggable={false} /> : <span className="tl-coverEmpty" aria-hidden="true">{it.kind === 'milestone' ? '♥' : '✎'}</span>}
                           </span>
                           <span className="tl-text">
-                            <span className="tl-kind">{KIND[it.kind]}{it.scope === 'private' ? ' · 개인' : ''}</span>
+                            <span className="tl-kind">{KIND[it.kind]}</span>
                             <span className="tl-name">{it.title ?? `사진 ${it.count.toLocaleString()}장 찍은 날`}</span>
-                            <span className="tl-date">{rangeLabel(it)}{it.title && it.count > 0 ? ` · ${it.count.toLocaleString()}장` : ''}</span>
+                            <span className="tl-date">{it.kind === 'milestone' ? `${it.date.slice(0, 4)}년 ` : ''}{rangeLabel(it)}{it.title && it.count > 0 ? ` · ${it.count.toLocaleString()}장` : ''}</span>
                           </span>
                         </button>
                       ))}

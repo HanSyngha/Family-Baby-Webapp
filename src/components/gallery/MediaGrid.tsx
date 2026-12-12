@@ -1,4 +1,5 @@
 import { useMemo, useRef, useEffect, useState, useCallback } from 'react';
+import { useMilestones, coupleLabel } from '../../lib/milestones';
 import { markGalleryReturn } from '../../lib/galleryReturn';
 import { useNavigate } from 'react-router-dom';
 import { api, type MediaItem, type GalleryEvent, type NoteInfo } from '../../api';
@@ -55,6 +56,8 @@ interface DateGroup {
 }
 
 export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, loadMoreError, onRetryLoadMore, onLoadNewer, hasNewer, sort, columns, selectMode, selectedIds, onSelectDay, onLongPress, isAdmin, canNote, babyBirth, enableEvents, sectionPrefix = 'month-', markShared, active = true }: Props) {
+  // 설이가 태어나기 전 날짜에는 '만난 지 N일'·'결혼 N일'을 붙인다(공유 갤러리 = babyBirth를 넘겨받는 쪽만)
+  const milestones = useMilestones(babyBirth !== undefined);
   const navigate = useNavigate();
   const sentinelRef = useRef<HTMLDivElement>(null);
   const topSentinelRef = useRef<HTMLDivElement>(null);
@@ -232,6 +235,7 @@ export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, loa
               <span className={styles.dateLabel}>{group.label}</span>
               <span className={styles.dateCount}>{group.items.length}장</span>
               {(() => { const d = daysSinceBirth(group.dateKey, babyBirth); return d ? <span className={styles.seolBadge}><Icon name="baby" size={13} /> {d}일</span> : null; })()}
+              {(() => { const c = coupleLabel(group.dateKey, milestones, babyBirth); return c ? <span className={`${styles.seolBadge} ${styles.coupleBadge} ${c.special ? styles.coupleBadgeSpecial : ''}`}><span aria-hidden="true">♥</span> {c.text}</span> : null; })()}
               {selectMode && (() => {
                 const ids = group.items.map(({ item }) => item.id);
                 const anySel = ids.some(id => selectedIds?.has(id));

@@ -2,29 +2,61 @@ import type { FastifyInstance } from 'fastify';
 import { authenticate } from '../auth.js';
 import db from '../db.js';
 import { getNotesDb, isNotesAdminFamilyId } from '../notes-db.js';
+import { isAdminUserId } from '../admins.js';
 
 // 타임라인: 처음부터 지금까지를 해·달로 훑고, 큰 일(사건 기록·하루 이야기·사진이 유난히 많은 날)을 짚어 준다.
-// 내가 볼 수 있는 것만 센다(공유 사진 + 내가 올린 사진). 가족앱 전용.
+// ?scope=shared(기본, 가족 공유공간) | private(내가 올린 전부). 가족앱 전용.
 
 const BUSY_MIN = 12;          // 이만큼은 찍어야 '많이 찍은 날' 후보
 const PICKS_PER_MONTH = 4;    // 한 달에 짚는 날 수(사건 기록은 따로, 전부 보인다)
 const CACHE_MS = 5 * 60 * 1000;
 
 type Item = {
-  date: string; endDate?: string; kind: 'event' | 'story' | 'busy'; title: string | null;
+  date: string; endDate?: string; kind: 'milestone' | 'event' | 'story' | 'busy'; title: string | null;
   count: number; scope: 'shared' | 'private'; cover: { id: number; v: string } | null;
 };
 type Month = { ym: string; total: number; scope: 'shared' | 'private'; items: Item[] };
 type Year = { year: string; total: number; months: Month[] };
 
-const cache = new Map<number, { at: number; data: { years: Year[]; total: number; first: string | null } }>();
+const cache = new Map<string, { at: number; data: { years: Year[]; total: number; first: string | null } }>();
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function registerTimelineRoutes(app: FastifyInstance) {
-  const VISIBLE = `(m.visibility = 'shared' OR m.uploaderId = @me)`;
+  // 가족 기념일(처음 만난 날 met · 결혼한 날 wedding). 날짜는 자료라서 코드가 아니라 여기에 둔다.
+  db.exec('CREATE TABLE IF NOT EXISTS family_milestones (key TEXT PRIMARY KEY, date TEXT NOT NULL, updatedBy INTEGER, updatedAt TEXT)');
+  const milestones = () => {
+    const rows = db.prepare('SELECT key, date FROM family_milestones').all() as { key: string; date: string }[];
+    const get = (k: string) => rows.find(r => r.key === k)?.date ?? null;
+    return { met: get('met'), wedding: get('wedding') };
+  };
+
+  app.get('/api/milestones', { preHandler: [authenticate] }, async () => milestones());
+
+  // { met?: 'YYYY-MM-DD' | null, wedding?: ... } — null이면 지운다. 관리자만.
+  app.put('/api/milestones', { preHandler: [authenticate] }, async (request, reply) => {
+    const me = (request as any).user.userId as number;
+    if (!isAdminUserId(me)) return reply.code(404).send({ error: 'Not found' });
+    const body = (request.body || {}) as Record<string, unknown>;
+    for (const key of ['met', 'wedding']) {
+      if (!(key in body)) continue;
+      const v = body[key];
+      if (v === null) { db.prepare('DELETE FROM family_milestones WHERE key = ?').run(key); continue; }
+      if (typeof v !== 'string' || !DATE_RE.test(v)) return reply.code(400).send({ error: 'Invalid date' });
+      db.prepare("INSERT INTO family_milestones (key, date, updatedBy, updatedAt) VALUES (?, ?, ?, datetime('now', '+9 hours')) ON CONFLICT(key) DO UPDATE SET date = excluded.date, updatedBy = excluded.updatedBy, updatedAt = excluded.updatedAt").run(key, v, me);
+    }
+    cache.clear();
+    return milestones();
+  });
+
 
   app.get('/api/timeline', { preHandler: [authenticate] }, async (request) => {
     const me = (request as any).user.userId as number;
-    const hit = cache.get(me);
+    // 공간별로 따로: shared = 가족 공유공간(둘이 만난 뒤의 이야기), private = 내 개인공간(내가 올린 전부)
+    const scope = (request.query as any)?.scope === 'private' ? 'private' : 'shared';
+    const VISIBLE = scope === 'private' ? `m.uploaderId = @me` : `m.visibility = 'shared'`;
+    const cacheKey = `${me}:${scope}`;
+    const hit = cache.get(cacheKey);
     if (hit && Date.now() - hit.at < CACHE_MS) return hit.data;
 
     // 날짜별 장수. 같은 원본(공유본 + 백업본)은 한 번만 센다.
@@ -52,20 +84,31 @@ export function registerTimelineRoutes(app: FastifyInstance) {
        WHERE m.createdAt >= @from AND m.createdAt < @to AND ${VISIBLE} AND p.label IS NOT NULL AND p.label != ''
        GROUP BY p.label ORDER BY c DESC LIMIT 1`,
     );
-    const scopeOf = (date: string): 'shared' | 'private' => ((dayMap.get(date)?.s ?? 0) > 0 ? 'shared' : 'private');
+    const scopeOf = (_date: string): 'shared' | 'private' => scope;
 
     const byMonth = new Map<string, Item[]>();
     const push = (it: Item) => { const ym = it.date.slice(0, 7); byMonth.set(ym, [...(byMonth.get(ym) || []), it]); };
     const taken = new Set<string>();
 
+    // ⓪ 기념일(공유 타임라인에만): 처음 만난 날 · 결혼한 날 · 설이가 태어난 날 — 사진이 없어도 자리를 잡아 둔다
+    const marks: { date: string; title: string }[] = [];
+    if (scope === 'shared') {
+      const ms = milestones();
+      if (ms.met) marks.push({ date: ms.met, title: '처음 만난 날' });
+      if (ms.wedding) marks.push({ date: ms.wedding, title: '결혼한 날' });
+      const birth = (db.prepare("SELECT birthDate FROM babies WHERE birthDate IS NOT NULL ORDER BY id LIMIT 1").get() as { birthDate: string } | undefined)?.birthDate?.slice(0, 10);
+      if (birth && DATE_RE.test(birth)) marks.push({ date: birth, title: '설이가 태어난 날' });
+      for (const mk of marks) { taken.add(mk.date); push({ date: mk.date, kind: 'milestone', title: mk.title, count: dayMap.get(mk.date)?.n ?? 0, scope, cover: cover(mk.date) }); }
+    }
+
     // ① 사건 기록(갤러리에 만들어 둔 것)
-    const events = db.prepare('SELECT startDate, endDate, title FROM gallery_events ORDER BY startDate').all() as { startDate: string; endDate: string; title: string }[];
+    const events = scope === 'shared' ? db.prepare('SELECT startDate, endDate, title FROM gallery_events ORDER BY startDate').all() as { startDate: string; endDate: string; title: string }[] : [];
     for (const e of events) {
-      let count = 0; let shared = 0;
-      for (const r of days) if (r.d >= e.startDate && r.d <= e.endDate) { count += r.n; shared += r.s; }
+      let count = 0;
+      for (const r of days) if (r.d >= e.startDate && r.d <= e.endDate) count += r.n;
       if (!count) continue;
       for (const r of days) if (r.d >= e.startDate && r.d <= e.endDate) taken.add(r.d);
-      push({ date: e.startDate, endDate: e.endDate !== e.startDate ? e.endDate : undefined, kind: 'event', title: e.title, count, scope: shared > 0 ? 'shared' : 'private', cover: cover(e.startDate, e.endDate) });
+      push({ date: e.startDate, endDate: e.endDate !== e.startDate ? e.endDate : undefined, kind: 'event', title: e.title, count, scope, cover: cover(e.startDate, e.endDate) });
     }
 
     // ② 하루 이야기(제목이 있는 날) + ③ 유난히 많이 찍은 날 — 합쳐서 달마다 몇 개만.
@@ -82,7 +125,7 @@ export function registerTimelineRoutes(app: FastifyInstance) {
     const monthDays = new Map<string, { d: string; n: number }[]>();
     for (const r of days) monthDays.set(r.d.slice(0, 7), [...(monthDays.get(r.d.slice(0, 7)) || []), r]);
     for (const [ym, list] of monthDays) {
-      const room = Math.max(0, PICKS_PER_MONTH - (byMonth.get(ym)?.length ?? 0));
+      const room = Math.max(0, PICKS_PER_MONTH - (byMonth.get(ym) || []).filter(i => i.kind !== 'milestone').length);
       const picks = list
         .filter(r => !taken.has(r.d) && (storyTitle.has(r.d) || r.n >= BUSY_MIN))
         .sort((a, b) => b.n - a.n || Number(storyTitle.has(b.d)) - Number(storyTitle.has(a.d)))
@@ -95,20 +138,21 @@ export function registerTimelineRoutes(app: FastifyInstance) {
       }
     }
 
+    for (const mk of marks) if (!monthDays.has(mk.date.slice(0, 7))) monthDays.set(mk.date.slice(0, 7), []);
     const years = new Map<string, Year>();
     for (const [ym, list] of [...monthDays].sort((a, b) => b[0].localeCompare(a[0]))) {
       const y = ym.slice(0, 4);
       const total = list.reduce((a, r) => a + r.n, 0);
       const month: Month = {
         ym, total,
-        scope: list.some(r => (dayMap.get(r.d)?.s ?? 0) > 0) ? 'shared' : 'private',
+        scope,
         items: (byMonth.get(ym) || []).sort((a, b) => b.date.localeCompare(a.date)),
       };
       const yr = years.get(y) ?? { year: y, total: 0, months: [] };
       yr.total += total; yr.months.push(month); years.set(y, yr);
     }
     const data = { years: [...years.values()], total: days.reduce((a, r) => a + r.n, 0), first: days.length ? days[days.length - 1].d : null };
-    cache.set(me, { at: Date.now(), data });
+    cache.set(cacheKey, { at: Date.now(), data });
     return data;
   });
 }
