@@ -80,7 +80,11 @@ public class MainActivity extends BridgeActivity {
         // 표식만 벗겨 일반 크롬 모바일과 같은 UA로 맞춘다(버전 문자열은 WebView 것을 그대로 유지).
         try {
             String ua = webView.getSettings().getUserAgentString();
-            webView.getSettings().setUserAgentString(ua.replace("; wv", "").replace("Version/4.0 ", ""));
+            ua = ua.replace("; wv", "").replace("Version/4.0 ", "");
+            // 태블릿은 UA에 "Mobile"이 없고, 카카오는 그러면 PC로 보고 "카카오톡으로 로그인"을 빼 버린다
+            // (2026-12-12 실측: 같은 태블릿 UA에 Mobile만 넣으면 버튼이 나온다). 폰과 같은 꼴로 맞춘다.
+            if (!ua.contains(" Mobile ") && ua.contains(" Safari/")) ua = ua.replace(" Safari/", " Mobile Safari/");
+            webView.getSettings().setUserAgentString(ua);
         } catch (Exception ignored) {
         }
 
