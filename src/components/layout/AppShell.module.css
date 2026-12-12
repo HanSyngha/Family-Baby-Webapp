@@ -422,6 +422,13 @@
     display: flex;
   }
 
+  /* 옆 메뉴는 손가락으로도 누른다(태블릿) — 글자·누르는 자리를 키운다 */
+  .navItem {
+    font-size: 15.5px;
+    padding: 13px 14px;
+    min-height: 48px;
+  }
+
   .content {
     height: 100vh;
     height: 100dvh;

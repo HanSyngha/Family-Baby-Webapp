@@ -575,18 +575,27 @@
 }
 
 /* Tablet+ */
+/* 넓은 화면(펼친 폴드·태블릿·PC·TV): 카드를 폭에 맞춰 여러 단으로 흘린다.
+   단 수는 정하지 않는다 — 한 단이 340px 이상 나올 만큼 넓으면 브라우저가 알아서 2단·3단으로 나눈다. */
 @media (min-width: 768px) {
   .layout {
-    max-width: 720px;
+    width: 100%;
+    max-width: 1560px;
     margin: 0 auto;
-    padding-bottom: 24px;
+    padding: 0 12px 24px;
+    column-width: 340px;
+    column-gap: 0;
   }
-}
-
-/* TV */
-@media (min-width: 1200px) {
-  .layout {
-    max-width: 900px;
+  /* 단이 바뀌면 브라우저가 위쪽 여백을 버려서 첫 단만 내려앉는다 → 여백을 아래쪽으로 옮겨 단마다 같은 높이에서 시작하게 */
+  .layout > * {
+    break-inside: avoid;
+    margin-top: 0 !important;
+    margin-bottom: 14px !important;
+  }
+  .pageHeader {
+    column-span: all;
+    padding-bottom: 6px;
+    margin-bottom: 14px !important;
   }
 }
 
