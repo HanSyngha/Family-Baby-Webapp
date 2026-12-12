@@ -11,7 +11,7 @@
 
 .mv-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .mv-mapWrap { flex: none; padding: 0 12px; }
-.mv-map { position: relative; width: 100%; height: min(46vh, 430px); min-height: 220px; border-radius: 22px; overflow: hidden; background: #BFE3EE; box-shadow: 0 1px 0 rgba(255,255,255,0.7) inset, 0 6px 22px rgba(70, 110, 130, 0.16); border: 1px solid rgba(120, 170, 190, 0.35); }
+.mv-map { position: relative; width: 100%; height: min(44vh, 420px); min-height: 220px; border-radius: 22px; overflow: hidden; background: #BFE3EE; box-shadow: 0 1px 0 rgba(255,255,255,0.7) inset, 0 6px 22px rgba(70, 110, 130, 0.16); border: 1px solid rgba(120, 170, 190, 0.35); }
 .mv-map svg { display: block; touch-action: pan-y; }
 .mv-mapSkeleton { background: linear-gradient(100deg, #C9E6EF 30%, #DDF0F5 50%, #C9E6EF 70%); background-size: 220% 100%; animation: mv-shimmer 1.3s linear infinite; }
 .mv-mapError { animation: none; background: #D9E4E8; }
@@ -19,8 +19,16 @@
 
 .mv-sea { fill: #BFE3EE; }
 .mv-land { fill: #FBF3D6; stroke: #E3B97A; stroke-width: 2.4; stroke-linejoin: round; }
+.mv-coast { fill: #FBF3D6; stroke: #DDB06C; stroke-width: 4; stroke-linejoin: round; }
+.mv-area { fill: #FBF3D6; stroke: rgba(196, 160, 104, 0.38); stroke-width: 0.8; stroke-linejoin: round; }
+.mv-area-cr { fill: #FCF0CC; }
+.mv-area-er { fill: #FBF4DC; }
+.mv-area-ner { fill: #F9EFD2; }
+.mv-area-nr { fill: #FAF3D8; }
+.mv-area-wr { fill: #FBF1D3; }
+.mv-area-g { fill: #DCEBC4; stroke: rgba(150, 180, 120, 0.45); }
 .mv-landWorld { fill: #F6EFCF; stroke: #DDB877; stroke-width: 0.9; }
-.mv-landShadow { fill: #9CCBD9; stroke: #9CCBD9; stroke-width: 5; stroke-linejoin: round; opacity: 0.7; }
+.mv-landShadow { fill: #A3CFDC; stroke: #A3CFDC; stroke-width: 5; stroke-linejoin: round; }
 .mv-neighbor { fill: #E4EFD9; stroke: #BCD3AE; stroke-width: 1.4; stroke-linejoin: round; }
 .mv-label { font-size: 11px; font-weight: 700; fill: #8A6A3A; paint-order: stroke; stroke: rgba(255, 250, 232, 0.9); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; user-select: none; }
 .mv-labelSmall { font-size: 10px; font-weight: 600; fill: #A58A5E; }
@@ -40,11 +48,14 @@
 .mv-pinNo { fill: var(--color-primary); stroke: #fff; stroke-width: 2; }
 .mv-pinNoText { font-size: 10.5px; font-weight: 800; fill: #fff; pointer-events: none; }
 
-.mv-zoom, .mv-badge { position: absolute; font-size: 12px; font-weight: 700; border-radius: 999px; }
-.mv-zoom { right: 10px; bottom: 10px; min-height: 36px; padding: 0 14px; border: 0; background: rgba(255, 255, 255, 0.94); color: var(--color-primary); box-shadow: 0 2px 8px rgba(60, 40, 20, 0.18); cursor: pointer; -webkit-tap-highlight-color: transparent; }
-.mv-zoom::before { content: ''; position: absolute; inset: -5px; }
-.mv-zoom:active { transform: scale(0.96); }
-.mv-badge { left: 10px; bottom: 12px; padding: 5px 10px; background: rgba(255, 255, 255, 0.82); color: #5E7F8C; pointer-events: none; }
+.mv-mapCol { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; }
+.mv-now { position: absolute; left: 10px; right: 10px; bottom: 10px; margin: 0 auto; width: fit-content; max-width: calc(100% - 20px); display: flex; align-items: center; gap: 7px; padding: 6px 13px 6px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.94); box-shadow: 0 2px 10px rgba(60, 40, 20, 0.18); font-size: 13px; font-weight: 700; color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; animation: mv-nowIn 0.35s ease-out; }
+.mv-now b { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--color-primary); color: #fff; font-size: 12px; display: grid; place-items: center; }
+@keyframes mv-nowIn { from { opacity: 0; transform: translateY(6px); } }
+.mv-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 16px; background: var(--color-bg-secondary); flex: none; }
+.mv-mode { min-height: 44px; border: 0; border-radius: 12px; background: transparent; color: var(--color-text-secondary); font-size: 14px; font-weight: 700; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background 0.18s, color 0.18s, box-shadow 0.18s; }
+.mv-modeOn { background: var(--color-surface); color: var(--color-primary); box-shadow: 0 1px 4px rgba(60, 40, 20, 0.14); }
+.mv-mode:active { transform: scale(0.98); }
 
 .mv-side { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px 12px calc(env(safe-area-inset-bottom, 0px) + 20px); }
 .mv-summary { margin: 2px 4px 10px; font-size: 14px; color: var(--color-text-secondary); line-height: 1.45; }
@@ -52,6 +63,8 @@
 .mv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; position: relative; }
 .mv-row { background: var(--color-surface); border: 1px solid var(--color-border-light); border-radius: 16px; padding: 4px 6px 10px; transition: border-color 0.15s, box-shadow 0.15s; }
 .mv-rowOn { border-color: var(--color-primary-soft); box-shadow: 0 0 0 3px var(--color-primary-bg); }
+.mv-rowNow { border-color: var(--color-accent-soft); }
+.mv-rowNow .mv-no { box-shadow: 0 0 0 4px var(--color-accent-bg); }
 .mv-rowHead { width: 100%; min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 4px 6px; border: 0; background: transparent; text-align: left; color: inherit; cursor: pointer; border-radius: 12px; -webkit-tap-highlight-color: transparent; }
 .mv-rowHead:active { background: var(--color-surface-active); }
 .mv-no { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--color-primary); color: #fff; font-size: 13px; font-weight: 800; display: grid; place-items: center; }
@@ -91,11 +104,11 @@
 @media (min-width: 768px) {
   .mv-head { max-width: 1280px; width: 100%; margin: 0 auto; padding-left: 20px; padding-right: 20px; }
   .mv-body { flex-direction: row; max-width: 1280px; width: 100%; margin: 0 auto; gap: 8px; padding: 0 8px 20px; }
-  .mv-mapWrap { flex: 1.5; min-width: 0; display: flex; }
-  .mv-map { height: auto; flex: 1; min-height: 0; max-height: 820px; }
+  .mv-mapWrap { flex: 1.5; min-width: 0; display: flex; max-height: 880px; }
+  .mv-map { height: auto; flex: 1; min-height: 0; }
   .mv-side { flex: 1; max-width: 420px; padding-top: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mv-route, .mv-mapSkeleton { animation: none; }
+  .mv-route, .mv-mapSkeleton, .mv-now { animation: none; }
   .mv-walker { display: none; }
 }

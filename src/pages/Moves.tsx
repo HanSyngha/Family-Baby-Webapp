@@ -31,6 +31,7 @@ export default function Moves() {
   const [day, setDay] = useState<MovesDay | null>(null);
   const [error, setError] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
+  const [now, setNow] = useState<number | null>(null);   // 지도가 지금 비추는 곳(따라가기)
   const [open, setOpen] = useState<{ id: number; type: string; v: string } | null>(null);
   const rowRefs = useRef<(HTMLLIElement | null)[]>([]);
 
@@ -81,7 +82,7 @@ export default function Moves() {
 
       <div className="mv-body">
         <div className="mv-mapWrap">
-          {day ? <MovesMap stops={stops} selected={selected} onSelect={setSelected} /> : <div className={`mv-map mv-mapSkeleton ${error ? 'mv-mapError' : ''}`} />}
+          {day ? <MovesMap stops={stops} selected={selected} onSelect={setSelected} onStep={setNow} /> : <div className={`mv-map mv-mapSkeleton ${error ? 'mv-mapError' : ''}`} />}
         </div>
 
         <div className="mv-side">
@@ -111,7 +112,7 @@ export default function Moves() {
                   <li
                     key={i}
                     ref={el => { rowRefs.current[i] = el; }}
-                    className={`mv-row ${selected === i ? 'mv-rowOn' : ''}`}
+                    className={`mv-row ${selected === i ? 'mv-rowOn' : ''} ${selected == null && now === i ? 'mv-rowNow' : ''}`}
                   >
                     <button type="button" className="mv-rowHead" onClick={() => setSelected(selected === i ? null : i)} aria-pressed={selected === i}>
                       <span className="mv-no">{i + 1}</span>
