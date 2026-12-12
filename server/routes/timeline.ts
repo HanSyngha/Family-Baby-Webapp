@@ -102,8 +102,12 @@ export function registerTimelineRoutes(app: FastifyInstance) {
     }
 
     // ① 사건 기록(갤러리에 만들어 둔 것)
-    const events = scope === 'shared' ? db.prepare('SELECT startDate, endDate, title FROM gallery_events ORDER BY startDate').all() as { startDate: string; endDate: string; title: string }[] : [];
-    for (const e of events) {
+    const events = scope === 'shared' ? db.prepare('SELECT startDate, endDate, title FROM gallery_events ORDER BY startDate, id').all() as { startDate: string; endDate: string; title: string }[] : [];
+    // 같은 기간에 사건이 여러 건이면(오타를 고치며 새로 생긴 것 등) 나중에 만든 하나만 보여 준다
+    const lastOfRange = new Map<string, number>();
+    events.forEach((e, i) => lastOfRange.set(`${e.startDate}|${e.endDate}`, i));
+    for (const [i, e] of events.entries()) {
+      if (lastOfRange.get(`${e.startDate}|${e.endDate}`) !== i) continue;
       let count = 0;
       for (const r of days) if (r.d >= e.startDate && r.d <= e.endDate) count += r.n;
       if (!count) continue;
