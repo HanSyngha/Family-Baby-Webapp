@@ -1833,6 +1833,7 @@ export interface MoveStop {
   from: string;
   to: string;
   count: number;
+  by: number[];   // 이곳에서 찍은 사람(올린 사람) id — 둘 이상이면 함께 있었던 곳
   items: { id: number; type: string; v: string; at: string }[];
 }
 export interface MovesDay {
@@ -1841,5 +1842,6 @@ export interface MovesDay {
   nextDate: string | null;
   total: number;
   located: number;
+  people: { id: number; name: string }[];
   stops: MoveStop[];
 }

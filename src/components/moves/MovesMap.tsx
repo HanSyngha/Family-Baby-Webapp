@@ -57,9 +57,13 @@ interface Props {
   selected: number | null;
   onSelect: (index: number | null) => void;
   onStep?: (index: number | null) => void;   // 따라가기가 지금 비추는 곳
+  people: number[];                           // 경로를 따로 그릴 사람 id(색 순서)
 }
 
-export default function MovesMap({ stops, selected, onSelect, onStep }: Props) {
+// 사람별 색: 첫 사람·둘째 사람·함께. Moves.css의 mv-who-0/1/both 와 같다.
+export const whoClass = (by: number[], people: number[]) => (by.length > 1 ? 'both' : String(Math.max(0, people.indexOf(by[0])) % 2));
+
+export default function MovesMap({ stops, selected, onSelect, onStep, people }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [mode, setMode] = useState<'follow' | 'all'>('follow');
@@ -166,19 +170,27 @@ export default function MovesMap({ stops, selected, onSelect, onStep }: Props) {
     return stops.map((s, i) => ({ stop: s, real: real[i], at: pos[i], r: R }));
   }, [view, stops, size, dotsOnly]);
 
-  const route = useMemo(() => {
-    if (pins.length < 2 || !view) return '';
-    let d = `M${pins[0].real.x.toFixed(1)} ${pins[0].real.y.toFixed(1)}`;
-    for (let i = 1; i < pins.length; i++) {
-      const a = pins[i - 1].real, b = pins[i].real;
-      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      const len = Math.hypot(b.x - a.x, b.y - a.y);
-      const bend = Math.min(len * (view.world ? 0.22 : 0.14), 70) * (i % 2 ? 1 : -1);
-      const nx = len ? -(b.y - a.y) / len : 0, ny = len ? (b.x - a.x) / len : 0;
-      d += `Q${(mx + nx * bend).toFixed(1)} ${(my + ny * bend).toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
-    }
-    return d;
-  }, [pins, view]);
+  // 경로는 사람마다 따로: 그 사람이 찍은 곳(함께 있던 곳 포함)만 차례로 잇는다.
+  const routes = useMemo(() => {
+    if (!view) return [];
+    const ids = people.length ? people : [-1];
+    return ids.map((pid, pi) => {
+      const mine = pins.filter(p => pid === -1 || p.stop.by.includes(pid));
+      if (mine.length < 2) return null;
+      let d = `M${mine[0].real.x.toFixed(1)} ${mine[0].real.y.toFixed(1)}`;
+      for (let i = 1; i < mine.length; i++) {
+        const a = mine[i - 1].real, b = mine[i].real;
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        // 두 사람이 같은 구간을 가면 선이 겹치지 않게 사람마다 반대쪽으로 휜다
+        const bend = Math.min(len * (view.world ? 0.22 : 0.14), 70) * (i % 2 ? 1 : -1) * (pi % 2 ? -0.55 : 1);
+        const nx = len ? -(b.y - a.y) / len : 0, ny = len ? (b.x - a.x) / len : 0;
+        d += `Q${(mx + nx * bend).toFixed(1)} ${(my + ny * bend).toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
+      }
+      return { d, cls: String(pi % 2), n: mine.length };
+    }).filter((r): r is { d: string; cls: string; n: number } => !!r);
+  }, [pins, view, people]);
+  const longest = routes.reduce<{ d: string; cls: string; n: number } | null>((a, r) => (!a || r.n > a.n ? r : a), null);
 
   const labels = useMemo(() => {
     if (!view) return [];
@@ -233,19 +245,15 @@ export default function MovesMap({ stops, selected, onSelect, onStep }: Props) {
                 {l.name}
               </text>
             ))}
-            {route && (
-              <>
-                <path d={route} className="mv-routeBack" />
-                <path d={route} className="mv-route" id={`${uid}-route`} />
-                {dotsOnly && (
-                  <g className="mv-walker" aria-hidden="true">
-                    <animateMotion dur={`${Math.max(6, pins.length * 2.6)}s`} repeatCount="indefinite" rotate="0" keyPoints="0;1;1" keyTimes="0;0.9;1" calcMode="linear">
-                      <mpath href={`#${uid}-route`} />
-                    </animateMotion>
-                    <svg x={-10} y={-27} width={20} height={26} viewBox="0 0 60 78" className="mv-walkerPeanut"><BabyPeanut /></svg>
-                  </g>
-                )}
-              </>
+            {routes.map(r => <path key={`b${r.cls}`} d={r.d} className="mv-routeBack" />)}
+            {routes.map(r => <path key={`r${r.cls}`} d={r.d} className={`mv-route mv-route-${r.cls}`} id={r === longest ? `${uid}-route` : undefined} />)}
+            {dotsOnly && longest && (
+              <g className="mv-walker" aria-hidden="true">
+                <animateMotion dur={`${Math.max(6, longest.n * 2.6)}s`} repeatCount="indefinite" rotate="0" keyPoints="0;1;1" keyTimes="0;0.9;1" calcMode="linear">
+                  <mpath href={`#${uid}-route`} />
+                </animateMotion>
+                <svg x={-10} y={-27} width={20} height={26} viewBox="0 0 60 78" className="mv-walkerPeanut"><BabyPeanut /></svg>
+              </g>
             )}
             {!dotsOnly && pins.map((p, i) => visible(p.real) && (
               <g key={`d${i}`} aria-hidden="true">
@@ -261,7 +269,7 @@ export default function MovesMap({ stops, selected, onSelect, onStep }: Props) {
               return (
                 <g
                   key={`p${i}`}
-                  className={`mv-pin ${on ? 'mv-pinOn' : ''}`}
+                  className={`mv-pin mv-who-${whoClass(p.stop.by, people)} ${on ? 'mv-pinOn' : ''}`}
                   role="button"
                   tabIndex={0}
                   aria-label={`${i + 1}번째 ${p.stop.label ?? '머문 곳'}, 사진 ${p.stop.count}장`}
@@ -296,7 +304,7 @@ export default function MovesMap({ stops, selected, onSelect, onStep }: Props) {
         )}
         {mode === 'follow' && focus != null && (
           <span className="mv-now" key={focus}>
-            <b>{focus + 1}</b>{stops[focus].label ?? '이름 없는 곳'}
+            <b className={`mv-who-${whoClass(stops[focus].by, people)}`}>{focus + 1}</b>{stops[focus].label ?? '이름 없는 곳'}
           </span>
         )}
       </div>
