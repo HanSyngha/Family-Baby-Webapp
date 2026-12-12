@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { authenticate } from '../auth.js';
 import db from '../db.js';
+import { isAdminUserId, ADMIN_USER_IDS } from '../admins.js';
 import { resolveAutoName } from '../geo-places.js';
 
 // 오늘의 이동: 그날 찍은 사진·영상의 위치(media_places)를 시간순으로 묶어 '머문 곳' 목록으로 준다.
@@ -30,6 +31,8 @@ function nextDate(date: string): string {
 }
 
 export function registerMovesRoutes(app: FastifyInstance) {
+  // 사진에 보이는 어른(관리자 둘 중 누구). 사진을 직접 보고 판독한 결과를 넣는다 — 서버가 얼굴을 분석하지 않는다.
+  db.exec('CREATE TABLE IF NOT EXISTS media_people (mediaId INTEGER NOT NULL, userId INTEGER NOT NULL, PRIMARY KEY (mediaId, userId))');
   const auth = { preHandler: [authenticate] };
   // 내가 볼 수 있는 것만: 공유 사진 + 내가 올린 사진(개인공간 포함)
   const VISIBLE = `(m.visibility = 'shared' OR m.uploaderId = @me)`;
@@ -63,22 +66,28 @@ export function registerMovesRoutes(app: FastifyInstance) {
       points.push(r);
     }
 
-    // 사람별로 따로 묶는다(찍은 사람 = 올린 사람). 한 사람만 간 곳(출근 등)이 가족 전체가 간 것처럼 이어지지 않게.
-    type Stop = { lat: number; lng: number; from: string; to: string; count: number; by: number[]; items: { id: number; type: string; v: string; at: string }[]; labels: Map<string, number>; sumLat: number; sumLng: number };
+    // 사람별로 따로 묶는다. 그 자리에 있던 사람 = 찍은 사람(올린 사람) + 사진에 보이는 사람(media_people, 판독해 넣은 것).
+    // 한 사람만 간 곳(출근 등)이 가족 전체가 간 것처럼 이어지지 않게.
+    const seen = new Map<number, number[]>();
+    if (points.length) {
+      const q = db.prepare(`SELECT mediaId, userId FROM media_people WHERE mediaId IN (${points.map(() => '?').join(',')})`).all(...points.map(p => p.id)) as { mediaId: number; userId: number }[];
+      for (const r of q) seen.set(r.mediaId, [...(seen.get(r.mediaId) || []), r.userId]);
+    }
+    type Stop = { lat: number; lng: number; from: string; to: string; count: number; by: number[]; pts: Row[] };
     const perPerson = new Map<number, Stop[]>();
     for (const p of points) {
-      let list = perPerson.get(p.uploaderId);
-      if (!list) { list = []; perPerson.set(p.uploaderId, list); }
-      let s = list[list.length - 1];
-      if (!s || distKm(s.lat, s.lng, p.lat, p.lng) > STOP_RADIUS_KM) {
-        s = { lat: p.lat, lng: p.lng, from: p.createdAt, to: p.createdAt, count: 0, by: [p.uploaderId], items: [], labels: new Map(), sumLat: 0, sumLng: 0 };
-        list.push(s);
+      for (const uid of new Set([p.uploaderId, ...(seen.get(p.id) || [])])) {
+        let list = perPerson.get(uid);
+        if (!list) { list = []; perPerson.set(uid, list); }
+        let s = list[list.length - 1];
+        if (!s || distKm(s.lat, s.lng, p.lat, p.lng) > STOP_RADIUS_KM) {
+          s = { lat: p.lat, lng: p.lng, from: p.createdAt, to: p.createdAt, count: 0, by: [uid], pts: [] };
+          list.push(s);
+        }
+        s.pts.push(p); s.count = s.pts.length;
+        s.lat = s.pts.reduce((a, x) => a + x.lat, 0) / s.count; s.lng = s.pts.reduce((a, x) => a + x.lng, 0) / s.count;
+        s.to = p.createdAt;
       }
-      s.count += 1; s.sumLat += p.lat; s.sumLng += p.lng;
-      s.lat = s.sumLat / s.count; s.lng = s.sumLng / s.count;
-      s.to = p.createdAt;
-      if (p.label) s.labels.set(p.label, (s.labels.get(p.label) || 0) + 1);
-      s.items.push({ id: p.id, type: p.type, v: p.filename, at: p.createdAt });
     }
     // 같은 곳에 같은 때 있었으면 '함께'로 합친다(시간이 겹치거나 45분 안쪽으로 이어질 때).
     const minutes = (t: string) => Date.parse(t.replace(' ', 'T') + 'Z') / 60000;
@@ -89,12 +98,11 @@ export function registerMovesRoutes(app: FastifyInstance) {
         && minutes(s.from) <= minutes(t.to) + TOGETHER_GAP_MIN && minutes(t.from) <= minutes(s.to) + TOGETHER_GAP_MIN);
       if (!mate) { stops.push(s); continue; }
       mate.by = [...mate.by, ...s.by].sort((a, b) => a - b);
-      mate.sumLat += s.sumLat; mate.sumLng += s.sumLng; mate.count += s.count;
-      mate.lat = mate.sumLat / mate.count; mate.lng = mate.sumLng / mate.count;
-      if (s.from < mate.from) mate.from = s.from;
-      if (s.to > mate.to) mate.to = s.to;
-      for (const [k, v] of s.labels) mate.labels.set(k, (mate.labels.get(k) || 0) + v);
-      mate.items = [...mate.items, ...s.items].sort((a, b) => a.at.localeCompare(b.at));
+      const ids = new Set(mate.pts.map(x => x.id));
+      mate.pts = [...mate.pts, ...s.pts.filter(x => !ids.has(x.id))].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
+      mate.count = mate.pts.length;
+      mate.lat = mate.pts.reduce((a, x) => a + x.lat, 0) / mate.count; mate.lng = mate.pts.reduce((a, x) => a + x.lng, 0) / mate.count;
+      mate.from = mate.pts[0].createdAt; mate.to = mate.pts[mate.count - 1].createdAt;
     }
     stops.sort((a, b) => a.from.localeCompare(b.from));
     const people = [...perPerson.keys()].sort((a, b) => a - b).map(id => ({
@@ -118,9 +126,34 @@ export function registerMovesRoutes(app: FastifyInstance) {
       located: rows.length,        // 그중 위치가 있는 수
       people,                      // 이날 위치 있는 사진을 올린 사람들(경로를 사람별로 나눠 그린다)
       stops: stops.map(s => {
-        const best = [...s.labels.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-        return { lat: s.lat, lng: s.lng, label: best ?? resolveAutoName(s.lat, s.lng), from: s.from, to: s.to, count: s.count, by: s.by, items: s.items.slice(0, MAX_ITEMS_PER_STOP) };
+        const labels = new Map<string, number>();
+        for (const x of s.pts) if (x.label) labels.set(x.label, (labels.get(x.label) || 0) + 1);
+        const best = [...labels.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+        return {
+          lat: s.lat, lng: s.lng, label: best ?? resolveAutoName(s.lat, s.lng), from: s.from, to: s.to, count: s.count, by: s.by,
+          items: s.pts.slice(0, MAX_ITEMS_PER_STOP).map(x => ({ id: x.id, type: x.type, v: x.filename, at: x.createdAt })),
+        };
       }),
     };
+  });
+  // 판독 결과 저장: { items: [{ mediaId, userIds }] } — 그 사진의 기록을 통째로 바꾼다(빈 배열이면 지움).
+  app.put('/api/moves/people', auth, async (request, reply) => {
+    const me = (request as any).user.userId as number;
+    if (!isAdminUserId(me)) return reply.code(404).send({ error: 'Not found' });
+    const items = (request.body as any)?.items;
+    if (!Array.isArray(items) || items.length > 2000) return reply.code(400).send({ error: 'Invalid items' });
+    const del = db.prepare('DELETE FROM media_people WHERE mediaId = ?');
+    const ins = db.prepare('INSERT OR IGNORE INTO media_people (mediaId, userId) VALUES (?, ?)');
+    const exists = db.prepare('SELECT 1 FROM media WHERE id = ?');
+    let saved = 0;
+    db.transaction(() => {
+      for (const it of items) {
+        if (!Number.isInteger(it?.mediaId) || !Array.isArray(it.userIds) || !exists.get(it.mediaId)) continue;
+        del.run(it.mediaId);
+        for (const u of it.userIds) if ((ADMIN_USER_IDS as readonly number[]).includes(u)) ins.run(it.mediaId, u);
+        saved += 1;
+      }
+    })();
+    return { saved };
   });
 }
