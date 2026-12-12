@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { peekGalleryReturnScope } from '../lib/galleryReturn';
 import { api, type User } from '../api';
 import GalleryView from './GalleryView';
 import styles from './Gallery.module.css';
@@ -14,7 +15,8 @@ type Tab = 'seol' | 'private';
 
 export default function Gallery({ user, active = true }: Props) {
   const isMaster = user.role === 'master';
-  const [tab, setTab] = useState<Tab>('seol');
+  // 타임라인에서 개인공간 날짜를 골라 들어온 경우 개인 탭부터 연다
+  const [tab, setTab] = useState<Tab>(() => (isMaster && peekGalleryReturnScope() === 'private' ? 'private' : 'seol'));
   const [babyBirth, setBabyBirth] = useState<string | null>(null);
   const [metaVersion, setMetaVersion] = useState(0);
   const bumpMetaVersion = useCallback(() => setMetaVersion(v => v + 1), []);

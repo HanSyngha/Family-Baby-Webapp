@@ -161,6 +161,16 @@ export default function Home({ user }: Props) {
       {/* 원본 백업 진행률 — 맨 위. '내 사진이 진짜 서버에 있나'가 가장 먼저 나와야 할 답이다. */}
       <BackupProgress />
 
+      {/* 타임라인: 처음부터 지금까지 큰 일을 훑어 그날 앨범으로 */}
+      <button type="button" className={`${styles.card} ${styles.movesCard}`} onClick={() => navigate('/timeline')}>
+        <span className={`${styles.movesIcon} ${styles.timelineIcon}`} aria-hidden="true">🕰️</span>
+        <span className={styles.movesText}>
+          <span className={styles.cardTitle}>타임라인</span>
+          <span className={styles.movesSub}>지나온 날들을 훑어보고 그날 앨범으로</span>
+        </span>
+        <span className={styles.cardArrow}>›</span>
+      </button>
+
       {/* 오늘의 이동: 오늘 찍은 곳을 지도로 */}
       <button type="button" className={`${styles.card} ${styles.movesCard}`} onClick={() => navigate('/moves/today')}>
         <span className={styles.movesIcon} aria-hidden="true">🗺️</span>

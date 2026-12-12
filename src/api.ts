@@ -1498,6 +1498,8 @@ export const api = {
   // w: 640 | 1280 → 서버가 원본에서 파생본을 만들어 캐시해 돌려준다. 생략하면 기존 300px.
   // 오늘의 이동: 그날 찍은 곳을 시간순 '머문 곳'으로 (가족앱 전용)
   getMoves: (date: string) => request<MovesDay>(`/moves/${date}`),
+  // 타임라인: 처음부터 지금까지 해·달별 큰 일
+  getTimeline: () => request<Timeline>('/timeline'),
   thumbUrl: (id: number, v?: string, w?: 640 | 1280 | 2048) => {
     const q = new URLSearchParams({ cv: MEDIA_CV });
     if (v) q.set('v', v);
@@ -1836,6 +1838,15 @@ export interface MoveStop {
   by: number[];   // 이곳에서 찍은 사람(올린 사람) id — 둘 이상이면 함께 있었던 곳
   items: { id: number; type: string; v: string; at: string }[];
 }
+export interface TimelineItem {
+  date: string; endDate?: string; kind: 'event' | 'story' | 'busy'; title: string | null;
+  count: number; scope: 'shared' | 'private'; cover: { id: number; v: string } | null;
+}
+export interface Timeline {
+  total: number; first: string | null;
+  years: { year: string; total: number; months: { ym: string; total: number; scope: 'shared' | 'private'; items: TimelineItem[] }[] }[];
+}
+
 export interface MovesDay {
   date: string;
   prevDate: string | null;

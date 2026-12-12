@@ -724,3 +724,5 @@
 .movesIcon { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; background: #DDEFF5; }
 .movesText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .movesSub { font-size: 12.5px; color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.timelineIcon { background: #F3E6D4; }

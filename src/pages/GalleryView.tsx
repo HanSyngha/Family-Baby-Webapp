@@ -190,7 +190,7 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     if (initialLoad.current) return;
     initialLoad.current = true;
     // 하루 이야기·그날의 이동에서 돌아온 것이면 보던 날짜부터 연다(지금 보이는 공간의 갤러리만)
-    const back = active ? takeGalleryReturn() : null;
+    const back = active ? takeGalleryReturn(scope) : null;
     (back ? jumpToDay(back) : loadMore()).finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadMore]);

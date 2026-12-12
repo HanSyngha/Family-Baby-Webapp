@@ -9,6 +9,7 @@ import { ToastHost } from './components/ui/Toast';
 // 하루 이야기 전체화면은 관리자만 쓰므로 별도 청크 — 비관리자는 내려받지도 않는다.
 const DayStory = lazy(() => import('./pages/DayStory'));
 const Moves = lazy(() => import('./pages/Moves'));
+const Timeline = lazy(() => import('./pages/Timeline'));
 
 export default function App() {
   const { user, loading, authError, retrying, retry, logout } = useAuth();
@@ -110,6 +111,12 @@ export default function App() {
           path="/moves/:date"
           element={user
             ? <Suspense fallback={null}><Moves /></Suspense>
+            : <Navigate to={authError === 'denied' ? '/login?denied=1' : '/login'} replace />}
+        />
+        <Route
+          path="/timeline"
+          element={user
+            ? <Suspense fallback={null}><Timeline /></Suspense>
             : <Navigate to={authError === 'denied' ? '/login?denied=1' : '/login'} replace />}
         />
         <Route path="/*" element={user ? <AppShell user={user} onLogout={logout} /> : <Navigate to={authError === 'denied' ? '/login?denied=1' : '/login'} replace />} />
