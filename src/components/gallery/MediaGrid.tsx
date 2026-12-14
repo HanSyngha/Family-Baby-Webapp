@@ -28,6 +28,8 @@ interface Props {
   canNote?: boolean;
   babyBirth?: string | null;
   enableEvents?: boolean;
+  events?: GalleryEvent[];
+  onEventsChange?: () => void;
   sectionPrefix?: string;   // 월 섹션 id 접두사. 탭(스코프)별로 달라 중복 id 방지
   markShared?: boolean;     // 개인탭에서 이미 공유된 사진에 "공유됨" 배지
   active?: boolean;         // 숨김 유지 중에는 IntersectionObserver를 멈춘다
@@ -55,18 +57,26 @@ interface DateGroup {
   items: { item: MediaItem; globalIndex: number }[];
 }
 
-export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, loadMoreError, onRetryLoadMore, onLoadNewer, hasNewer, sort, columns, selectMode, selectedIds, onSelectDay, onLongPress, isAdmin, canNote, babyBirth, enableEvents, sectionPrefix = 'month-', markShared, active = true }: Props) {
+export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, loadMoreError, onRetryLoadMore, onLoadNewer, hasNewer, sort, columns, selectMode, selectedIds, onSelectDay, onLongPress, isAdmin, canNote, babyBirth, enableEvents, events: externalEvents, onEventsChange, sectionPrefix = 'month-', markShared, active = true }: Props) {
   // 설이가 태어나기 전 날짜에는 '만난 지 N일'·'결혼 N일'을 붙인다(공유 갤러리 = babyBirth를 넘겨받는 쪽만)
   const milestones = useMilestones(babyBirth !== undefined);
   const navigate = useNavigate();
   const sentinelRef = useRef<HTMLDivElement>(null);
   const topSentinelRef = useRef<HTMLDivElement>(null);
 
-  // 갤러리 이벤트 자막
-  const [events, setEvents] = useState<GalleryEvent[]>([]);
+  // 갤러리 이벤트 자막 (부모에서 내려주면 중복 조회하지 않음)
+  const [localEvents, setLocalEvents] = useState<GalleryEvent[]>([]);
+  const events = externalEvents ?? localEvents;
   const [editDate, setEditDate] = useState<string | null>(null);
-  const refetchEvents = useCallback(() => { api.getGalleryEvents().then(setEvents).catch(() => {}); }, []);
-  useEffect(() => { if (enableEvents) refetchEvents(); }, [refetchEvents, enableEvents]);
+  const refetchEvents = useCallback(() => {
+    if (onEventsChange) onEventsChange();
+    else api.getGalleryEvents().then(setLocalEvents).catch(() => {});
+  }, [onEventsChange]);
+  useEffect(() => {
+    if (enableEvents && externalEvents === undefined) {
+      api.getGalleryEvents().then(setLocalEvents).catch(() => {});
+    }
+  }, [enableEvents, externalEvents]);
 
   // 관리자 전용: 날짜별 하루 이야기 일괄 조회
   const [dayNotes, setDayNotes] = useState<Record<string, NoteInfo>>({});
@@ -182,6 +192,7 @@ export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, loa
       key={item.id}
       item={item}
       index={animIndex}
+      priority={globalIndex < 8}
       onClick={() => onItemClick(globalIndex)}
       selectMode={selectMode}
       selected={selectedIds?.has(item.id)}

@@ -851,6 +851,8 @@ export const api = {
     );
   },
   getMediaDetail: (id: number) => request<MediaItem>(`/media/${id}`),
+  getMediaDates: (scope?: string) => request<{ days: string[]; version: string }>(`/media/dates${scope ? `?scope=${scope}` : ''}`),
+  getMediaVersion: (scope?: string) => request<{ version: string }>(`/media/version${scope ? `?scope=${scope}` : ''}`),
   getMediaIds: (scope?: string) => request<{ items: { id: number; filename: string; type: string; createdAt: string }[] }>(`/media/ids${scope ? `?scope=${scope}` : ''}`),
   uploadFile: async (
     file: File,

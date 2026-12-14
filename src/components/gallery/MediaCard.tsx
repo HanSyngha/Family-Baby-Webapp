@@ -8,6 +8,7 @@ import Icon from '../ui/Icon';
 interface Props {
   item: MediaItem;
   index?: number;
+  priority?: boolean;
   onClick: () => void;
   selectMode?: boolean;
   selected?: boolean;
@@ -23,7 +24,7 @@ function formatDuration(sec: number | null): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-export default function MediaCard({ item, index = 0, onClick, selectMode, selected, onLongPress, markShared, sizes }: Props) {
+export default function MediaCard({ item, index = 0, priority, onClick, selectMode, selected, onLongPress, markShared, sizes }: Props) {
   const [loaded, setLoaded] = useState(false);
   const [avatarErr, setAvatarErr] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -81,7 +82,8 @@ export default function MediaCard({ item, index = 0, onClick, selectMode, select
           srcSet={srcSet}
           sizes={sizes ?? '(min-width:1400px) 20vw, (min-width:1024px) 25vw, (min-width:640px) 33vw, 50vw'}
           alt={item.originalName}
-          loading="lazy"
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : undefined}
           decoding="async"
           className={`${styles.image} ${loaded ? styles.loaded : ''}`}
           onLoad={() => setLoaded(true)}

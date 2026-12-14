@@ -59,9 +59,10 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
   const [shuffledItems, setShuffledItems] = useState<{ id: number; filename: string; type: string }[] | null>(null);
   const initialLoad = useRef(false);
   const nextCursorRef = useRef<string | null>(null);
-  const [allMedia, setAllMedia] = useState<{ id: number; filename: string; type: string; createdAt: string }[]>([]);
-  const allMediaRef = useRef(allMedia);
-  allMediaRef.current = allMedia;
+  const [allDays, setAllDays] = useState<string[]>([]);
+  const allDaysRef = useRef(allDays);
+  allDaysRef.current = allDays;
+  const mediaVersionRef = useRef<string | null>(null);
   const [jumping, setJumping] = useState(false);
   // 목록을 통째로 바꿀 때(처음부터·날짜 점프)마다 +1. 그 전에 나간 요청의 응답은 버린다
   // (점프 직전에 진행 중이던 '더 불러오기'가 새 목록 뒤에 붙고 커서를 옛 위치로 되돌리던 문제)
@@ -69,7 +70,7 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
   // 현재 로드된 창의 시작 커서(맨 위면 null, 날짜 점프 후엔 그 지점). 메타 수정/복귀 리프레시 때 같은 구간을 유지한다.
   const windowAnchorRef = useRef<string | null>(null);
   const lastSyncAtRef = useRef(0);
-  const selfMetaVersionRef = useRef(0);
+  const selfMetaVersionRef = useRef(metaVersion);
   const lightboxIndexRef = useRef<number | null>(null);
   lightboxIndexRef.current = lightboxIndex;
   const shuffledItemsRef = useRef(shuffledItems);
@@ -115,24 +116,29 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     }
   }, [sort, scope]);
 
-  // 전체 미디어 날짜(달) — 날짜 이동 달력이 '아직 안 불러온 과거 달'도 보여주도록
+  const fetchMediaDates = useCallback(() => {
+    return api.getMediaDates(scope).then(d => {
+      mediaVersionRef.current = d.version;
+      setAllDays(prev => (prev.length === d.days.length && prev.every((x, i) => x === d.days[i]) ? prev : d.days));
+    }).catch(() => {});
+  }, [scope]);
+
+  // 전체 미디어 날짜(달·일) — 날짜 이동 달력이 '아직 안 불러온 과거 달'도 보여주도록 (고유 날짜만 가볍게 조회)
   useEffect(() => {
     let alive = true;
-    api.getMediaIds(scope).then(d => { if (alive) setAllMedia(d.items); }).catch(() => {});
+    api.getMediaDates(scope).then(d => {
+      if (!alive) return;
+      mediaVersionRef.current = d.version;
+      setAllDays(d.days);
+    }).catch(() => {});
     return () => { alive = false; };
   }, [scope]);
 
   const allMonths = useMemo(() => {
     const set = new Set<string>();
-    for (const m of allMedia) { const ym = (m.createdAt || '').slice(0, 7); if (ym) set.add(ym); }
+    for (const d of allDays) { const ym = d.slice(0, 7); if (ym) set.add(ym); }
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [allMedia]);
-
-  const allDays = useMemo(() => {
-    const set = new Set<string>();
-    for (const m of allMedia) { const d = (m.createdAt || '').slice(0, 10); if (d) set.add(d); }
-    return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [allMedia]);
+  }, [allDays]);
 
   // 특정 날짜로 '바로' 점프: 서버 커서를 그 날짜로 세팅 → 요청 1번으로 그 지점부터 로드.
   // (예전 방식은 지금~그 날짜까지 페이지를 전부 순차 로드해서 옛날일수록 끝없이 걸렸음)
@@ -169,8 +175,8 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
 
   const handleUploaded = useCallback(() => {
     setPollingActive(true);
-    setTimeout(() => loadMore(null, sort, { silent: true }), 1500);
-  }, [loadMore, sort]);
+    setTimeout(() => { loadMore(null, sort, { silent: true }); fetchMediaDates(); }, 1500);
+  }, [loadMore, sort, fetchMediaDates]);
 
   const uploadQueue = useUploadQueue(handleUploaded, isPrivate ? 'private' : undefined);
   const { columns, bind: bindPinch } = usePinchColumns();
@@ -199,10 +205,11 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     return bindPinch(gridRef.current);
   }, [bindPinch]);
 
-  // 스크러버 풍선용 이벤트 자막 (땅땅&콩콩 탭에서만)
-  useEffect(() => {
+  // 스크러버 풍선 + 그리드용 이벤트 자막 (땅땅&콩콩 탭에서만 1회 조회)
+  const refetchEvents = useCallback(() => {
     if (scope === 'shared') api.getGalleryEvents().then(setEvents).catch(() => {});
   }, [scope]);
+  useEffect(() => { refetchEvents(); }, [refetchEvents]);
 
   // 스크롤 컨테이너(AppShell .content) — 그리드의 가장 가까운 스크롤 부모
   const getScrollEl = useCallback((): HTMLElement | null => {
@@ -218,21 +225,22 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
   useEffect(() => {
     if (processing.justFinished) {
       loadMore(null, sort, { silent: true });
+      fetchMediaDates();
       setPollingActive(false);
     }
-  }, [processing.justFinished, loadMore, sort]);
+  }, [processing.justFinished, loadMore, sort, fetchMediaDates]);
 
   const handleRetryLoad = useCallback(() => {
     setLoading(true);
     setLoadError(false);
-    if (allMediaRef.current.length === 0) {
-      api.getMediaIds(scope).then(d => setAllMedia(d.items)).catch(() => {});
+    if (allDaysRef.current.length === 0) {
+      fetchMediaDates();
     }
     if (scope === 'shared' && events.length === 0) {
-      api.getGalleryEvents().then(setEvents).catch(() => {});
+      refetchEvents();
     }
     loadMore(null, sort).finally(() => setLoading(false));
-  }, [loadMore, scope, sort, events.length]);
+  }, [loadMore, scope, sort, events.length, fetchMediaDates, refetchEvents]);
 
   const handleSortChange = useCallback((newSort: SortMode) => {
     if (newSort === sort && !loadError) return;
@@ -296,7 +304,7 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     const activeList = shuffledItemsRef.current ?? itemsRef.current;
     const nextLen = activeList.filter(i => i.id !== id).length;
     setItems(prev => prev.filter(i => i.id !== id));
-    setAllMedia(prev => prev.filter(m => m.id !== id));
+    fetchMediaDates();
     if (shuffledItemsRef.current) {
       setShuffledItems(prev => {
         if (!prev) return null;
@@ -310,7 +318,7 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     } else {
       setLightboxIndex(prev => (prev === null ? null : Math.min(prev, nextLen - 1)));
     }
-  }, []);
+  }, [fetchMediaDates]);
 
   const handleDelete = useCallback(async (id: number) => {
     await api.deleteMedia(id);
@@ -353,23 +361,19 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     const gen = ++listGenRef.current;
 
     try {
-      // 변경분만 조용히 반영(onlyIfChanged): 먼저 가벼운 /api/media/ids만 확인해
+      // 변경분만 조용히 반영(onlyIfChanged): 먼저 가벼운 /api/media/version만 확인해
       // 목록 변화가 없으면 /api/media를 재요청하지 않는다(깊은 스크롤·탭 복귀 포함).
-      if (opts?.onlyIfChanged && sort === 'recent' && itemsRef.current.length > 0 && allMediaRef.current.length > 0) {
-        const idsData = await api.getMediaIds(scope);
+      if (opts?.onlyIfChanged && sort === 'recent' && itemsRef.current.length > 0 && mediaVersionRef.current !== null) {
+        const vData = await api.getMediaVersion(scope);
         if (gen !== listGenRef.current) return;
         lastSyncAtRef.current = Date.now();
-        if (sameMediaOrder(allMediaRef.current, idsData.items)) {
+        if (vData.version === mediaVersionRef.current) {
           return;
         }
-        setAllMedia(idsData.items);
+        mediaVersionRef.current = vData.version;
       }
 
-      const idsPromise = opts?.onlyIfChanged && sort === 'recent' && itemsRef.current.length > 0 && allMediaRef.current.length > 0
-        ? Promise.resolve()
-        : api.getMediaIds(scope).then(d => {
-            setAllMedia(prev => (sameMediaOrder(prev, d.items) ? prev : d.items));
-          }).catch(() => {});
+      const datesPromise = fetchMediaDates();
       let freshItems: MediaItem[] = [];
       let freshNext: string | null = null;
       let freshPrev: string | null = null;
@@ -422,7 +426,7 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
 
       lastSyncAtRef.current = Date.now();
       if (opts?.onlyIfChanged && sameMediaOrder(itemsRef.current, freshItems)) {
-        await idsPromise;
+        await datesPromise;
         return;
       }
 
@@ -452,9 +456,9 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
           setLightboxIndex(sameIdx >= 0 ? sameIdx : Math.min(curIdx, freshItems.length - 1));
         }
       }
-      await idsPromise;
+      await datesPromise;
     } catch { /* 네트워크 일시 오류는 무시 */ }
-  }, [sort, scope]);
+  }, [sort, scope, fetchMediaDates]);
 
   const handleDateChange = useCallback(async (id: number, createdAt: string) => {
     selfMetaVersionRef.current = metaVersion + 1;
@@ -574,7 +578,7 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
 
   const startRandomSlideshow = useCallback(async () => {
     try {
-      const arr = allMedia.length ? allMedia.slice() : (await api.getMediaIds(scope)).items;
+      const arr = (await api.getMediaIds(scope)).items.slice();
       if (arr.length === 0) return;
       for (let round = 0; round < 3; round++) {
         for (let i = arr.length - 1; i > 0; i--) {
@@ -587,7 +591,7 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     } catch {
       showToast('랜덤 재생을 시작하지 못했어요');
     }
-  }, [scope, allMedia]);
+  }, [scope]);
 
   const playSelected = useCallback(() => {
     const sel = items.filter(i => selectedIds.has(i.id));
@@ -622,13 +626,13 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     const okIds = new Set(ids.filter((_, i) => results[i].status === 'fulfilled'));
     const failed = ids.length - okIds.size;
     setItems(prev => prev.filter(i => !okIds.has(i.id)));
-    // 스크러버 달력/랜덤 슬라이드쇼가 삭제된 사진을 계속 보여주지 않게 보조 목록도 정리.
-    setAllMedia(prev => prev.filter(m => !okIds.has(m.id)));
+    // 스크러버 달력이 삭제된 날짜를 계속 보여주지 않게 날짜 목록도 정리.
+    fetchMediaDates();
     setShuffledItems(prev => prev ? prev.filter(m => !okIds.has(m.id)) : prev);
     setDeleting(false);
     exitSelectMode();
     if (failed > 0) showToast(`${failed}장을 삭제하지 못했어요`);
-  }, [selectedIds, exitSelectMode]);
+  }, [selectedIds, exitSelectMode, fetchMediaDates]);
 
   const openUpload = useCallback(() => {
     setShowUpload(true);
@@ -801,6 +805,8 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
             canNote={!!user.notesEnabled}
             babyBirth={isPrivate ? null : babyBirth}
             enableEvents={scope === 'shared'}
+            events={scope === 'shared' ? events : undefined}
+            onEventsChange={scope === 'shared' ? refetchEvents : undefined}
             sectionPrefix={sectionPrefix}
             markShared={isPrivate}
             active={active}

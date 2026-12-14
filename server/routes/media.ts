@@ -305,7 +305,47 @@ export function registerMediaRoutes(app: FastifyInstance) {
     return { items, nextCursor: rows.length === lim ? makeVideoCursor(rows[rows.length - 1]) : null };
   });
 
-  // 전체 미디어 ID 목록 (랜덤 재생용, 가벼움)
+  // 날짜 이동 달력용: 고유 날짜(YYYY-MM-DD) 목록 + 가벼운 변경 버전
+  const getMediaVersionSig = (scope: string, userId: number, role: string): string => {
+    if (scope === 'private') {
+      if (role !== 'master') return '0:0:0::0';
+      const r = db.prepare(`
+        SELECT COUNT(*) as cnt, COALESCE(MAX(id), 0) as maxId, COALESCE(SUM(id), 0) as sumId,
+          COALESCE(MAX(createdAt), '') as maxCreatedAt,
+          COALESCE(SUM(COALESCE(CAST(strftime('%s', createdAt) AS INTEGER), 0)), 0) as sumTs
+        FROM media WHERE uploaderId = ?
+      `).get(userId) as any;
+      return `${r.cnt}:${r.maxId}:${r.sumId}:${r.maxCreatedAt}:${r.sumTs}`;
+    }
+    const r = db.prepare(`
+      SELECT COUNT(*) as cnt, COALESCE(MAX(id), 0) as maxId, COALESCE(SUM(id), 0) as sumId,
+        COALESCE(MAX(createdAt), '') as maxCreatedAt,
+        COALESCE(SUM(COALESCE(CAST(strftime('%s', createdAt) AS INTEGER), 0)), 0) as sumTs
+      FROM media WHERE visibility = 'shared'
+    `).get() as any;
+    return `${r.cnt}:${r.maxId}:${r.sumId}:${r.maxCreatedAt}:${r.sumTs}`;
+  };
+
+  app.get('/api/media/dates', { preHandler: authenticate }, async (request) => {
+    const { scope = 'shared' } = request.query as { scope?: string };
+    const { userId, role } = (request as any).user;
+    if (scope === 'private') {
+      if (role !== 'master') return { days: [], version: '0:0:0::0' };
+      const rows = db.prepare("SELECT DISTINCT substr(createdAt, 1, 10) AS d FROM media WHERE uploaderId = ? ORDER BY d DESC").all(userId) as { d: string | null }[];
+      return { days: rows.map(r => r.d).filter((d): d is string => !!d && d.length === 10), version: getMediaVersionSig(scope, userId, role) };
+    }
+    const rows = db.prepare("SELECT DISTINCT substr(createdAt, 1, 10) AS d FROM media WHERE visibility = 'shared' ORDER BY d DESC").all() as { d: string | null }[];
+    return { days: rows.map(r => r.d).filter((d): d is string => !!d && d.length === 10), version: getMediaVersionSig(scope, userId, role) };
+  });
+
+  // 변경 여부만 빠르게 확인(앱 복귀·탭 전환 시 onlyIfChanged 용)
+  app.get('/api/media/version', { preHandler: authenticate }, async (request) => {
+    const { scope = 'shared' } = request.query as { scope?: string };
+    const { userId, role } = (request as any).user;
+    return { version: getMediaVersionSig(scope, userId, role) };
+  });
+
+  // 전체 미디어 ID 목록 (랜덤 재생용, 필요할 때만 호출)
   app.get('/api/media/ids', { preHandler: authenticate }, async (request) => {
     const { scope = 'shared' } = request.query as { scope?: string };
     const { userId, role } = (request as any).user;

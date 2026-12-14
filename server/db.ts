@@ -555,6 +555,7 @@ try { db.exec('ALTER TABLE media ADD COLUMN lng REAL'); } catch {}
 try { db.exec('ALTER TABLE media ADD COLUMN livePhotoGroup TEXT'); } catch {}
 try { db.exec('ALTER TABLE media ADD COLUMN place TEXT'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_media_vis_owner ON media(visibility, ownerId, createdAt DESC)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_media_uploader_created ON media(uploaderId, createdAt DESC)'); } catch {}
 
 // ============================================================
 // 외부 공개(Peanut World, port 2270) — 공개 범위 사다리의 마지막 칸
