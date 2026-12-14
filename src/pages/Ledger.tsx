@@ -36,6 +36,11 @@ const LEDGER_CATEGORIES = [
 
 const OTHER_CATEGORY_COLOR = '#8C8275';
 
+const DEFAULT_COUNTRY = '싱가포르';
+const COUNTRY_FILTER_KEY = 'ledgerCountry:v1';
+/** 입력 시트의 나라 칩 기본 목록(이 밖의 나라는 기록에 있으면 같이 보인다) */
+const BASE_COUNTRIES = ['싱가포르', '한국'];
+
 const CATEGORY_COLORS: Record<string, string> = {
   '장보기': '#2E8B57',
   '외식': '#D96B27',
@@ -262,6 +267,14 @@ export default function Ledger() {
 
   const [view, setView] = useState<ViewMode>('category');
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
+  // 쓴 나라 필터(null = 전체). 기기에만 기억한다.
+  const [countryFilter, setCountryFilterState] = useState<string | null>(() => {
+    try { return localStorage.getItem(COUNTRY_FILTER_KEY) || null; } catch { return null; }
+  });
+  const setCountryFilter = (c: string | null) => {
+    setCountryFilterState(c);
+    try { if (c) localStorage.setItem(COUNTRY_FILTER_KEY, c); else localStorage.removeItem(COUNTRY_FILTER_KEY); } catch { /* 저장 못 해도 화면은 동작 */ }
+  };
   const [expandedDates, setExpandedDates] = useState<Set<string>>(() => new Set());
 
   const [loadStatus, setLoadStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -345,34 +358,53 @@ export default function Ledger() {
     void fetchData();
   }, [fetchData]);
 
+  // 이 기간에 쓴 나라들(많이 쓴 순, 싱가포르 먼저)
+  const countries = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const e of entries) m.set(e.country || DEFAULT_COUNTRY, (m.get(e.country || DEFAULT_COUNTRY) ?? 0) + e.amountCents);
+    return Array.from(m.entries())
+      .sort((a, b) => (a[0] === DEFAULT_COUNTRY ? -1 : b[0] === DEFAULT_COUNTRY ? 1 : b[1] - a[1]))
+      .map(([c]) => c);
+  }, [entries]);
+
+  // 나라 필터를 건 목록·합계(필터가 없으면 서버 합계 그대로)
+  const viewEntries = useMemo(
+    () => (countryFilter ? entries.filter(e => (e.country || DEFAULT_COUNTRY) === countryFilter) : entries),
+    [entries, countryFilter],
+  );
+  const viewSummary = useMemo(
+    () => (countryFilter && summary ? computeSummaryFromEntries(viewEntries, summary.recentSources) : summary),
+    [countryFilter, summary, viewEntries],
+  );
+
   // 일평균 계산 (기간 안 첫 지출일 ~ 오늘 또는 기간 끝 기준)
   const dailyAvg = useMemo(() => {
-    if (!summary || summary.count === 0 || !summary.firstDate) return null;
+    if (!viewSummary || viewSummary.count === 0 || !viewSummary.firstDate) return null;
     const today = nowKST().date;
     let endDate = activeRange.to ? (activeRange.to < today ? activeRange.to : today) : today;
-    if (summary.lastDate && summary.lastDate > endDate) {
-      endDate = summary.lastDate;
+    if (viewSummary.lastDate && viewSummary.lastDate > endDate) {
+      endDate = viewSummary.lastDate;
     }
-    const days = Math.max(1, diffCalendarDays(summary.firstDate, endDate) + 1);
-    const avgCents = Math.round(summary.totalCents / days);
+    const days = Math.max(1, diffCalendarDays(viewSummary.firstDate, endDate) + 1);
+    const avgCents = Math.round(viewSummary.totalCents / days);
     return { days, avgCents };
-  }, [summary, activeRange.to]);
+  }, [viewSummary, activeRange.to]);
 
   // 날짜별 내역 맵
   const entriesByDate = useMemo(() => {
     const map = new Map<string, LedgerEntry[]>();
-    for (const e of entries) {
+    for (const e of viewEntries) {
       const date = e.spentAt.slice(0, 10);
       const list = map.get(date);
       if (list) list.push(e);
       else map.set(date, [e]);
     }
     return map;
-  }, [entries]);
+  }, [viewEntries]);
 
   // 주별 묶음 (월~일)
   const weekGroups = useMemo(() => {
-    if (!summary) return [];
+    if (!viewSummary) return [];
     const groups: {
       key: string;
       label: string;
@@ -381,7 +413,7 @@ export default function Ledger() {
       days: LedgerSummary['byDay'];
     }[] = [];
 
-    for (const day of summary.byDay) {
+    for (const day of viewSummary.byDay) {
       const { weekStart, weekEnd } = getWeekRangeMonSun(day.date);
       const key = `${weekStart}_${weekEnd}`;
       let group = groups.find(g => g.key === key);
@@ -400,27 +432,27 @@ export default function Ledger() {
       group.days.push(day);
     }
     return groups;
-  }, [summary, currentYear]);
+  }, [viewSummary, currentYear]);
 
   const maxCategoryCents = useMemo(
-    () => (summary && summary.byCategory.length > 0 ? summary.byCategory[0].totalCents : 0),
-    [summary],
+    () => (viewSummary && viewSummary.byCategory.length > 0 ? viewSummary.byCategory[0].totalCents : 0),
+    [viewSummary],
   );
 
   const maxDayCents = useMemo(() => {
-    if (!summary || summary.byDay.length === 0) return 0;
+    if (!viewSummary || viewSummary.byDay.length === 0) return 0;
     let max = 0;
-    for (const d of summary.byDay) {
+    for (const d of viewSummary.byDay) {
       if (d.totalCents > max) max = d.totalCents;
     }
     return max;
-  }, [summary]);
+  }, [viewSummary]);
 
   // 내역 탭 필터 & 날짜별 묶음
   const filteredEntries = useMemo(() => {
-    if (!categoryFilter) return entries;
-    return entries.filter(e => e.category === categoryFilter);
-  }, [entries, categoryFilter]);
+    if (!categoryFilter) return viewEntries;
+    return viewEntries.filter(e => e.category === categoryFilter);
+  }, [viewEntries, categoryFilter]);
 
   const filteredTotalCents = useMemo(
     () => filteredEntries.reduce((sum, e) => sum + e.amountCents, 0),
@@ -495,6 +527,7 @@ export default function Ledger() {
         source: payload.source ?? '',
         original: payload.original ?? null,
         memo: payload.memo ?? '',
+        country: payload.country || DEFAULT_COUNTRY,
         createdAt: nowStamp,
         updatedAt: nowStamp,
       };
@@ -539,6 +572,7 @@ export default function Ledger() {
       source: payload.source ?? '',
       original: payload.original ?? null,
       memo: payload.memo ?? '',
+      country: payload.country || DEFAULT_COUNTRY,
     };
 
     const nextEntries = inActiveRange
@@ -666,23 +700,41 @@ export default function Ledger() {
           </div>
         )}
 
+        {(countries.length > 1 || countryFilter) && (
+          <div className={styles.countryRow} role="radiogroup" aria-label="쓴 나라">
+            <span className={styles.countryLabel}>어디서</span>
+            {[null, ...countries, ...(countryFilter && !countries.includes(countryFilter) ? [countryFilter] : [])].map(c => (
+              <button
+                key={c ?? '__all'}
+                type="button"
+                role="radio"
+                aria-checked={countryFilter === c}
+                className={`${styles.periodChip} ${countryFilter === c ? styles.periodChipActive : ''}`}
+                onClick={() => setCountryFilter(c)}
+              >
+                {c ? `${c}만` : '모든 나라'}
+              </button>
+            ))}
+          </div>
+        )}
+
         {loadStatus === 'loading' && <div className={styles.skeletonHero} aria-busy="true" />}
 
-        {loadStatus === 'ready' && summary && (
+        {loadStatus === 'ready' && viewSummary && (
           <div className={styles.heroCard}>
             <div className={styles.heroCaption}>
-              <span>{activeRange.label}</span>
-              {preset === 'all' && summary.firstDate && summary.lastDate && (
+              <span>{activeRange.label}{countryFilter ? ` · ${countryFilter}` : ''}</span>
+              {preset === 'all' && viewSummary.firstDate && viewSummary.lastDate && (
                 <span>
-                  {summary.firstDate.replace(/-/g, '.')} ~ {summary.lastDate.replace(/-/g, '.')}
+                  {viewSummary.firstDate.replace(/-/g, '.')} ~ {viewSummary.lastDate.replace(/-/g, '.')}
                 </span>
               )}
             </div>
-            <div className={styles.heroTotal}>{formatSgdCents(summary.totalCents)}</div>
+            <div className={styles.heroTotal}>{formatSgdCents(viewSummary.totalCents)}</div>
             <div className={styles.heroMeta}>
-              {summary.count > 0 && dailyAvg ? (
+              {viewSummary.count > 0 && dailyAvg ? (
                 <>
-                  <span className={styles.heroMetaStrong}>{summary.count}건</span>
+                  <span className={styles.heroMetaStrong}>{viewSummary.count}건</span>
                   {' · 하루 평균 '}
                   <span className={styles.heroMetaStrong}>{formatSgdCents(dailyAvg.avgCents)}</span>
                 </>
@@ -736,7 +788,7 @@ export default function Ledger() {
           </div>
         )}
 
-        {loadStatus === 'ready' && summary && summary.count === 0 && (
+        {loadStatus === 'ready' && viewSummary && viewSummary.count === 0 && (
           <div className={styles.stateCard}>
             <div className={styles.stateIcon} aria-hidden="true">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -745,7 +797,9 @@ export default function Ledger() {
               </svg>
             </div>
             <p className={styles.stateTitle}>
-              {preset === 'all' ? '아직 기록된 지출이 없어요' : '이 기간에는 지출이 없어요'}
+              {countryFilter
+                ? `이 기간에 ${countryFilter}에서 쓴 지출이 없어요`
+                : preset === 'all' ? '아직 기록된 지출이 없어요' : '이 기간에는 지출이 없어요'}
             </p>
             <p className={styles.stateDesc}>오른쪽 아래 + 버튼으로 SGD 지출을 바로 기록할 수 있어요.</p>
             <button type="button" className={styles.stateBtn} onClick={openAddSheet}>
@@ -755,9 +809,9 @@ export default function Ledger() {
         )}
 
         {/* 1) 영역별 */}
-        {loadStatus === 'ready' && summary && summary.count > 0 && view === 'category' && (
+        {loadStatus === 'ready' && viewSummary && viewSummary.count > 0 && view === 'category' && (
           <div className={styles.card}>
-            {summary.byCategory.map(cat => {
+            {viewSummary.byCategory.map(cat => {
               const color = categoryColor(cat.category);
               const barPct = maxCategoryCents > 0 ? Math.max(2, Math.round((cat.totalCents / maxCategoryCents) * 100)) : 0;
               return (
@@ -778,7 +832,7 @@ export default function Ledger() {
                     </span>
                     <span className={styles.catRight}>
                       <span className={styles.catAmount}>{formatSgdCents(cat.totalCents)}</span>
-                      <span className={styles.catPct}>{formatPercent(cat.totalCents, summary.totalCents)}</span>
+                      <span className={styles.catPct}>{formatPercent(cat.totalCents, viewSummary.totalCents)}</span>
                     </span>
                   </div>
                   <div className={styles.barTrack} aria-hidden="true">
@@ -791,7 +845,7 @@ export default function Ledger() {
         )}
 
         {/* 2) 날짜별 (주별 합계 머리글 + 펼침) */}
-        {loadStatus === 'ready' && summary && summary.count > 0 && view === 'day' && (
+        {loadStatus === 'ready' && viewSummary && viewSummary.count > 0 && view === 'day' && (
           <div>
             {weekGroups.map(week => (
               <div key={week.key} className={styles.weekGroup}>
@@ -864,7 +918,7 @@ export default function Ledger() {
         )}
 
         {/* 3) 내역 */}
-        {loadStatus === 'ready' && summary && summary.count > 0 && view === 'entries' && (
+        {loadStatus === 'ready' && viewSummary && viewSummary.count > 0 && view === 'entries' && (
           <div>
             {categoryFilter && (
               <div className={styles.filterBar}>
@@ -932,6 +986,8 @@ export default function Ledger() {
         <EntrySheet
           editing={sheetState.editing}
           recentSources={mergedRecentSources}
+          countryOptions={Array.from(new Set([...BASE_COUNTRIES, ...countries]))}
+          defaultCountry={countryFilter ?? DEFAULT_COUNTRY}
           onClose={closeSheet}
           onSave={handleSave}
           onRequestDelete={entry => setConfirmDeleteEntry(entry)}
@@ -967,6 +1023,7 @@ function EntryItemRow({
   const showTime = timePart && timePart !== '00:00';
   const metaParts: string[] = [];
   if (showTime) metaParts.push(timePart);
+  if (entry.country && entry.country !== DEFAULT_COUNTRY) metaParts.push(entry.country);
   if (entry.source) metaParts.push(entry.source);
   if (entry.original) metaParts.push(entry.original);
 
@@ -1006,12 +1063,16 @@ function EntryItemRow({
 function EntrySheet({
   editing,
   recentSources,
+  countryOptions,
+  defaultCountry,
   onClose,
   onSave,
   onRequestDelete,
 }: {
   editing: LedgerEntry | null;
   recentSources: string[];
+  countryOptions: string[];
+  defaultCountry: string;
   onClose: () => void;
   onSave: (payload: LedgerEntryInput, cents: number, editing: LedgerEntry | null) => void;
   onRequestDelete: (entry: LedgerEntry) => void;
@@ -1033,6 +1094,8 @@ function EntrySheet({
   const [source, setSource] = useState(() => editing?.source ?? '');
   const [original, setOriginal] = useState(() => editing?.original ?? '');
   const [memo, setMemo] = useState(() => editing?.memo ?? '');
+  const [country, setCountry] = useState(() => editing?.country || defaultCountry);
+  const countryChips = countryOptions.includes(country) ? countryOptions : [...countryOptions, country];
   const [formError, setFormError] = useState('');
 
   // 목록에 없는 사용자 정의 카테고리를 수정할 때도 칩으로 선택 상태 유지
@@ -1081,6 +1144,7 @@ function EntrySheet({
       source: source.trim(),
       original: original.trim() || null,
       memo: memo.trim(),
+      country,
     };
     onSave(payload, cents, editing);
   };
@@ -1165,6 +1229,25 @@ function EntrySheet({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* 쓴 나라 */}
+          <div className={styles.field}>
+            <span className={styles.fieldLabel}>쓴 나라</span>
+            <div className={styles.chipGrid} role="radiogroup" aria-label="쓴 나라 선택">
+              {countryChips.map(c => (
+                <button
+                  key={c}
+                  type="button"
+                  role="radio"
+                  aria-checked={country === c}
+                  className={`${styles.sourceChip} ${country === c ? styles.sourceChipActive : ''}`}
+                  onClick={() => setCountry(c)}
+                >
+                  {c}
+                </button>
+              ))}
             </div>
           </div>
 

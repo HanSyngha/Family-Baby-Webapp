@@ -31,6 +31,8 @@ export const LEDGER_CATEGORIES = [
 
 const MAX_AMOUNT_CENTS = 10_000_000_00; // S$ 10,000,000.00
 const MAX_BULK_ENTRIES = 5000;
+/** 나라를 안 보내면 싱가포르. 한국 원화 결제 등은 같은 날 카드 환율로 SGD 환산해 넣고 country로 구분한다. */
+const DEFAULT_COUNTRY = '싱가포르';
 
 export function canUseLedger(userId: unknown): userId is number {
   return typeof userId === 'number' && Number.isInteger(userId) && LEDGER_USER_IDS.includes(userId);
@@ -135,6 +137,7 @@ interface ParsedEntry {
   source: string;
   original: string | null;
   memo: string;
+  country: string;
 }
 
 type ParseResult = { ok: true; value: ParsedEntry } | { ok: false; error: string };
@@ -164,10 +167,11 @@ function parseNewEntry(raw: unknown): ParseResult {
   const source = trimStr(b.source, 100);
   const original = trimNullableStr(b.original, 100);
   const memo = trimStr(b.memo, 500);
+  const country = trimStr(b.country, 30) || DEFAULT_COUNTRY;
 
   return {
     ok: true,
-    value: { spentAt, merchant, category, amountCents, source, original, memo },
+    value: { spentAt, merchant, category, amountCents, source, original, memo, country },
   };
 }
 
@@ -180,6 +184,7 @@ interface LedgerRow {
   source: string;
   original: string | null;
   memo: string;
+  country: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -199,6 +204,7 @@ function formatRow(row: LedgerRow) {
     source: row.source,
     original: row.original,
     memo: row.memo,
+    country: row.country,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -251,7 +257,7 @@ export function registerLedgerRoutes(app: FastifyInstance) {
 
     const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
     const rows = db.prepare(`
-      SELECT id, spentAt, merchant, category, amountCents, source, original, memo, createdAt, updatedAt
+      SELECT id, spentAt, merchant, category, amountCents, source, original, memo, country, createdAt, updatedAt
       FROM ledger_entries
       ${where}
       ORDER BY spentAt DESC, id DESC
@@ -265,17 +271,17 @@ export function registerLedgerRoutes(app: FastifyInstance) {
     const parsed = parseNewEntry(request.body);
     if (!parsed.ok) return reply.code(400).send({ error: parsed.error });
 
-    const { spentAt, merchant, category, amountCents, source, original, memo } = parsed.value;
+    const { spentAt, merchant, category, amountCents, source, original, memo, country } = parsed.value;
     const r = db.prepare(`
-      INSERT INTO ledger_entries (spentAt, merchant, category, amountCents, source, original, memo)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(spentAt, merchant, category, amountCents, source, original, memo);
+      INSERT INTO ledger_entries (spentAt, merchant, category, amountCents, source, original, memo, country)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(spentAt, merchant, category, amountCents, source, original, memo, country);
 
     const id = r.lastInsertRowid as number;
     console.log(`[Ledger] create id=${id}`);
 
     const row = db.prepare(`
-      SELECT id, spentAt, merchant, category, amountCents, source, original, memo, createdAt, updatedAt
+      SELECT id, spentAt, merchant, category, amountCents, source, original, memo, country, createdAt, updatedAt
       FROM ledger_entries
       WHERE id = ?
     `).get(id) as LedgerRow;
@@ -303,8 +309,8 @@ export function registerLedgerRoutes(app: FastifyInstance) {
     }
 
     const insertStmt = db.prepare(`
-      INSERT INTO ledger_entries (spentAt, merchant, category, amountCents, source, original, memo)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO ledger_entries (spentAt, merchant, category, amountCents, source, original, memo, country)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const ids = db.transaction((items: ParsedEntry[]) => {
@@ -318,6 +324,7 @@ export function registerLedgerRoutes(app: FastifyInstance) {
           item.source,
           item.original,
           item.memo,
+          item.country,
         );
         insertedIds.push(res.lastInsertRowid as number);
       }
@@ -334,7 +341,7 @@ export function registerLedgerRoutes(app: FastifyInstance) {
     if (!id) return reply.code(404).send({ error: 'Not found' });
 
     const cur = db.prepare(`
-      SELECT id, spentAt, merchant, category, amountCents, source, original, memo, createdAt, updatedAt
+      SELECT id, spentAt, merchant, category, amountCents, source, original, memo, country, createdAt, updatedAt
       FROM ledger_entries
       WHERE id = ?
     `).get(id) as LedgerRow | undefined;
@@ -369,18 +376,19 @@ export function registerLedgerRoutes(app: FastifyInstance) {
     const source = b.source !== undefined ? trimStr(b.source, 100) : cur.source;
     const original = b.original !== undefined ? trimNullableStr(b.original, 100) : cur.original;
     const memo = b.memo !== undefined ? trimStr(b.memo, 500) : cur.memo;
+    const country = b.country !== undefined ? (trimStr(b.country, 30) || DEFAULT_COUNTRY) : cur.country;
 
     db.prepare(`
       UPDATE ledger_entries
-      SET spentAt = ?, merchant = ?, category = ?, amountCents = ?, source = ?, original = ?, memo = ?,
+      SET spentAt = ?, merchant = ?, category = ?, amountCents = ?, source = ?, original = ?, memo = ?, country = ?,
           updatedAt = datetime('now', '+9 hours')
       WHERE id = ?
-    `).run(spentAt, merchant, category, amountCents, source, original, memo, id);
+    `).run(spentAt, merchant, category, amountCents, source, original, memo, country, id);
 
     console.log(`[Ledger] update id=${id}`);
 
     const updated = db.prepare(`
-      SELECT id, spentAt, merchant, category, amountCents, source, original, memo, createdAt, updatedAt
+      SELECT id, spentAt, merchant, category, amountCents, source, original, memo, country, createdAt, updatedAt
       FROM ledger_entries
       WHERE id = ?
     `).get(id) as LedgerRow;

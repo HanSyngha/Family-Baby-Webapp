@@ -1646,6 +1646,8 @@ export interface LedgerEntry {
   source: string;
   original: string | null;
   memo: string;
+  /** 쓴 나라 — 기본 '싱가포르' */
+  country: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -1683,6 +1685,7 @@ export interface LedgerEntryInput {
   source?: string;
   original?: string | null;
   memo?: string;
+  country?: string;
 }
 
 // ============================================================

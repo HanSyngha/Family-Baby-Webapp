@@ -920,6 +920,8 @@ try {
     CREATE INDEX IF NOT EXISTS idx_ledger_category ON ledger_entries(category);
   `);
 } catch (e) { console.error('[DB] ledger_entries schema error:', e); }
+// 쓴 나라(2026-12-14) — 그때까지의 기록은 전부 싱가포르에서 쓴 것이라 기본값으로 채운다.
+try { db.exec("ALTER TABLE ledger_entries ADD COLUMN country TEXT NOT NULL DEFAULT '싱가포르'"); } catch {}
 
 // ============================================================
 // 사진·영상 위치(장소) — 가족앱(관리자 2명) 전용.

@@ -122,6 +122,21 @@
   border-color: var(--color-text);
 }
 
+.countryRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.countryLabel {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  margin-right: 2px;
+}
+
 .customDateRow {
   display: flex;
   flex-wrap: wrap;
