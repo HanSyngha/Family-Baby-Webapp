@@ -1359,3 +1359,123 @@
     max-width: 820px;
   }
 }
+
+/* ---------- 골라서 합계 ---------- */
+
+.selectToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.selectHint {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  min-width: 0;
+}
+
+/* 아래 막대에 마지막 줄이 가리지 않게 */
+.entriesSelecting {
+  padding-bottom: 150px;
+}
+
+.entryRowSelected {
+  background: color-mix(in srgb, var(--color-primary) 9%, var(--color-surface));
+}
+
+.checkCircle {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 50%;
+  border: 2px solid var(--color-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.checkCircleOn {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.selectBar {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 24px));
+  bottom: calc(var(--tab-bar-height) + env(safe-area-inset-bottom) + 12px);
+  z-index: 200;
+  padding: 12px 16px;
+  border-radius: var(--radius-lg, 18px);
+  background: var(--color-text);
+  color: #fff;
+  box-shadow: 0 10px 28px rgba(35, 25, 15, 0.28);
+  animation: fadeIn var(--dur-fast) ease;
+}
+
+.selectBarRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.selectBarLabel {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.selectBarValue {
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.selectBarLabelSub,
+.selectBarValueSub {
+  margin-top: 2px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.72);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.selectBarLabelSub {
+  white-space: normal;
+}
+
+.selectBarActions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.selectBarBtn {
+  flex: 1;
+  min-height: 40px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.selectBarBtn:disabled {
+  opacity: 0.45;
+}
+
+/* 옆 메뉴(사이드바)를 피해 본문 가운데에 — 위 기본 규칙보다 뒤에 있어야 한다 */
+@media (min-width: 768px) {
+  .selectBar {
+    bottom: 24px;
+    left: calc(var(--sidebar-width) + (100% - var(--sidebar-width)) / 2);
+    width: min(560px, calc(100% - var(--sidebar-width) - 48px));
+  }
+}

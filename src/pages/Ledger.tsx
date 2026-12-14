@@ -267,6 +267,15 @@ export default function Ledger() {
 
   const [view, setView] = useState<ViewMode>('category');
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
+  // 골라서 합계 보기(내역 탭): 켜면 줄을 눌러 고르고, 아래 막대에 고른 것·뺀 것 합계가 뜬다.
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
+  const toggleSelected = (id: number) => setSelectedIds(cur => {
+    const next = new Set(cur);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const endSelect = () => { setSelectMode(false); setSelectedIds(new Set()); };
   // 쓴 나라 필터(null = 전체). 기기에만 기억한다.
   const [countryFilter, setCountryFilterState] = useState<string | null>(() => {
     try { return localStorage.getItem(COUNTRY_FILTER_KEY) || null; } catch { return null; }
@@ -458,6 +467,15 @@ export default function Ledger() {
     () => filteredEntries.reduce((sum, e) => sum + e.amountCents, 0),
     [filteredEntries],
   );
+
+  // 지금 보이는 내역 안에서만 센다(기간·나라·영역을 바꾸면 안 보이는 건 빠짐)
+  const selection = useMemo(() => {
+    let cents = 0, count = 0;
+    for (const e of filteredEntries) if (selectedIds.has(e.id)) { cents += e.amountCents; count += 1; }
+    return { cents, count, restCents: filteredTotalCents - cents, restCount: filteredEntries.length - count };
+  }, [filteredEntries, selectedIds, filteredTotalCents]);
+
+  useEffect(() => { if (view !== 'entries') endSelect(); }, [view]);
 
   const entryDateGroups = useMemo(() => {
     const groups: { date: string; totalCents: number; items: LedgerEntry[] }[] = [];
@@ -919,7 +937,20 @@ export default function Ledger() {
 
         {/* 3) 내역 */}
         {loadStatus === 'ready' && viewSummary && viewSummary.count > 0 && view === 'entries' && (
-          <div>
+          <div className={selectMode ? styles.entriesSelecting : undefined}>
+            <div className={styles.selectToolbar}>
+              <span className={styles.selectHint}>
+                {selectMode ? '합계에 넣을 건을 눌러 고르세요' : `${filteredEntries.length}건`}
+              </span>
+              <button
+                type="button"
+                className={`${styles.periodChip} ${selectMode ? styles.periodChipActive : ''}`}
+                aria-pressed={selectMode}
+                onClick={() => (selectMode ? endSelect() : setSelectMode(true))}
+              >
+                {selectMode ? '고르기 끝' : '골라서 합계'}
+              </button>
+            </div>
             {categoryFilter && (
               <div className={styles.filterBar}>
                 <span className={styles.filterInfo}>
@@ -959,7 +990,13 @@ export default function Ledger() {
                   </div>
                   <div className={styles.card}>
                     {group.items.map(entry => (
-                      <EntryItemRow key={entry.id} entry={entry} onClick={() => openEditSheet(entry)} />
+                      <EntryItemRow
+                        key={entry.id}
+                        entry={entry}
+                        selectable={selectMode}
+                        selected={selectedIds.has(entry.id)}
+                        onClick={() => (selectMode ? toggleSelected(entry.id) : openEditSheet(entry))}
+                      />
                     ))}
                   </div>
                 </div>
@@ -969,8 +1006,29 @@ export default function Ledger() {
         )}
       </div>
 
+      {selectMode && view === 'entries' && (
+        <div className={styles.selectBar} role="status" aria-live="polite">
+          <div className={styles.selectBarRow}>
+            <span className={styles.selectBarLabel}>고른 {selection.count}건</span>
+            <span className={styles.selectBarValue}>{formatSgdCents(selection.cents)}</span>
+          </div>
+          <div className={styles.selectBarRow}>
+            <span className={styles.selectBarLabelSub}>고른 것 빼면 {selection.restCount}건</span>
+            <span className={styles.selectBarValueSub}>{formatSgdCents(selection.restCents)}</span>
+          </div>
+          <div className={styles.selectBarActions}>
+            <button type="button" className={styles.selectBarBtn} onClick={() => setSelectedIds(new Set(filteredEntries.map(e => e.id)))}>
+              모두 고르기
+            </button>
+            <button type="button" className={styles.selectBarBtn} onClick={() => setSelectedIds(new Set())} disabled={selection.count === 0}>
+              모두 풀기
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* FAB '+' */}
-      <button
+      {!selectMode && <button
         type="button"
         className={styles.fab}
         onClick={openAddSheet}
@@ -979,7 +1037,7 @@ export default function Ledger() {
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
           <path d="M12 5v14M5 12h14" />
         </svg>
-      </button>
+      </button>}
 
       {/* Add / Edit Bottom Sheet */}
       {sheetState.open && (
@@ -1013,10 +1071,14 @@ export default function Ledger() {
 function EntryItemRow({
   entry,
   compact,
+  selectable,
+  selected,
   onClick,
 }: {
   entry: LedgerEntry;
   compact?: boolean;
+  selectable?: boolean;
+  selected?: boolean;
   onClick: () => void;
 }) {
   const timePart = entry.spentAt.slice(11, 16);
@@ -1030,10 +1092,20 @@ function EntryItemRow({
   return (
     <button
       type="button"
-      className={`${styles.entryRow} ${compact ? styles.entryRowCompact : ''} ${entry.id < 0 ? styles.entryRowPending : ''}`}
+      className={`${styles.entryRow} ${compact ? styles.entryRowCompact : ''} ${entry.id < 0 ? styles.entryRowPending : ''} ${selected ? styles.entryRowSelected : ''}`}
       onClick={onClick}
       disabled={entry.id < 0}
+      aria-pressed={selectable ? !!selected : undefined}
     >
+      {selectable && (
+        <span className={`${styles.checkCircle} ${selected ? styles.checkCircleOn : ''}`} aria-hidden="true">
+          {selected && (
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M5 12.5l4.5 4.5L19 7.5" />
+            </svg>
+          )}
+        </span>
+      )}
       <div className={styles.entryMain}>
         <span className={styles.entryMerchant}>{entry.merchant}</span>
         <div className={styles.entryMeta}>
