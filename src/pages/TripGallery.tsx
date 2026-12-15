@@ -1,9 +1,9 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
 import { api, type User, type Album, type MediaItem, type TripPlace } from '../api';
 import { usePinchColumns } from '../hooks/usePinchColumns';
 import MediaGrid from '../components/gallery/MediaGrid';
-import MediaViewer from '../components/gallery/MediaViewer';
-import UploadModal from '../components/gallery/UploadModal';
+const MediaViewer = lazy(() => import('../components/gallery/MediaViewer'));
+const UploadModal = lazy(() => import('../components/gallery/UploadModal'));
 import { useUploadQueue } from '../hooks/useUploadQueue';
 import { useBackClose } from '../hooks/useBackClose';
 import styles from './TripGallery.module.css';
@@ -428,23 +428,25 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
       )}
 
       {lightboxIndex !== null && (shuffledItems ?? ordered)[lightboxIndex] && (
-        <MediaViewer
-          items={shuffledItems ?? ordered}
-          index={lightboxIndex}
-          user={user}
-          onClose={closeLightbox}
-          onNavigate={setLightboxIndex}
-          onDelete={handleDelete}
-          onLikeToggle={handleLikeToggle}
-          onDateChange={handleDateChange}
-          onCommentCountChange={handleCommentCountChange}
-          onShareDone={handleShareDone}
-          onNoteChange={handleNoteChange}
-          initialSlideshow={!!shuffledItems}
-        />
+        <Suspense fallback={null}>
+          <MediaViewer
+            items={shuffledItems ?? ordered}
+            index={lightboxIndex}
+            user={user}
+            onClose={closeLightbox}
+            onNavigate={setLightboxIndex}
+            onDelete={handleDelete}
+            onLikeToggle={handleLikeToggle}
+            onDateChange={handleDateChange}
+            onCommentCountChange={handleCommentCountChange}
+            onShareDone={handleShareDone}
+            onNoteChange={handleNoteChange}
+            initialSlideshow={!!shuffledItems}
+          />
+        </Suspense>
       )}
 
-      {showUpload && <UploadModal uploadQueue={uploadQueue} onClose={() => setShowUpload(false)} />}
+      {showUpload && <Suspense fallback={null}><UploadModal uploadQueue={uploadQueue} onClose={() => setShowUpload(false)} /></Suspense>}
       {!showUpload && uploadQueue.activeCount > 0 && (
         <div
           onClick={() => setShowUpload(true)}

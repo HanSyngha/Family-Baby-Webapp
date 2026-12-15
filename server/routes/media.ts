@@ -345,17 +345,105 @@ export function registerMediaRoutes(app: FastifyInstance) {
     return { version: getMediaVersionSig(scope, userId, role) };
   });
 
-  // 전체 미디어 ID 목록 (랜덤 재생용, 필요할 때만 호출)
-  app.get('/api/media/ids', { preHandler: authenticate }, async (request) => {
-    const { scope = 'shared' } = request.query as { scope?: string };
+  // 서버 셔플 기반 랜덤 재생 (30장 단위 커서 페이징, 짧은 메모리 TTL — 전체 ID 다운로드 대체)
+  const RANDOM_TTL_MS = 10 * 60 * 1000;
+  const RANDOM_MAX_SEEDS = 60;
+  const randomCache = new Map<string, { ids: number[]; at: number }>();
+
+  app.get('/api/media/random', { preHandler: authenticate }, async (request) => {
+    const { seed: rawSeed, cursor, limit = '30', scope = 'shared' } = request.query as {
+      seed?: string;
+      cursor?: string;
+      limit?: string;
+      scope?: string;
+    };
     const { userId, role } = (request as any).user;
-    if (scope === 'private') {
-      if (role !== 'master') return { items: [] };
-      const rows = db.prepare("SELECT id, filename, type, createdAt FROM media WHERE uploaderId = ? ORDER BY createdAt DESC").all(userId);
-      return { items: rows };
+    if (scope === 'private' && role !== 'master') {
+      return { seed: '', items: [], nextCursor: null, total: 0 };
     }
-    const rows = db.prepare("SELECT id, filename, type, createdAt FROM media WHERE visibility = 'shared' ORDER BY createdAt DESC").all();
-    return { items: rows };
+
+    const lim = Math.min(Math.max(parseInt(limit, 10) || 30, 1), 50);
+    const offset = Math.max(0, parseInt(cursor || '0', 10) || 0);
+    const now = Date.now();
+    for (const [k, v] of randomCache) {
+      if (now - v.at > RANDOM_TTL_MS) randomCache.delete(k);
+    }
+
+    const seed = rawSeed && /^[a-zA-Z0-9_-]{4,32}$/.test(rawSeed)
+      ? rawSeed
+      : crypto.randomBytes(6).toString('hex');
+    const cacheKey = `${scope === 'private' ? `p:${userId}` : 's'}:${seed}`;
+    let entry = randomCache.get(cacheKey);
+
+    if (!entry) {
+      const idRows = scope === 'private'
+        ? (db.prepare('SELECT id FROM media WHERE uploaderId = ?').all(userId) as { id: number }[])
+        : (db.prepare("SELECT id FROM media WHERE visibility = 'shared'").all() as { id: number }[]);
+      const ids = idRows.map(r => r.id);
+      for (let i = ids.length - 1; i > 0; i--) {
+        const j = crypto.randomInt(i + 1);
+        [ids[i], ids[j]] = [ids[j], ids[i]];
+      }
+      if (randomCache.size >= RANDOM_MAX_SEEDS) {
+        const oldestKey = randomCache.keys().next().value;
+        if (oldestKey) randomCache.delete(oldestKey);
+      }
+      entry = { ids, at: now };
+      randomCache.set(cacheKey, entry);
+    } else {
+      entry.at = now;
+    }
+
+    const total = entry.ids.length;
+    if (total === 0 || offset >= total) {
+      return { seed, items: [], nextCursor: null, total };
+    }
+
+    const pageIds = entry.ids.slice(offset, offset + lim);
+    const ph = pageIds.map(() => '?').join(',');
+    const scopeWhere = scope === 'private' ? 'm.uploaderId = ?' : "m.visibility = 'shared'";
+    const scopeParams = scope === 'private' ? [userId] : [];
+    const rows = db.prepare(`
+      SELECT m.*,
+        u.name as uploaderName, u.profileImage as uploaderImage,
+        (SELECT COUNT(*) FROM likes WHERE mediaId = m.id) as likeCount,
+        (SELECT COUNT(*) FROM comments WHERE mediaId = m.id) as commentCount,
+        (SELECT COUNT(*) FROM views WHERE mediaId = m.id) as viewCount,
+        (SELECT COUNT(*) FROM shares WHERE mediaId = m.id) as shareCount,
+        EXISTS(SELECT 1 FROM likes WHERE mediaId = m.id AND userId = ?) as liked,
+        EXISTS(SELECT 1 FROM favorites WHERE mediaId = m.id AND userId = ?) as favorited,
+        (SELECT json_group_array(json_object('userId', vu.id, 'name', vu.name, 'profileImage', vu.profileImage))
+         FROM (SELECT DISTINCT vw.userId FROM views vw WHERE vw.mediaId = m.id) dv JOIN users vu ON vu.id = dv.userId) as viewersJson,
+        (SELECT json_group_array(json_object('userId', du.id, 'name', du.name, 'profileImage', du.profileImage))
+         FROM downloads dl JOIN users du ON du.id = dl.userId WHERE dl.mediaId = m.id) as downloadersJson,
+        EXISTS(SELECT 1 FROM album_items ai JOIN albums al ON al.id = ai.albumId WHERE ai.mediaId = m.id AND al.kind = 'trip') as inTrip
+      FROM media m
+      JOIN users u ON u.id = m.uploaderId
+      WHERE ${scopeWhere} AND m.id IN (${ph})
+    `).all(userId, userId, ...scopeParams, ...pageIds) as any[];
+
+    const isMaster = role === 'master';
+    const byId = new Map<number, any>();
+    for (const row of rows) {
+      const viewers = isMaster && row.viewersJson ? JSON.parse(row.viewersJson).filter((v: any) => v.userId !== null) : [];
+      const downloaders = isMaster && row.downloadersJson ? JSON.parse(row.downloadersJson).filter((d: any) => d.userId !== null) : [];
+      const { viewersJson, downloadersJson, ...rest } = row;
+      byId.set(row.id, { ...rest, viewCount: row.viewCount || 0, shareCount: row.shareCount || 0, liked: !!row.liked, favorited: !!row.favorited, inTrip: !!row.inTrip, inPeanut: false, viewers, downloaders });
+    }
+    const items = pageIds.map(id => byId.get(id)).filter(Boolean);
+
+    if (peanutDb && items.length) {
+      const hashes = items.map(i => i.hash).filter(Boolean);
+      if (hashes.length) {
+        const hph = hashes.map(() => '?').join(',');
+        const present = new Set((peanutDb.prepare(`SELECT hash FROM media WHERE hash IN (${hph})`).all(...hashes) as any[]).map((r: any) => r.hash));
+        for (const it of items) it.inPeanut = !!(it.hash && present.has(it.hash));
+      }
+    }
+
+    attachHasNote(items, (request as any).user);
+    const nextCursor = offset + lim < total ? String(offset + lim) : null;
+    return { seed, items, nextCursor, total };
   });
 
   // 단일 미디어 상세

@@ -1,10 +1,11 @@
 import { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from './hooks/useAuth';
-import Login from './pages/Login';
 import AppShell from './components/layout/AppShell';
 import UpdateBanner from './components/UpdateBanner';
 import { ToastHost } from './components/ui/Toast';
+
+const Login = lazy(() => import('./pages/Login'));
 
 // 하루 이야기 전체화면은 관리자만 쓰므로 별도 청크 — 비관리자는 내려받지도 않는다.
 const DayStory = lazy(() => import('./pages/DayStory'));
@@ -96,7 +97,7 @@ export default function App() {
       <ToastHost />
       {user && <UpdateBanner />}
       <Routes>
-        <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login denied={authError === 'denied'} />} />
+        <Route path="/login" element={user ? <Navigate to="/" replace /> : <Suspense fallback={null}><Login denied={authError === 'denied'} /></Suspense>} />
         <Route
           path="/story/:date"
           element={

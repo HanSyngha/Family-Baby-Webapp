@@ -12,8 +12,41 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.json" />
+    <script>
+      (function () {
+        try {
+          var p = location.pathname;
+          if (p.indexOf('/login') === 0) return;
+          var mode = window.matchMedia && window.matchMedia('(display-mode: standalone)').matches ? 'pwa' : 'browser';
+          var opts = { credentials: 'include', headers: { 'X-App-Mode': mode } };
+          var pf = (window.__PF__ = {});
+          pf['/auth/me'] = fetch('/api/auth/me', opts);
+          if (p === '/gallery' || p.indexOf('/gallery/') === 0) {
+            var scope = 'shared';
+            var cursor = null;
+            try {
+              var raw = sessionStorage.getItem('galleryReturnDate');
+              if (raw) {
+                var v = JSON.parse(raw);
+                if (v && v.at && Date.now() - v.at <= 3600000) {
+                  if (v.scope === 'private') scope = 'private';
+                  if (typeof v.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.date)) cursor = v.date + ' 99';
+                }
+              }
+            } catch (e) {}
+            var q = new URLSearchParams();
+            if (cursor) q.set('cursor', cursor);
+            q.set('sort', 'recent');
+            q.set('scope', scope);
+            var mediaKey = '/media?' + q.toString();
+            pf[mediaKey] = fetch('/api' + mediaKey, opts);
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-    <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+    <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" media="print" onload="this.media='all'" />
+    <noscript><link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" /></noscript>
     <title>땅콩패밀리</title>
   </head>
   <body>

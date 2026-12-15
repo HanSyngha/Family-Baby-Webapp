@@ -7,13 +7,13 @@ import { isNativeApp } from '../../lib/backup';
 import { attachFcmNavigator, initNativeFcm, refreshNativeFcmStatus } from '../../lib/fcm';
 import styles from './AppShell.module.css';
 import Gallery from '../../pages/Gallery';
-import Home from '../../pages/Home';
-import Calendar from '../../pages/Calendar';
-import Trip from '../../pages/Trip';
-import Parenting from '../../pages/Parenting';
-import Life from '../../pages/Life';
-import All from '../../pages/All';
-import Settings from '../../pages/Settings';
+const Home = lazy(() => import('../../pages/Home'));
+const Calendar = lazy(() => import('../../pages/Calendar'));
+const Trip = lazy(() => import('../../pages/Trip'));
+const Parenting = lazy(() => import('../../pages/Parenting'));
+const Life = lazy(() => import('../../pages/Life'));
+const All = lazy(() => import('../../pages/All'));
+const Settings = lazy(() => import('../../pages/Settings'));
 // 이민 탭은 두 사람만 쓰므로 별도 청크 — 다른 계정은 내려받지도 않는다.
 const Immigration = lazy(() => import('../../pages/Immigration'));
 // 가계부 탭은 승하(id=1)만 쓰므로 별도 청크 — 다른 계정은 내려받지도 않는다.
@@ -196,6 +196,40 @@ export default function AppShell({ user, onLogout }: Props) {
     if (!isNativeApp) return;
     event.preventDefault();
     window.location.href = EXTERNAL_URL;
+  }, []);
+
+  // 첫 화면 로딩이 끝난 유휴 시점에 주요 탭 청크를 미리 받아 탭 전환 지연을 없앤다
+  useEffect(() => {
+    let cancelled = false;
+    let timer: number | undefined;
+    let idleId: number | undefined;
+    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+    const prefetchTabs = () => {
+      if (cancelled) return;
+      void import('../../pages/Home');
+      void import('../../pages/Calendar');
+      void import('../../pages/All');
+      void import('../../pages/Settings');
+    };
+    const schedule = () => {
+      timer = window.setTimeout(() => {
+        if (cancelled) return;
+        if (ric) idleId = ric(prefetchTabs, { timeout: 2500 });
+        else prefetchTabs();
+      }, 1500);
+    };
+    if (document.readyState === 'complete') {
+      schedule();
+    } else {
+      window.addEventListener('load', schedule, { once: true });
+    }
+    return () => {
+      cancelled = true;
+      window.removeEventListener('load', schedule);
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (idleId !== undefined) cic?.(idleId);
+    };
   }, []);
 
   // Wake Lock: 앱 사용 중 화면 꺼짐 방지
@@ -501,6 +535,7 @@ export default function AppShell({ user, onLogout }: Props) {
         )}
         {!isGallery && (
           <div key={tabKey} ref={routeWrapRef} className={`${styles.page} ${back ? styles.pageBack : ''}`}>
+          <Suspense fallback={null}>
           <Routes>
             <Route index element={<Navigate to="/home" replace />} />
             <Route path="home/*" element={<Home user={user} />} />
@@ -559,6 +594,7 @@ export default function AppShell({ user, onLogout }: Props) {
             />
             <Route path="settings/*" element={<Settings user={user} onLogout={onLogout} />} />
           </Routes>
+          </Suspense>
           </div>
         )}
       </main>

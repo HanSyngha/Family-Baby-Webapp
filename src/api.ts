@@ -115,9 +115,30 @@ async function refreshSession(): Promise<RefreshResult> {
   return refreshPromise;
 }
 
+function takePrefetch(url: string): Promise<Response> | null {
+  if (typeof window === 'undefined') return null;
+  const pf = (window as unknown as { __PF__?: Record<string, Promise<Response>> }).__PF__;
+  if (!pf || !(url in pf)) return null;
+  const p = pf[url];
+  delete pf[url];
+  return p;
+}
+
 async function request<T>(url: string, options?: RequestInit & { skipAuthRedirect?: boolean }): Promise<T> {
   const { skipAuthRedirect, ...fetchOptions } = options || {};
-  let res = await fetch(BASE + url, buildFetchOptions(fetchOptions));
+  const isGet = !fetchOptions.method || fetchOptions.method.toUpperCase() === 'GET';
+  let res: Response | null = null;
+  if (isGet) {
+    const pf = takePrefetch(url);
+    if (pf) {
+      const pfRes = await pf.catch(() => null);
+      // 401·오류 응답은 버리고 아래 정상 요청(리프레시·에러 처리) 흐름으로 넘긴다.
+      if (pfRes && pfRes.ok) res = pfRes;
+    }
+  }
+  if (!res) {
+    res = await fetch(BASE + url, buildFetchOptions(fetchOptions));
+  }
   if (res.status === 401 && url !== '/auth/refresh' && url !== '/auth/logout') {
     const refreshed = await refreshSession();
     if (refreshed === 'ok') {
@@ -853,7 +874,17 @@ export const api = {
   getMediaDetail: (id: number) => request<MediaItem>(`/media/${id}`),
   getMediaDates: (scope?: string) => request<{ days: string[]; version: string }>(`/media/dates${scope ? `?scope=${scope}` : ''}`),
   getMediaVersion: (scope?: string) => request<{ version: string }>(`/media/version${scope ? `?scope=${scope}` : ''}`),
-  getMediaIds: (scope?: string) => request<{ items: { id: number; filename: string; type: string; createdAt: string }[] }>(`/media/ids${scope ? `?scope=${scope}` : ''}`),
+  getMediaRandom: (opts?: { seed?: string | null; cursor?: string | null; scope?: string; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (opts?.seed) params.set('seed', opts.seed);
+    if (opts?.cursor) params.set('cursor', opts.cursor);
+    if (opts?.scope) params.set('scope', opts.scope);
+    if (opts?.limit) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    return request<{ seed: string; items: MediaItem[]; nextCursor: string | null; total: number }>(
+      `/media/random${qs ? `?${qs}` : ''}`,
+    );
+  },
   uploadFile: async (
     file: File,
     onProgress?: (pct: number) => void,
