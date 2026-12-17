@@ -4,6 +4,7 @@ import { api, type User, type MediaItem } from '../api';
 import { getViewerHighResWidth, loadHls } from '../lib/viewerPreload';
 import { useUploadQueue } from '../hooks/useUploadQueue';
 import { useProcessingStatus } from '../hooks/useProcessingStatus';
+import { uploadFailReason } from '../lib/uploadFailReason';
 import { usePinchColumns } from '../hooks/usePinchColumns';
 import { usePushNotification } from '../hooks/usePushNotification';
 import { useBackClose } from '../hooks/useBackClose';
@@ -851,7 +852,10 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
         {/* Error banners */}
         {processing.recentErrors.map(err => (
           <div key={err.filename} className={styles.errorBanner}>
-            <span>'{err.originalName}' 처리 실패</span>
+            <span className={styles.errorText}>
+              <b>'{err.originalName}' 올리기 실패{err.count > 1 ? ` (${err.count}번)` : ''}</b>
+              <small>{uploadFailReason(err.error)}</small>
+            </span>
             <button className={styles.errorDismiss} onClick={() => processing.dismissError(err.filename)}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
                 <path d="M18 6L6 18M6 6l12 12" />
