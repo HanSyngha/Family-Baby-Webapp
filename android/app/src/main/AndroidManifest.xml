@@ -26,6 +26,40 @@
 
         </activity>
 
+        <!-- 위젯 전용 투명 Activity: WebView를 열지 않고 사진 선택기만 띄운 뒤 바로 닫힘 -->
+        <activity
+            android:name=".WidgetUploadActivity"
+            android:theme="@style/AppTheme.Transparent"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:exported="false" />
+
+        <!-- 홈 화면 위젯 1: 땅콩패밀리에 올리기 -->
+        <receiver
+            android:name=".FamilyUploadWidgetProvider"
+            android:label="@string/widget_family_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_upload_family_info" />
+        </receiver>
+
+        <!-- 홈 화면 위젯 2: 땅콩땅콩에 올리기 -->
+        <receiver
+            android:name=".PeanutUploadWidgetProvider"
+            android:label="@string/widget_peanut_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_upload_peanut_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -129,20 +129,90 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
         }
     }
 
+    /** check-duplicate 응답. */
+    data class DuplicateCheck(
+        val duplicate: Boolean,
+        val shared: Boolean,
+        val tombstone: Boolean,
+        val existingId: Long?,
+        val httpCode: Int
+    )
+
+    /** copy-to-peanut 응답. */
+    data class CopyToPeanutResult(
+        val httpCode: Int,
+        val copied: Int = 0,
+        val duplicates: Int = 0,
+        val errors: List<String> = emptyList(),
+        val errorMessage: String? = null
+    )
+
+    /**
+     * 해시 중복 체크. share=true면 공유 자리(땅땅&콩콩) 기준으로 확인하며,
+     * 이미 있는 본인 개인 사진이면 서버가 즉시 공유로 전환한다.
+     * 네트워크 오류면 null, HTTP 응답이 왔으면 DuplicateCheck(httpCode 포함) 반환.
+     */
+    fun checkDuplicate(accessToken: String, hash: String, share: Boolean = false): DuplicateCheck? {
+        return try {
+            val payload = JSONObject().put("hash", hash)
+            if (share) payload.put("share", JSONObject())
+            val req = Request.Builder().url("$baseUrl/api/media/check-duplicate")
+                .header("Authorization", "Bearer $accessToken")
+                .post(payload.toString().toRequestBody(jsonType)).build()
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return DuplicateCheck(false, false, false, null, res.code)
+                val o = JSONObject(res.body?.string() ?: "{}")
+                val existingId = if (o.isNull("existingId")) null else o.optLong("existingId")
+                DuplicateCheck(
+                    duplicate = o.optBoolean("duplicate", false),
+                    shared = o.optBoolean("shared", false),
+                    tombstone = o.optBoolean("tombstone", false),
+                    existingId = existingId,
+                    httpCode = res.code
+                )
+            }
+        } catch (e: Exception) { null }
+    }
+
     /**
      * 해시 중복 체크. 중복이면 true, 없으면 false, 확인 실패(네트워크·서버 오류)면 null.
      * 실패를 false로 돌려주면 전체 대조가 '서버에 없음'으로 오인한다.
      */
     fun isDuplicate(accessToken: String, hash: String): Boolean? {
+        val r = checkDuplicate(accessToken, hash, share = false) ?: return null
+        return if (r.httpCode in 200..299) r.duplicate else null
+    }
+
+    /** 땅콩땅콩(구앱)으로 미디어 게시(최대 100개씩 호출). */
+    fun copyToPeanut(accessToken: String, ids: List<Long>): CopyToPeanutResult {
         return try {
-            val body = JSONObject().put("hash", hash).toString().toRequestBody(jsonType)
-            val req = Request.Builder().url("$baseUrl/api/media/check-duplicate")
-                .header("Authorization", "Bearer $accessToken").post(body).build()
+            val arr = JSONArray()
+            for (id in ids) arr.put(id)
+            val body = JSONObject().put("ids", arr).toString().toRequestBody(jsonType)
+            val req = Request.Builder().url("$baseUrl/api/media/copy-to-peanut")
+                .header("Authorization", "Bearer $accessToken")
+                .post(body).build()
             client.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) null
-                else JSONObject(res.body?.string() ?: "{}").optBoolean("duplicate", false)
+                val raw = res.body?.string() ?: "{}"
+                val o = runCatching { JSONObject(raw) }.getOrNull() ?: JSONObject()
+                if (!res.isSuccessful) {
+                    return CopyToPeanutResult(
+                        httpCode = res.code,
+                        errorMessage = o.optString("error").ifEmpty { "HTTP ${res.code}" }
+                    )
+                }
+                val errArr = o.optJSONArray("errors")
+                val errors = if (errArr != null) List(errArr.length()) { errArr.optString(it) } else emptyList()
+                CopyToPeanutResult(
+                    httpCode = res.code,
+                    copied = o.optInt("copied", 0),
+                    duplicates = o.optInt("duplicates", 0),
+                    errors = errors
+                )
             }
-        } catch (e: Exception) { null }
+        } catch (e: Exception) {
+            CopyToPeanutResult(0, errorMessage = e.message ?: "네트워크 오류")
+        }
     }
 
     /**
@@ -190,8 +260,11 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
         } catch (e: Exception) { false }
     }
 
-    /** 개인공간(visibility=private)으로 업로드. HTTP 상태코드 반환(401=토큰만료). */
-    fun upload(accessToken: String, uri: Uri, displayName: String, mimeType: String): Int {
+    /** 업로드(기본값 visibility=private). HTTP 상태코드 반환(401=토큰만료). */
+    fun upload(
+        accessToken: String, uri: Uri, displayName: String, mimeType: String,
+        visibility: String = "private"
+    ): Int {
         val fileBody = object : RequestBody() {
             override fun contentType() = mimeType.toMediaTypeOrNull()
             // -1 = 청크 전송. statSize와 실제 스트림 길이가 달라도(redacted URI 등)
@@ -205,26 +278,27 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
             .addFormDataPart("file", displayName, fileBody)
             .build()
         val req = Request.Builder()
-            .url("$baseUrl/api/media/upload?visibility=private")
+            .url("$baseUrl/api/media/upload?visibility=$visibility")
             .header("Authorization", "Bearer $accessToken")
             .post(multipart).build()
         client.newCall(req).execute().use { res -> return res.code }
     }
 
     /**
-     * 개인공간으로 올린다. 1MB 넘는 파일은 조각내 여러 연결로 동시에 보내고(끊겨도 다음 회차에 빠진 조각만 이어 보냄),
+     * 미디어 업로드(기본값 visibility=private). 1MB 넘는 파일은 조각내 여러 연결로 동시에 보내고(끊겨도 다음 회차에 빠진 조각만 이어 보냄),
      * 작은 파일이나 조각 올리기가 없는 서버에는 예전처럼 한 번에 보낸다.
      * 반환: HTTP 상태코드(2xx 성공, 401 토큰 만료), STOPPED(중지 요청), 0(네트워크 오류 — 다음 회차에 다시).
      */
     fun uploadSmart(
         accessToken: String, uri: Uri, displayName: String, mimeType: String,
-        size: Long, hash: String, resume: SharedPreferences?, shouldStop: () -> Boolean
+        size: Long, hash: String, resume: SharedPreferences?, shouldStop: () -> Boolean,
+        visibility: String = "private"
     ): Int {
-        if (size <= CHUNKED_MIN) return upload(accessToken, uri, displayName, mimeType)
+        if (size <= CHUNKED_MIN) return upload(accessToken, uri, displayName, mimeType, visibility)
         return try {
-            uploadChunked(accessToken, uri, displayName, mimeType, size, hash, resume, shouldStop)
+            uploadChunked(accessToken, uri, displayName, mimeType, size, hash, resume, shouldStop, visibility)
         } catch (e: UnsupportedOperationException) {
-            upload(accessToken, uri, displayName, mimeType)
+            upload(accessToken, uri, displayName, mimeType, visibility)
         }
     }
 
@@ -243,7 +317,8 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
 
     private fun uploadChunked(
         token: String, uri: Uri, displayName: String, mimeType: String,
-        size: Long, hash: String, resume: SharedPreferences?, shouldStop: () -> Boolean
+        size: Long, hash: String, resume: SharedPreferences?, shouldStop: () -> Boolean,
+        visibility: String = "private"
     ): Int {
         val key = resumeKey(hash, size)
         fun forget() { resume?.edit()?.remove(key)?.apply() }
@@ -272,7 +347,7 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
             val init = JSONObject()
                 .put("filename", displayName).put("mimeType", mimeType).put("size", size)
                 .put("totalChunks", total).put("chunkSize", chunkSize)
-                .put("hash", hash).put("visibility", "private")
+                .put("hash", hash).put("visibility", visibility)
             val req = Request.Builder().url("$baseUrl/api/media/upload/init")
                 .header("Authorization", "Bearer $token")
                 .post(init.toString().toRequestBody(jsonType)).build()
