@@ -22,6 +22,8 @@ const Ledger = lazy(() => import('../../pages/Ledger'));
 const Housing = lazy(() => import('../../pages/Housing'));
 // 문서는 승하·하람만 쓰므로 별도 청크 — PDF 보기(pdf.js)는 그 안에서 또 따로 받는다.
 const Docs = lazy(() => import('../../pages/Docs'));
+// 나들이 이용권 지도(가든스 바이 더 베이·만다이) — 별도 청크.
+const Outings = lazy(() => import('../../pages/Outings'));
 
 interface Props {
   user: User;
@@ -62,6 +64,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/ledger', label: '가계부', description: '싱가포르 생활비 지출 (SGD)', icon: LedgerIcon, ledgerOnly: true, archived: true },
   { path: '/housing', label: '집 구하기', description: '싱가포르 월세집 후보', icon: HousingIcon, housingOnly: true, archived: true },
   { path: '/docs', label: '파일', description: '문서·백업 파일 보관함', icon: DocsIcon, docsOnly: true, archived: true },
+  { path: '/outings', label: '나들이 이용권', description: '가든스 바이 더 베이·동물원 — 표마다 갈 수 있는 곳', icon: OutingsIcon, archived: true },
   { path: '/trip', label: '여행', icon: TripIcon, hidden: !SHOW_TRIP_TAB },
   { path: '/parenting', label: '육아', description: '수유·수면·기저귀·성장 기록', icon: ParentingIcon, archived: true },
   { path: '/life', label: '생활', description: '캘린더·할 일·노트', icon: LifeIcon, archived: true },
@@ -582,6 +585,7 @@ export default function AppShell({ user, onLogout }: Props) {
               path="docs/*"
               element={canDocs ? <Suspense fallback={null}><Docs user={user} /></Suspense> : <Navigate to="/all" replace />}
             />
+            <Route path="outings/*" element={<Suspense fallback={null}><Outings /></Suspense>} />
             <Route path="parenting/*" element={<Parenting user={user} />} />
             <Route path="life/*" element={<Life user={user} />} />
             <Route
@@ -702,6 +706,16 @@ function HousingIcon({ active }: IconProps) {
       <path d="M5 9v10.5a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V9" {...fillIf(active)} />
       <circle cx="11.5" cy="14" r="2.6" />
       <path d="m13.4 15.9 2.1 2.1" />
+    </svg>
+  );
+}
+
+function OutingsIcon({ active }: IconProps) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3.5 8.5V6.5a1.5 1.5 0 0 1 1.5-1.5h14a1.5 1.5 0 0 1 1.5 1.5v2a2.5 2.5 0 0 0 0 5v2a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5v-2a2.5 2.5 0 0 0 0-5z" {...fillIf(active)} />
+      <path d="M14.5 5v3M14.5 11v2M14.5 16v3" />
+      <path d="M7.5 9.5c1.6 0 2.5 1 2.5 2.2 0 1.6-2.5 3.3-2.5 3.3S5 13.3 5 11.7c0-1.2.9-2.2 2.5-2.2z" />
     </svg>
   );
 }

@@ -1,0 +1,493 @@
+/* 나들이 이용권 지도 — 280/360/768/1920 */
+
+.oz {
+  width: 100%;
+  min-height: 100%;
+  padding-bottom: calc(var(--tab-bar-height) + env(safe-area-inset-bottom) + 40px);
+}
+
+.ozHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 20px 16px 0;
+  max-width: 1180px;
+  margin: 0 auto;
+}
+
+.ozBack {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin-left: -6px;
+  border-radius: var(--radius-full);
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+.ozBack:active { transform: scale(0.94); background: var(--color-surface-active); }
+
+.ozTitle {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.6px;
+  color: var(--color-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ozAsOf {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-tertiary);
+  background: var(--color-bg-secondary);
+  border-radius: var(--radius-full);
+  padding: 4px 9px;
+}
+
+/* ---------- 장소 고르기 ---------- */
+.ozVenues {
+  display: flex;
+  gap: 4px;
+  margin: 14px 16px 0;
+  padding: 4px;
+  background: var(--color-bg-secondary);
+  border-radius: var(--radius-full);
+  max-width: 520px;
+}
+@media (min-width: 1100px) { .ozVenues { margin-left: max(16px, calc((100% - 1180px) / 2 + 16px)); } }
+
+.ozVenue {
+  flex: 1;
+  min-height: 40px;
+  border-radius: var(--radius-full);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 8px;
+}
+.ozVenueShort { display: none; }
+.ozVenue.on {
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ---------- 몸통 ---------- */
+.ozBody {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+@media (min-width: 900px) {
+  .ozBody {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+  .ozMain { position: sticky; top: 12px; }
+}
+
+/* ---------- 이용권 카드 ---------- */
+.ozTickets {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 14px 16px 10px;
+  margin: 0 -16px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.ozTickets::-webkit-scrollbar { display: none; }
+
+.ozTicket {
+  --oz-c: #888;
+  position: relative;
+  flex: 0 0 auto;
+  width: 132px;
+  min-height: 92px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 11px 12px 10px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  border: 1.5px solid var(--color-border-light);
+  box-shadow: var(--shadow-sm);
+  text-align: left;
+  scroll-snap-align: start;
+  transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), transform var(--dur-instant);
+  -webkit-tap-highlight-color: transparent;
+}
+.ozTicket::before {
+  content: '';
+  position: absolute;
+  left: 12px;
+  top: 0;
+  width: 26px;
+  height: 4px;
+  border-radius: 0 0 4px 4px;
+  background: var(--oz-c);
+}
+.ozTicket:active { transform: scale(0.97); }
+.ozTicket.on {
+  border-color: var(--oz-c);
+  background: color-mix(in srgb, var(--oz-c) 9%, var(--color-surface));
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--oz-c) 22%, transparent);
+}
+.ozTicket.groupStart { margin-left: 10px; }
+.ozTicket.groupStart:first-child { margin-left: 0; }
+
+.ozGroup {
+  position: absolute;
+  top: -9px;
+  right: 10px;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  padding: 1px 7px;
+}
+
+.ozTicketName {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text);
+  line-height: 1.25;
+}
+.ozTicketPrice {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.4px;
+  color: var(--oz-c);
+  line-height: 1.2;
+}
+.ozTicketSub b { font-weight: 700; color: var(--color-text-tertiary); }
+.ozTicketSub {
+  font-size: 10.5px;
+  color: var(--color-text-secondary);
+  line-height: 1.3;
+}
+
+/* ---------- 지도 ---------- */
+.ozMapCard {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow);
+  padding: 8px;
+}
+
+.ozMap {
+  position: relative;
+  width: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #EFE9DE;
+  user-select: none;
+  -webkit-user-select: none;
+}
+@media (min-width: 900px) { .ozMap { max-height: calc(100dvh - 210px); margin: 0 auto; } }
+
+.ozSvg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.ozShape { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ozShape ellipse, .ozShape circle, .ozShape path {
+  transition: fill 0.38s var(--ease-out), stroke 0.38s var(--ease-out), stroke-width 0.2s;
+}
+.ozShape.oz-in { filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--oz-c) 55%, transparent)); }
+.ozShape.oz-out { opacity: 0.9; }
+.ozPop .ozShape {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ozPop 0.55s var(--ease-spring);
+}
+@keyframes ozPop {
+  0% { transform: scale(0.88); }
+  100% { transform: scale(1); }
+}
+.ozDecor { pointer-events: none; }
+.ozLand { cursor: pointer; }
+
+.ozLabel {
+  --oz-c: #888;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px 3px 6px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -0.2px;
+  white-space: pre;
+  text-align: center;
+  border: 1.5px solid;
+  box-shadow: 0 1px 4px rgba(40, 36, 30, 0.16);
+  transition: background 0.3s var(--ease-out), color 0.3s var(--ease-out), border-color 0.3s, transform 0.2s var(--ease-spring);
+  -webkit-tap-highlight-color: transparent;
+  z-index: 1;
+}
+.ozLabel > span { font-size: 11px; }
+.ozLabel.oz-in { background: var(--oz-c); color: #FFFFFF; border-color: #FFFFFF; z-index: 2; }
+.ozLabel.oz-free { background: #FFFFFF; color: #2F6B22; border-color: #8CCB78; }
+.ozLabel.oz-out { background: rgba(255, 255, 255, 0.94); color: #8E857A; border-color: #DCD5CA; font-weight: 700; }
+.ozLabel.ozSel { transform: translate(-50%, -50%) scale(1.1); box-shadow: 0 0 0 3px rgba(35, 25, 15, 0.16), 0 3px 10px rgba(40, 36, 30, 0.2); z-index: 3; }
+
+.ozPoi {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #5F564B;
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow: 0 0 3px #FFF, 0 0 2px #FFF, 0 0 1px #FFF;
+}
+.ozPoiMark { display: inline-grid; place-items: center; font-style: normal; text-shadow: none; }
+.ozMrt { background: #D7263D; color: #FFF; font-size: 8px; font-weight: 800; padding: 2px 3px; border-radius: 4px; }
+.ozP { background: #2F6FD0; color: #FFF; width: 15px; height: 15px; border-radius: 4px; font-size: 10px; font-weight: 800; }
+.ozFood { font-size: 12px; }
+.ozPoi-gate .ozPoiText { background: #6B5D4E; color: #FFF; text-shadow: none; padding: 1px 6px; border-radius: 6px; }
+.ozPoi-landmark { color: #8A8072; font-weight: 600; font-style: italic; }
+
+.ozLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 9px 6px 3px;
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  font-weight: 600;
+}
+.ozLegend span { display: inline-flex; align-items: center; gap: 5px; }
+.ozLegend i { width: 12px; height: 12px; border-radius: 4px; display: inline-block; }
+.ozLegend .lgIn { background: var(--oz-c); }
+.ozLegend .lgFree { background: #8CCB78; }
+.ozLegend .lgOut { background: #DCD6CD; border: 1.5px dashed #ADA498; }
+
+.ozHint {
+  margin: 10px 4px 0;
+  font-size: 12.5px;
+  color: var(--color-text-tertiary);
+  text-align: center;
+}
+
+/* ---------- 카드 ---------- */
+.ozCard {
+  --oz-c: var(--color-primary);
+  margin-top: 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: 14px 14px 12px;
+}
+@media (min-width: 900px) { .ozSide > .ozCard:first-child { margin-top: 14px; } }
+
+.ozCardTitle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--color-text);
+  letter-spacing: -0.3px;
+  min-width: 0;
+}
+.ozCardTitle b { color: var(--oz-c); font-weight: 800; margin-left: auto; white-space: nowrap; }
+.ozDot { width: 10px; height: 10px; border-radius: 50%; background: var(--oz-c); flex-shrink: 0; }
+
+.ozRow { margin-top: 12px; }
+.ozRowLabel {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--color-text-tertiary);
+  margin-bottom: 6px;
+}
+.ozChips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ozChip {
+  --oz-c: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  padding: 5px 11px;
+  border-radius: var(--radius-full);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: left;
+  border: 1.5px solid transparent;
+  transition: transform var(--dur-instant);
+  max-width: 100%;
+}
+.ozChip:active { transform: scale(0.97); }
+.ozChip small { font-weight: 600; opacity: 0.85; }
+.ozChip.in { background: color-mix(in srgb, var(--oz-c) 13%, #FFF); color: color-mix(in srgb, var(--oz-c) 80%, #000); border-color: color-mix(in srgb, var(--oz-c) 35%, transparent); }
+.ozChip.free { background: #EEF7E8; color: #2F6B22; border-color: #CBE6BE; }
+.ozChip.out { background: var(--color-bg); color: var(--color-text-secondary); border-color: var(--color-border-light); }
+.ozChip.cur { box-shadow: 0 0 0 2px var(--color-text); }
+
+.ozNotes {
+  margin: 12px 0 0;
+  padding: 0 0 0 16px;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  line-height: 1.55;
+}
+.ozNotes li + li { margin-top: 3px; }
+
+/* ---------- 구역 자세히 ---------- */
+.ozDetail { animation: ozRise 0.32s var(--ease-out); scroll-margin: 12px; }
+@keyframes ozRise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.ozDetailHead { display: flex; align-items: center; gap: 8px; }
+.ozDetailHead .ozCardTitle { flex: 1 1 auto; }
+.ozBadge {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 11.5px;
+  font-weight: 800;
+  border-radius: var(--radius-full);
+  padding: 4px 9px;
+  white-space: nowrap;
+}
+.ozBadge.in { background: var(--oz-c); color: #FFF; }
+.ozBadge.free { background: #EEF7E8; color: #2F6B22; }
+.ozBadge.out { background: var(--color-bg-secondary); color: var(--color-text-secondary); }
+.ozClose {
+  width: 36px;
+  height: 36px;
+  margin: -6px -6px -6px 0;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  color: var(--color-text-tertiary);
+}
+.ozClose:active { background: var(--color-surface-active); }
+.ozDesc { margin-top: 8px; font-size: 13.5px; color: var(--color-text); line-height: 1.55; }
+.ozByTicket { margin-top: 12px; }
+
+/* ---------- 비교표 ---------- */
+.ozTableWrap {
+  margin: 10px -14px -12px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-top: 1px solid var(--color-border-light);
+}
+.ozTable {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+  min-width: 100%;
+}
+.ozTable th, .ozTable td {
+  border-bottom: 1px solid var(--color-border-light);
+  padding: 0;
+  text-align: center;
+  vertical-align: middle;
+}
+.ozTable tbody tr:last-child th, .ozTable tbody tr:last-child td { border-bottom: none; }
+.ozTable .ozTh0 {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--color-surface);
+  text-align: left;
+  box-shadow: 1px 0 0 var(--color-border-light);
+  min-width: 118px;
+  max-width: 150px;
+}
+.ozTable thead .ozTh0 { font-size: 11px; color: var(--color-text-tertiary); font-weight: 700; padding: 0 12px; }
+.ozTable tbody .ozTh0 button {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 8px 6px 14px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text);
+  line-height: 1.3;
+}
+.ozTable thead th button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 100%;
+  min-width: 50px;
+  min-height: 46px;
+  padding: 4px 4px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--oz-c);
+  white-space: nowrap;
+}
+.ozTable thead th button small { font-size: 10px; font-weight: 600; color: var(--color-text-tertiary); }
+.ozTable th.cur, .ozTable td.cur { background: color-mix(in srgb, var(--oz-c) 9%, var(--color-surface)); }
+.ozYes {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--oz-c);
+  color: #FFF;
+  font-size: 12px;
+  font-weight: 900;
+}
+.ozFree { font-size: 10.5px; font-weight: 700; color: #3F8A2F; }
+.ozNo { color: #C8C0B4; font-weight: 700; }
+
+/* ---------- 안내 ---------- */
+.ozFacts ul { margin: 0; padding-left: 16px; font-size: 12.5px; color: var(--color-text-secondary); line-height: 1.6; }
+.ozSources { margin-top: 10px; font-size: 12px; color: var(--color-text-tertiary); line-height: 1.6; }
+.ozSources a { color: var(--color-info); font-weight: 600; text-decoration: none; }
+.ozSmall { margin-top: 6px; font-size: 11px; color: var(--color-text-tertiary); }
+
+/* ---------- 좁은 화면 ---------- */
+@media (max-width: 340px) {
+  .ozHeader { padding: 16px 12px 0; }
+  .ozTitle { font-size: 19px; }
+  .ozVenues { margin: 12px 12px 0; }
+  .ozVenue { font-size: 13px; padding: 0 4px; }
+  .ozVenueLong { display: none; }
+  .ozVenueShort { display: inline; }
+  .ozBody { padding: 0 12px; }
+  .ozTickets { padding: 14px 12px 10px; margin: 0 -12px; }
+  .ozTicket { width: 118px; }
+  .ozMapCard { padding: 5px; }
+  .ozMinor { display: none !important; }
+  .ozLabel { font-size: 9.5px; padding: 2px 6px 2px 4px; gap: 2px; }
+  .ozLabel > span { font-size: 9.5px; }
+  .ozPoi { font-size: 9px; }
+}

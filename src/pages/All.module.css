@@ -140,6 +140,11 @@
   color: #5C408C;
 }
 
+.toneOutings {
+  background: rgba(62, 142, 90, 0.12);
+  color: #2E7A48;
+}
+
 .toneParenting {
   background: var(--color-primary-bg);
   color: var(--color-primary);
