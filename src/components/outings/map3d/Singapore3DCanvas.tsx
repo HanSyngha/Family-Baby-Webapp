@@ -706,12 +706,14 @@ export default function Singapore3DCanvas({
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
     const activePts = new Map<number, { x: number; y: number }>();
-    let dragStart: { x: number; y: number; az0: number; pol0: number; moved: boolean } | null = null;
-    let pinchStart: { d0: number; z0: number } | null = null;
+    let dragStart: { x: number; y: number; az0: number; pol0: number; moved: boolean; onLabel: boolean } | null = null;
+    let pinchStart: { d0: number; z0: number; a0: number; az0: number } | null = null;
 
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as HTMLElement;
-      if (target.closest('.sg3dCtrl') || target.closest('.sg3dLabel')) return;
+      // 이름표 위에서 시작한 손가락도 돌리기·확대에 쓴다(폰은 이름표가 화면을 많이 차지한다). 누르기는 이름표가 처리.
+      if (target.closest('.sg3dCtrl')) return;
+      const onLabel = !!target.closest('.sg3dLabel');
       activePts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       const eng = engineRef.current;
       if (!eng) return;
@@ -723,12 +725,15 @@ export default function Singapore3DCanvas({
           az0: eng.curCam.azimuth,
           pol0: eng.curCam.polar,
           moved: false,
+          onLabel,
         };
       } else if (activePts.size === 2) {
         const [a, b] = [...activePts.values()];
         pinchStart = {
           d0: Math.hypot(a.x - b.x, a.y - b.y) || 1,
           z0: eng.zoomFactor,
+          a0: Math.atan2(b.y - a.y, b.x - a.x),
+          az0: eng.curCam.azimuth,
         };
         dragStart = null;
       }
@@ -747,6 +752,14 @@ export default function Singapore3DCanvas({
         eng.zoomFactor = nextZ;
         eng.curCam.distance = eng.baseDist * nextZ;
         eng.goalCam.distance = eng.curCam.distance;
+        // 두 손가락을 비틀면 회전(2026-12-21 승하: "두손가락 터치로 회전이 안되네")
+        let da = Math.atan2(b.y - a.y, b.x - a.x) - pinchStart.a0;
+        while (da > Math.PI) da -= 2 * Math.PI;
+        while (da < -Math.PI) da += 2 * Math.PI;
+        const baseAz = eng.built.defaultCam.azimuth;
+        const nextAz = Math.max(baseAz - 1.15, Math.min(baseAz + 1.15, pinchStart.az0 + da));
+        eng.curCam.azimuth = nextAz;
+        eng.goalCam.azimuth = nextAz;
         eng.animT = 1;
         eng.needsLabelUpdate = true;
         setIsZoomed(true);
@@ -780,7 +793,7 @@ export default function Singapore3DCanvas({
       activePts.delete(e.pointerId);
 
       // Tap -> Raycast pick place or zone!
-      if (dragStart && !dragStart.moved && activePts.size === 0) {
+      if (dragStart && !dragStart.moved && !dragStart.onLabel && activePts.size === 0) {
         const eng = engineRef.current;
         if (eng && eng.built) {
           const rect = el.getBoundingClientRect();
@@ -860,6 +873,7 @@ export default function Singapore3DCanvas({
   return (
     <div
       ref={mountRef}
+      data-no-tab-swipe
       className={`sg3dViewport${venue ? ' isPlace' : ' isOverview'}`}
       style={{ '--oz-c': activeColor } as CSSProperties}
       data-label-v={labelVersion}

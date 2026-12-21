@@ -249,7 +249,7 @@ export default function Outings() {
             </div>
           )}
 
-          <div className="ozMapCard">
+          <div className="ozMapCard" data-no-tab-swipe>
             <Suspense
               fallback={
                 <div className={`sg3dViewport sg3dSkeleton${place ? ' isPlace' : ' isOverview'}`}>
@@ -511,7 +511,7 @@ function VenueBodyFallback({
           })}
         </div>
 
-        <div className="ozMapCard">
+        <div className="ozMapCard" data-no-tab-swipe>
           <OutingMap venue={venue} ticket={ticket} selectedId={selId} onSelect={onPickZone} />
           <div className="ozLegend" style={{ '--oz-c': ticket.color } as CSSProperties}>
             <span><i className="lgIn" />{ticket.id === 'free' ? '무료' : `${ticket.name} 입장 가능`}</span>
