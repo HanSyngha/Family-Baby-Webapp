@@ -5,6 +5,8 @@ export interface RealMap {
   viewBox: [number, number, number, number];
   /** 시계 방향 회전 각도(도) — 북쪽 표시를 이만큼 돌린다 */
   rot: number;
+  /** 지도 원점 [위도, 경도] — 3D 지도가 섬 위 제자리에 놓을 때 씀 */
+  origin?: [number, number];
   /** 바다가 바탕(섬 지도) — layers.land가 땅 */
   sea?: boolean;
   layers: Partial<Record<'land' | 'water' | 'grass' | 'wood' | 'building' | 'bridge' | 'pier' | 'parking', string>>;

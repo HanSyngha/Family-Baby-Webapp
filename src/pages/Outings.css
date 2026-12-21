@@ -19,9 +19,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  margin-left: -6px;
+  width: 40px;
+  height: 40px;
+  margin-left: -8px;
   border-radius: var(--radius-full);
   color: var(--color-text-secondary);
   flex-shrink: 0;
@@ -474,8 +474,8 @@
 .ozBadge.free { background: #EEF7E8; color: #2F6B22; }
 .ozBadge.out { background: var(--color-bg-secondary); color: var(--color-text-secondary); }
 .ozClose {
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   margin: -6px -6px -6px 0;
   border-radius: 50%;
   display: inline-grid;
@@ -655,3 +655,246 @@
 .sgText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .sgText b { font-size: 15px; color: var(--color-text); }
 .sgText small { font-size: 12px; color: var(--color-text-secondary); }
+
+/* ---------- 3D 싱가폴 지도 뷰포트 ---------- */
+.sg3dViewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3.4;
+  min-height: 290px;
+  max-height: 54dvh;
+  border-radius: 14px;
+  overflow: hidden;
+  background: linear-gradient(180deg, #CFEAFD 0%, #E4F4FC 100%);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+.sg3dViewport.isOverview {
+  aspect-ratio: 16 / 11;
+  min-height: 280px;
+  max-height: 58dvh;
+}
+@media (min-width: 768px) {
+  .sg3dViewport {
+    min-height: 380px;
+    max-height: 56dvh;
+  }
+  .sg3dViewport.isOverview {
+    aspect-ratio: 16 / 10;
+    min-height: 420px;
+    max-height: 62dvh;
+  }
+}
+@media (min-width: 900px) {
+  .sg3dViewport.isPlace {
+    aspect-ratio: 4 / 3.1;
+    min-height: 340px;
+    max-height: calc(100dvh - 270px);
+  }
+}
+@media (max-width: 340px) {
+  .sg3dViewport,
+  .sg3dViewport.isOverview {
+    aspect-ratio: 4 / 3.7;
+    min-height: 250px;
+    max-height: 48dvh;
+  }
+}
+
+.sg3dCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
+.sg3dSkeleton {
+  display: grid;
+  place-items: center;
+  color: #4F6B7E;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.sg3dLeaders {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+.sg3dLeader line {
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  opacity: 0;
+  filter: drop-shadow(0 1px 2px rgba(20, 32, 46, 0.35));
+}
+.sg3dLeader circle {
+  stroke: #FFFFFF;
+  stroke-width: 1.2;
+  opacity: 0;
+}
+.sg3dLeader.isPlacePin line { stroke: rgba(255, 255, 255, 0.92); }
+.sg3dLeader.isPlacePin circle { fill: #E0457B; }
+.sg3dLeader.oz-in line { stroke: var(--oz-c, #2F6FD0); stroke-width: 1.8; }
+.sg3dLeader.oz-in circle { fill: var(--oz-c, #2F6FD0); }
+.sg3dLeader.oz-free line { stroke: rgba(71, 189, 94, 0.85); }
+.sg3dLeader.oz-free circle { fill: #47BD5E; }
+.sg3dLeader.oz-out line { stroke: rgba(160, 156, 150, 0.52); stroke-dasharray: 2.5 2.5; }
+.sg3dLeader.oz-out circle { fill: #A4A099; }
+
+.sg3dLabels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 3;
+}
+
+.sg3dLabel {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  min-height: 22px;
+  padding: 2px 7px 2px 5px;
+  border-radius: var(--radius-full);
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.25px;
+  white-space: nowrap;
+  border: 1.2px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 2px 7px rgba(20, 34, 50, 0.22);
+  will-change: transform;
+  opacity: 0;
+  cursor: pointer;
+  transition: background-color 0.26s ease, color 0.26s ease, border-color 0.26s ease, box-shadow 0.22s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+/* Invisible hit-area expansion so touch target is always >=40px without crowding 3D landmarks */
+.sg3dLabel::after {
+  content: '';
+  position: absolute;
+  inset: -10px -7px;
+}
+.sg3dEmoji { font-size: 10.5px; line-height: 1; }
+
+.sg3dPlaceLabel {
+  min-height: 24px;
+  padding: 2.5px 8px 2.5px 6px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #1A2430;
+  border-color: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 2px 10px rgba(22, 38, 56, 0.26);
+}
+.sg3dPlaceLabel:active { filter: brightness(0.95); }
+
+.sg3dZoneLabel.oz-in {
+  background: var(--oz-c, #2F6FD0);
+  color: #FFFFFF;
+  border-color: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--oz-c, #2F6FD0) 58%, rgba(0, 0, 0, 0.28));
+  z-index: 3;
+}
+.sg3dZoneLabel.oz-free {
+  background: rgba(255, 255, 255, 0.94);
+  color: #1E6126;
+  border-color: #54BC5C;
+  z-index: 2;
+}
+.sg3dZoneLabel.oz-out {
+  background: rgba(244, 242, 238, 0.72);
+  color: #7A756D;
+  border-color: rgba(198, 194, 186, 0.8);
+  font-weight: 700;
+  box-shadow: 0 1px 4px rgba(20, 30, 42, 0.14);
+  z-index: 1;
+}
+.sg3dZoneLabel.isSel {
+  box-shadow: 0 0 0 2.5px rgba(255, 209, 92, 0.98), 0 4px 14px rgba(20, 30, 42, 0.34);
+  z-index: 4;
+}
+
+@media (max-width: 500px) {
+  .sg3dLabel {
+    min-height: 19px;
+    padding: 1.5px 5.5px 1.5px 4.5px;
+    font-size: 9px;
+    gap: 2px;
+  }
+  .sg3dZoneLabel.oz-out {
+    min-height: 17px;
+    padding: 1px 4.5px 1px 3.5px;
+    font-size: 8.2px;
+  }
+  .sg3dPlaceLabel {
+    min-height: 21px;
+    padding: 2px 6.5px 2px 5px;
+    font-size: 9.8px;
+  }
+  .sg3dEmoji { font-size: 9px; }
+}
+@media (max-width: 340px) {
+  .sg3dLabel {
+    min-height: 17px;
+    padding: 1px 4.5px 1px 3.5px;
+    font-size: 8px;
+    gap: 1.5px;
+  }
+  .sg3dPlaceLabel {
+    min-height: 19px;
+    font-size: 8.8px;
+  }
+  .sg3dEmoji { font-size: 8.2px; }
+}
+
+.sg3dCtrl {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 5;
+}
+.sg3dCtrl button {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 2px 8px rgba(26, 40, 56, 0.2);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--color-text);
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+.sg3dCtrl button:active { transform: scale(0.94); }
+.sg3dCtrl .sg3dReset { font-size: 11px; font-weight: 800; }
+
+.sg3dHint {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  font-size: 11px;
+  font-weight: 700;
+  color: #FFFFFF;
+  background: rgba(25, 38, 52, 0.68);
+  padding: 4px 11px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 4;
+}
+@media (max-width: 340px) {
+  .sg3dHint { font-size: 9.5px; padding: 3px 8px; }
+}

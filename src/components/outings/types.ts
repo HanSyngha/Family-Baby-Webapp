@@ -76,6 +76,8 @@ export interface Venue {
   /** 아주 좁은 화면(≤340px)용 */
   tabShort: string;
   viewBox: [number, number, number, number];
+  /** 3D 지도용 실제 지도 자료(OpenStreetMap) — 없으면(주얼) 3D는 건물 모형만 */
+  real?: import('./RealBase').RealMap;
   /** 지도 바탕(물·땅·길) — 눌러도 반응 없음 */
   base: ReactNode;
   /** 바탕 땅을 눌렀을 때 보여 줄 구역 id(야외 정원처럼 넓은 무료 구역) */

@@ -12,6 +12,7 @@ export const botanic: Venue = {
   tabLabel: "보타닉 가든",
   tabShort: "보타닉",
   viewBox: M.viewBox,
+  real: M,
   base: <RealBase map={M} k={1.3} />,
   minorLabels: M.labels,
   rot: M.rot,

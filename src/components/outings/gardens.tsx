@@ -13,6 +13,7 @@ export const gardens: Venue = {
   tabLabel: '가든스 바이 더 베이',
   tabShort: '가든스',
   viewBox: M.viewBox,
+  real: M,
   base: <RealBase map={M} />,
   baseZoneId: 'outdoor',
   decor: <Towers towers={M.towers} />,

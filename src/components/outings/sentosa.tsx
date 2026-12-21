@@ -12,6 +12,7 @@ export const sentosa: Venue = {
   tabLabel: "센토사 섬",
   tabShort: "센토사",
   viewBox: M.viewBox,
+  real: M,
   base: <RealBase map={M} k={1.6} />,
   minorLabels: M.labels,
   rot: M.rot,

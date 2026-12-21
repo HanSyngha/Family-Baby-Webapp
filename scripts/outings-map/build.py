@@ -250,7 +250,7 @@ def build(v, bbox_names, margin, tol, zone_names, label_names, extra=None, rot=0
             labels.append({'t': label, 'x': round(x), 'y': round(y) + 60})
             poi_out[-1]['label'] = ''
     land = land_from_coast(coast, clip) if (coast and use_coast) else None
-    out = {'pois': poi_out, 'rot': rot, 'viewBox': [round(x0), round(y0), round(x1 - x0), round(y1 - y0)], 'layers': {}, 'lines': {}, 'zones': {}, 'zoneCenters': {}, 'labels': labels, 'towers': towers}
+    out = {'pois': poi_out, 'rot': rot, 'origin': [round(P.lat0, 6), round(P.lon0, 6)], 'viewBox': [round(x0), round(y0), round(x1 - x0), round(y1 - y0)], 'layers': {}, 'lines': {}, 'zones': {}, 'zoneCenters': {}, 'labels': labels, 'towers': towers}
     if land is not None and not land.is_empty:
         out['sea'] = True
         out['layers']['land'] = poly_d(land.simplify(tol, preserve_topology=True))

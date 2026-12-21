@@ -15,6 +15,7 @@ export const mandai: Venue = {
   tabLabel: '동물원·새공원',
   tabShort: '동물원·새',
   viewBox: M.viewBox,
+  real: M,
   base: <RealBase map={M} k={1.8} />,
   minorLabels: M.labels,
   rot: M.rot,
