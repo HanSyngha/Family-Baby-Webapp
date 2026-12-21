@@ -215,7 +215,7 @@ export default function Outings() {
                 <span key={s.url}>{i > 0 && ' · '}<a href={s.url} target="_blank" rel="noreferrer">{s.label}</a></span>
               ))}
             </p>
-            <p className="ozSmall">지도는 공식 지도를 보고 다시 그린 것이라 위치·크기는 대략이에요. 가격·운영은 바뀔 수 있어요.</p>
+            <p className="ozSmall">지도 자료 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> 기여자. 가격·운영은 바뀔 수 있어요.</p>
           </section>
         </div>
       </div>

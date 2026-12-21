@@ -31,6 +31,8 @@ export interface Zone {
   until?: string;
   /** 지도에 도형·이름표 없이 목록에만(공원 바탕 전체 같은 곳 — 바탕을 누르면 열린다) */
   offMap?: boolean;
+  /** 저녁 행사 구역 — 이 표가 아니면 빗금 대신 점선 테두리만(낮에는 그냥 다닐 수 있어서) */
+  evening?: boolean;
   /** 지도에서 다른 구역보다 먼저(아래에) 그린다 — 넓게 겹치는 행사 구역 */
   under?: boolean;
 }
@@ -62,7 +64,7 @@ export interface Ticket {
 export interface Poi {
   x: number;
   y: number;
-  kind: 'mrt' | 'parking' | 'gate' | 'food' | 'landmark';
+  kind: 'mrt' | 'parking' | 'gate' | 'food' | 'landmark' | 'bus';
   label: string;
   minorLabel?: boolean;
 }
@@ -82,6 +84,14 @@ export interface Venue {
   /** 구역 위에 얹는 장식(슈퍼트리·돔 무늬 등) — 누르기는 아래 구역이 받는다 */
   decor?: ReactNode;
   pois: Poi[];
+  /** 확대했을 때만 보이는 작은 이름(정원·전시관) */
+  minorLabels?: { t: string; x: number; y: number }[];
+  /** 지도 회전(도, 시계 방향) — 북쪽 표시용 */
+  rot?: number;
+  /** 지도 1단위가 몇 m인지 대략 — 테두리·빗금 굵기 맞춤(넓은 지도일수록 큼) */
+  unit?: number;
+  /** 지도 자료 출처 한 줄 */
+  credit?: string;
   tickets: Ticket[];
   defaultTicketId: string;
   /** 자세히 아래 공통 안내 */

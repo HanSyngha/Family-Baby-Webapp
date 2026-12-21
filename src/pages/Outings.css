@@ -199,11 +199,23 @@
   width: 100%;
   border-radius: 14px;
   overflow: hidden;
-  background: #EFE9DE;
+  background: #ECE6DA;
   user-select: none;
   -webkit-user-select: none;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
 }
-@media (min-width: 900px) { .ozMap { max-height: calc(100dvh - 210px); margin: 0 auto; } }
+.ozMap.zoomed { touch-action: none; cursor: grab; }
+/* PC: 지도가 화면 높이를 넘지 않게 — 높이 대신 폭을 줄여 비율을 지킨다 */
+@media (min-width: 900px) { .ozMap { width: min(100%, calc((100dvh - 240px) * var(--oz-ar))); margin: 0 auto; } }
+
+.ozCanvas {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.ozCanvas.anim { transition: transform 0.32s var(--ease-out); }
 
 .ozSvg {
   position: absolute;
@@ -213,20 +225,97 @@
   display: block;
 }
 
+.ozCtrl {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 5;
+}
+.ozCtrl button {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 1px 4px rgba(40, 36, 30, 0.2);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--color-text);
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+.ozCtrl button:disabled { opacity: 0.4; }
+.ozCtrl button:active:not(:disabled) { transform: scale(0.94); }
+.ozCtrl .ozReset { font-size: 11px; font-weight: 800; }
+
+.ozCompass {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 1px 4px rgba(40, 36, 30, 0.2);
+  display: grid;
+  place-items: center;
+  z-index: 5;
+  pointer-events: none;
+}
+.ozCompass b { position: absolute; top: -1px; font-size: 8px; font-weight: 900; color: #D7263D; }
+.ozCompass svg { margin-top: 3px; }
+
+.ozZoomHint {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #FFF;
+  background: rgba(35, 25, 15, 0.55);
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
+}
+.ozCredit {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  font-size: 8.5px;
+  color: rgba(60, 50, 40, 0.7);
+  background: rgba(255, 255, 255, 0.6);
+  padding: 0 4px;
+  border-radius: 4px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.ozMini {
+  position: absolute;
+  transform: translate(var(--ax, -50%), -50%) scale(var(--inv, 1));
+  font-size: 10px;
+  font-weight: 600;
+  color: #4F5A63;
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow: 0 0 3px #FFF, 0 0 2px #FFF, 0 0 2px #FFF;
+}
+
 .ozShape { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .ozShape ellipse, .ozShape circle, .ozShape path {
   transition: fill 0.38s var(--ease-out), stroke 0.38s var(--ease-out), stroke-width 0.2s;
 }
-.ozShape.oz-in { filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--oz-c) 55%, transparent)); }
-.ozShape.oz-out { opacity: 0.9; }
-.ozPop .ozShape {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: ozPop 0.55s var(--ease-spring);
-}
+.ozShape.oz-out { opacity: 0.95; }
+.ozPop .ozFill { animation: ozPop 0.6s var(--ease-out); }
 @keyframes ozPop {
-  0% { transform: scale(0.88); }
-  100% { transform: scale(1); }
+  0% { fill-opacity: 0; }
+  40% { fill-opacity: 0.7; }
 }
 .ozDecor { pointer-events: none; }
 .ozLand { cursor: pointer; }
@@ -234,7 +323,7 @@
 .ozLabel {
   --oz-c: #888;
   position: absolute;
-  transform: translate(-50%, -50%);
+  transform: translate(var(--ax, -50%), -50%) scale(var(--inv, 1));
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -256,11 +345,11 @@
 .ozLabel.oz-in { background: var(--oz-c); color: #FFFFFF; border-color: #FFFFFF; z-index: 2; }
 .ozLabel.oz-free { background: #FFFFFF; color: #2F6B22; border-color: #8CCB78; }
 .ozLabel.oz-out { background: rgba(255, 255, 255, 0.94); color: #8E857A; border-color: #DCD5CA; font-weight: 700; }
-.ozLabel.ozSel { transform: translate(-50%, -50%) scale(1.1); box-shadow: 0 0 0 3px rgba(35, 25, 15, 0.16), 0 3px 10px rgba(40, 36, 30, 0.2); z-index: 3; }
+.ozLabel.ozSel { transform: translate(var(--ax, -50%), -50%) scale(calc(var(--inv, 1) * 1.1)); box-shadow: 0 0 0 3px rgba(35, 25, 15, 0.16), 0 3px 10px rgba(40, 36, 30, 0.2); z-index: 3; }
 
 .ozPoi {
   position: absolute;
-  transform: translate(-50%, -50%);
+  transform: translate(var(--ax, -50%), -50%) scale(var(--inv, 1));
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -275,6 +364,7 @@
 .ozMrt { background: #D7263D; color: #FFF; font-size: 8px; font-weight: 800; padding: 2px 3px; border-radius: 4px; }
 .ozP { background: #2F6FD0; color: #FFF; width: 15px; height: 15px; border-radius: 4px; font-size: 10px; font-weight: 800; }
 .ozFood { font-size: 12px; }
+.ozBus { font-size: 11px; }
 .ozPoi-gate .ozPoiText { background: #6B5D4E; color: #FFF; text-shadow: none; padding: 1px 6px; border-radius: 6px; }
 .ozPoi-landmark { color: #8A8072; font-weight: 600; font-style: italic; }
 
@@ -487,6 +577,7 @@
   .ozTicket { width: 118px; }
   .ozMapCard { padding: 5px; }
   .ozMinor { display: none !important; }
+  .ozPoi-mrt .ozPoiText { display: none; }
   .ozLabel { font-size: 9.5px; padding: 2px 6px 2px 4px; gap: 2px; }
   .ozLabel > span { font-size: 9.5px; }
   .ozPoi { font-size: 9px; }

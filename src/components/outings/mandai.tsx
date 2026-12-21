@@ -1,124 +1,82 @@
+import RealBase, { zoneAt, zoneShape } from './RealBase';
+import { MANDAI_MAP } from './mandaiMap';
 import type { Venue } from './types';
 
-// 만다이 야생동물 보호구역(동물원·새공원·나이트 사파리·리버 원더스·레인포레스트). 공식 안내도(축척 없음)의 배치를 보고 새로 그림.
+// 만다이 야생동물 보호구역(동물원·새공원·나이트 사파리·리버 원더스·레인포레스트). 지도는 OpenStreetMap 실제 자료(mandaiMap.ts, 45° 돌림).
 // 가격은 거주자(EP는 WildPass로 거주자 요금, 온라인 구매) 어른 1명, 평일 기준 — 2026-12-21 공식 사이트에서 확인.
 
-const WATER = '#A9D9EE';
-const WATER_EDGE = '#8CC8E2';
-const LAND = '#D3E8BF';
-
-/** 타원 대신 손으로 그린 듯한 둥근 덩어리(매번 같은 모양) */
-function blob(cx: number, cy: number, rx: number, ry: number, seed: number): string {
-  const n = 9;
-  const pts = Array.from({ length: n }, (_, k) => {
-    const a = (k / n) * Math.PI * 2;
-    const r = 1 + 0.06 * Math.sin(seed * 2.3 + k * 1.9) + 0.03 * Math.cos(seed + k * 3.1);
-    return [cx + Math.cos(a) * rx * r, cy + Math.sin(a) * ry * r];
-  });
-  const f = (v: number) => v.toFixed(1);
-  let d = `M${f(pts[0][0])},${f(pts[0][1])}`;
-  for (let i = 0; i < n; i++) {
-    const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
-    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
-    const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
-    d += ` C${f(c1[0])},${f(c1[1])} ${f(c2[0])},${f(c2[1])} ${f(p2[0])},${f(p2[1])}`;
-  }
-  return d + ' Z';
-}
+const M = MANDAI_MAP;
 
 const ALL_PARKS = ['zoo', 'birdParadise', 'nightSafari', 'riverWonders', 'rwaWest', 'rwaEast'];
-
-const base = (
-  <>
-    <rect x="0" y="0" width="600" height="720" fill={LAND} className="ozLand" />
-    {/* 어퍼 셀레타 저수지 */}
-    <path
-      d="M330,0 L600,0 L600,610 C592,566 594,510 596,452 C598,382 562,332 502,316 C452,303 402,322 370,302 C340,284 330,242 334,200 C338,150 320,60 330,0 Z"
-      fill={WATER} stroke={WATER_EDGE} strokeWidth="2"
-    />
-    {/* 리조트 섬 */}
-    <ellipse cx="470" cy="150" rx="70" ry="36" fill="#C9E2B1" stroke="#B2D497" strokeWidth="2" />
-    {/* 만다이 레이크 로드 */}
-    <path d="M0,150 C80,156 160,186 212,214 C252,236 272,300 280,356 C285,392 292,412 300,426" fill="none" stroke="#D9D0C0" strokeWidth="16" strokeLinecap="round" />
-    <path d="M0,150 C80,156 160,186 212,214 C252,236 272,300 280,356 C285,392 292,412 300,426" fill="none" stroke="#FFFFFF" strokeWidth="11" strokeLinecap="round" />
-    {/* 숲 */}
-    <g fill="#B9DA9F">
-      <circle cx="40" cy="40" r="18" /><circle cx="66" cy="26" r="12" /><circle cx="30" cy="690" r="20" />
-      <circle cx="62" cy="706" r="13" /><circle cx="300" cy="60" r="14" /><circle cx="40" cy="420" r="12" />
-      <circle cx="580" cy="700" r="16" /><circle cx="356" cy="704" r="12" /><circle cx="250" cy="250" r="9" />
-    </g>
-  </>
-);
 
 export const mandai: Venue = {
   id: 'mandai',
   name: '만다이 (동물원·새공원)',
   tabLabel: '동물원·새공원',
   tabShort: '동물원·새',
-  viewBox: [0, 0, 600, 720],
-  base,
+  viewBox: M.viewBox,
+  base: <RealBase map={M} k={1.8} />,
+  minorLabels: M.labels,
+  rot: M.rot,
+  unit: 2,
+  credit: '© OpenStreetMap',
   zones: [
     {
       id: 'zoo', name: '싱가포르 동물원', short: '동물원', emoji: '🦁',
-      shape: { kind: 'path', d: blob(458, 452, 112, 76, 2) },
-      label: { x: 458, y: 452 },
+      shape: zoneShape(M, 'zoo'),
+      label: zoneAt(M, 'zoo'),
       desc: '동물원. 트램·쇼·키즈월드 물놀이(Splish Splash)는 입장권에 포함.',
       notes: ['따로 내는 것: 먹이 주기 S$10, 회전목마 S$4'],
     },
     {
       id: 'birdParadise', name: '버드 파라다이스(새공원)', short: '새공원', emoji: '🦜',
-      shape: { kind: 'path', d: blob(150, 330, 104, 66, 3) },
-      label: { x: 150, y: 330 },
+      shape: zoneShape(M, 'birdParadise'),
+      label: zoneAt(M, 'birdParadise'),
       desc: '새공원. 공원 안 셔틀과 물놀이(Egg Splash)는 입장권에 포함.',
       notes: ['따로 내는 것: 먹이 주기 S$10', '12/25–27, 1/1–3은 대중교통·셔틀로 오라고 안내'],
     },
     {
       id: 'nightSafari', name: '나이트 사파리', short: '나이트 사파리', emoji: '🦉',
-      shape: { kind: 'path', d: blob(252, 632, 104, 58, 4) },
-      label: { x: 252, y: 632 },
+      shape: zoneShape(M, 'nightSafari'),
+      label: zoneAt(M, 'nightSafari'),
       desc: '밤에 여는 사파리. 트램은 무료.',
       notes: ['연간권은 만다이 앱에서 시간 예약 필요', '스타터 연간권엔 없음'],
     },
     {
       id: 'riverWonders', name: '리버 원더스', short: '리버 원더스', emoji: '🐼',
-      shape: { kind: 'path', d: blob(470, 642, 92, 54, 5) },
-      label: { x: 470, y: 642 },
+      shape: zoneShape(M, 'riverWonders'),
+      label: zoneAt(M, 'riverWonders'),
       desc: '강 동물·판다. 쇼는 좌석 예약.',
       notes: ['아마존 리버 퀘스트 보트 S$5(키 106cm 이상 — 프리미엄 플러스는 무료)'],
     },
     {
       id: 'rwaWest', name: '레인포레스트 와일드 어드벤처 (서쪽)', short: '레인포레스트 서', emoji: '🌿',
-      shape: { kind: 'path', d: blob(150, 84, 110, 58, 6) },
-      label: { x: 150, y: 84 },
+      shape: zoneShape(M, 'rwaWest'),
+      label: zoneAt(M, 'rwaWest'),
       desc: '열대우림 체험 공원 서쪽 구역. 오카피 익스프레스 열차 무료.',
       notes: ['1일권은 두 구역 같이(어른 45), 한 구역만은 35'],
     },
     {
       id: 'rwaEast', name: '레인포레스트 와일드 어드벤처 (동쪽)', short: '레인포레스트 동', emoji: '🌿',
-      shape: { kind: 'path', d: blob(130, 500, 96, 54, 7) },
-      label: { x: 128, y: 498 },
+      shape: zoneShape(M, 'rwaEast'),
+      label: zoneAt(M, 'rwaEast'),
       desc: '열대우림 체험 공원 동쪽 구역(새로 넓힘).',
     },
     {
-      id: 'indoor', name: '실내 체험 (엑스플로리아·큐리오시티 코브)', short: '실내 체험', emoji: '🧪',
-      shape: { kind: 'circle', cx: 322, cy: 530, r: 30 },
-      label: { x: 324, y: 530 },
+      id: 'indoor', name: '실내 체험 (엑스플로리아·큐리오시티 코브)', short: '엑스플로리아', emoji: '🧪',
+      shape: zoneShape(M, 'indoor'),
+      label: zoneAt(M, 'indoor', 100, 110),
       desc: '실내 체험관 두 곳. 엑스플로리아(어른 34), 큐리오시티 코브(3–12세 아이와 함께, 어른+아이 43, 2시간).',
       notes: ['큐리오시티 코브는 돈 내는 3–12세 아이가 있어야 들어감 — 설이만 데리고는 엑스플로리아 쪽이 안전', '연간권도 앱에서 시간 예약'],
     },
     {
       id: 'boardwalk', name: '만다이 보드워크', short: '보드워크', emoji: '🚶', free: true, minorLabel: true,
-      shape: { kind: 'stroke', d: 'M352,300 C410,320 460,300 512,318 C566,336 594,390 590,466 C588,530 592,570 598,606', width: 6 },
-      label: { x: 498, y: 294 },
+      shape: zoneShape(M, 'boardwalk', 9),
+      label: { x: 650, y: 300 },
       desc: '저수지 옆 산책로. 표 없이 누구나.',
     },
   ],
-  pois: [
-    { x: 96, y: 214, kind: 'parking', label: '만다이 웨스트' },
-    { x: 296, y: 402, kind: 'parking', label: '만다이 이스트' },
-    { x: 470, y: 150, kind: 'landmark', label: '레인포레스트 리조트', minorLabel: true },
-    { x: 470, y: 250, kind: 'landmark', label: '어퍼 셀레타 저수지', minorLabel: true },
-  ],
+  pois: M.pois,
   tickets: [
     {
       id: 'zooDay', name: '동물원', short: '동물원', sub: '평일 · 주말·방학 44', group: '1일권',
