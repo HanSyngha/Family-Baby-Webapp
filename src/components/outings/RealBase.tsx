@@ -5,7 +5,9 @@ export interface RealMap {
   viewBox: [number, number, number, number];
   /** 시계 방향 회전 각도(도) — 북쪽 표시를 이만큼 돌린다 */
   rot: number;
-  layers: Partial<Record<'water' | 'grass' | 'wood' | 'building' | 'bridge' | 'pier' | 'parking', string>>;
+  /** 바다가 바탕(섬 지도) — layers.land가 땅 */
+  sea?: boolean;
+  layers: Partial<Record<'land' | 'water' | 'grass' | 'wood' | 'building' | 'bridge' | 'pier' | 'parking', string>>;
   lines: Partial<Record<'major' | 'minor' | 'service' | 'path' | 'river', string>>;
   /** 구역 모양. 'LINE:'으로 시작하면 선 */
   zones: Record<string, string>;
@@ -39,7 +41,8 @@ export default function RealBase({ map, k = 1 }: { map: RealMap; k?: number }) {
           <feDropShadow dx={2.5 * k} dy={4 * k} stdDeviation={2 * k} floodColor="#4A3B22" floodOpacity="0.3" />
         </filter>
       </defs>
-      <rect x={x - 50} y={y - 50} width={w + 100} height={h + 100} fill="#ECE6DA" />
+      <rect x={x - 50} y={y - 50} width={w + 100} height={h + 100} fill={map.sea ? 'url(#oz-water)' : '#ECE6DA'} />
+      {map.sea && L.land && <path d={L.land} fill="#ECE6DA" stroke="#C9BFA8" strokeWidth={2 * k} fillRule="evenodd" />}
       {L.grass && <path d={L.grass} fill="#CBE5B0" stroke="#B7D898" strokeWidth={1.5 * k} fillRule="evenodd" />}
       {L.wood && <path d={L.wood} fill="url(#oz-trees)" fillRule="evenodd" />}
       {L.parking && <path d={L.parking} fill="#E0D9CC" stroke="#D2C9B9" strokeWidth={k} fillRule="evenodd" />}

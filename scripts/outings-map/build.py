@@ -110,6 +110,29 @@ def line_d(g):
     return ''.join(out)
 
 
+def land_from_coast(coast, clip):
+    """해안선(땅이 진행 방향 왼쪽)으로 자른 칸 중 땅인 칸만. y가 아래로라 왼쪽 = 외적 < 0"""
+    lines = [c.intersection(clip) for c in coast]
+    lines = [l for l in lines if not l.is_empty]
+    faces = list(polygonize(unary_union(lines + [clip.exterior])))
+    lands = []
+    for f in faces:
+        p = f.representative_point()
+        best = None
+        for c in coast:
+            d = c.distance(p)
+            if best is None or d < best[0]:
+                best = (d, c)
+        c = best[1]
+        at = c.project(p)
+        a = c.interpolate(max(0, at - 1)); b = c.interpolate(min(c.length, at + 1))
+        q = c.interpolate(at)
+        cross = (b.x - a.x) * (p.y - q.y) - (b.y - a.y) * (p.x - q.x)
+        if cross < 0:
+            lands.append(f)
+    return unary_union(lands) if lands else None
+
+
 def classify(t):
     """면(area) 분류 — 아니면 None"""
     if t.get('natural') == 'water' or 'water' in t or t.get('landuse') in ('reservoir', 'basin') or t.get('waterway') == 'riverbank':
@@ -136,7 +159,7 @@ ROAD_MINOR = {'tertiary', 'unclassified', 'residential', 'tertiary_link'}
 PATH = {'footway', 'pedestrian', 'path', 'steps', 'cycleway', 'track'}
 
 
-def build(v, bbox_names, margin, tol, zone_names, label_names, extra=None, rot=0, pois=(), crop=None, ts_name=None):
+def build(v, bbox_names, margin, tol, zone_names, label_names, extra=None, rot=0, pois=(), crop=None, ts_name=None, min_bld=0, use_coast=False):
     nodes, ways, rels = load(v)
     # 기준점: 이름으로 고른 범위의 중심
     lat = [nodes[n][0] for w in ways.values() if w.get('tags', {}).get('name') in bbox_names for n in w['nodes'] if n in nodes]
@@ -181,6 +204,7 @@ def build(v, bbox_names, margin, tol, zone_names, label_names, extra=None, rot=0
             continue
         feats.append((t, g, cls))
 
+    coast = [g for t, g, cls in feats if t.get('natural') == 'coastline' and isinstance(g, LineString)]
     for t, g, cls in feats:
         name = t.get('name')
         hw = t.get('highway')
@@ -188,13 +212,12 @@ def build(v, bbox_names, margin, tol, zone_names, label_names, extra=None, rot=0
         if gi.is_empty:
             continue
         if cls and isinstance(g, (Polygon, MultiPolygon)):
-            layers[cls].append(gi)
+            if not (cls == 'building' and g.area < min_bld):
+                layers[cls].append(gi)
         elif hw and isinstance(g, LineString):
-            if t.get('area') == 'yes':
-                continue
-            if t.get('tunnel') in ('yes', 'building_passage') or t.get('indoor') == 'yes' or hw in ('corridor', 'construction', 'proposed', 'raceway'):
-                continue
-            if hw in ROAD_MAJOR:
+            if t.get('area') == 'yes' or t.get('tunnel') in ('yes', 'building_passage') or 'indoor' in t or t.get('level') not in (None, '0') or hw in ('corridor', 'construction', 'proposed', 'raceway'):
+                pass
+            elif hw in ROAD_MAJOR:
                 lines['major'].append(gi)
             elif hw in ROAD_MINOR:
                 lines['minor'].append(gi)
@@ -226,7 +249,11 @@ def build(v, bbox_names, margin, tol, zone_names, label_names, extra=None, rot=0
         if kind == 'parking':  # 주차장 이름은 확대했을 때 작은 글씨로
             labels.append({'t': label, 'x': round(x), 'y': round(y) + 60})
             poi_out[-1]['label'] = ''
+    land = land_from_coast(coast, clip) if (coast and use_coast) else None
     out = {'pois': poi_out, 'rot': rot, 'viewBox': [round(x0), round(y0), round(x1 - x0), round(y1 - y0)], 'layers': {}, 'lines': {}, 'zones': {}, 'zoneCenters': {}, 'labels': labels, 'towers': towers}
+    if land is not None and not land.is_empty:
+        out['sea'] = True
+        out['layers']['land'] = poly_d(land.simplify(tol, preserve_topology=True))
     for k, gs in layers.items():
         if gs:
             u = unary_union(gs).simplify(tol, preserve_topology=True)
@@ -313,8 +340,23 @@ MD_LABELS = {
     'Leopard': '표범', 'Spotted Hyena': '하이에나', 'Treetop Play': '나무 위 놀이터', 'Mandai Wildlife West': '만다이 웨스트',
 }
 
+SEN_ZONES = {'uss': 'Universal Studios Singapore', 'oceanarium': 'Singapore Oceanarium', 'adventureCove': 'Adventure Cove Waterpark',
+             'skylineLuge': 'Skyline Luge Sentosa', 'cableCar': 'Singapore-Sentosa Cable Car', 'wingsOfTime': 'Wings of Time',
+             'sensoryscape': 'Sentosa Sensoryscape', 'palawanBeach': 'Palawan Beach', 'silosoTanjong': 'Siloso Beach'}
+SEN_LABELS = {'Fort Siloso': '실로소 요새', 'Tanjong Beach': '탄종 비치', 'Resorts World Sentosa': '리조트 월드', 'Sentosa Golf Club': '골프장',
+              'MegaZip': '메가집', 'SkyHelix Sentosa': '스카이헬릭스', 'Beach Arrival Plaza': '비치 역', 'Sentosa Nature Discovery': '자연 탐험관'}
+BOT_ZONES = {'nationalOrchidGarden': 'National Orchid Garden', 'swanLake': 'Swan Lake', 'jacobBallas': "Jacob Ballas Children's Garden",
+             'evolutionGarden': 'Evolution Garden', 'rainForest': 'Rain Forest', 'symphonyLake': 'Symphony Lake'}
+BOT_LABELS = {'Botany Centre': '보태니 센터', 'Eco-Lake': '에코 레이크', 'Healing Garden': '힐링 가든', 'Palm Valley': '팜 밸리',
+              'Burkill Hall': '버킬 홀', 'Ethnobotany Garden': '민족식물 정원', 'COMO Adventure Grove': '코모 놀이숲'}
+
 if __name__ == '__main__':
     build('gbtb', {'Flower Dome', 'Cloud Forest', 'Floral Fantasy', 'Satay by the Bay', 'Bayfront Plaza', 'Serene Garden', 'Dragonfly Lake', 'Kingfisher Lake', 'SG50 Lattice'}, 45, 1.2, GB_ZONES, GB_LABELS, gb_extra, rot=-30,
           pois=[(1.28246, 103.85957, 'mrt', '베이프런트역'), (1.27939, 103.86811, 'mrt', '가든스 바이 더 베이역')], crop=(-430, -480, 530, 500), ts_name='gbtbMap')
     build('mandai', {'Singapore Zoo', 'Bird Paradise', 'Night Safari', 'River Wonders', 'Rainforest Wild Adventure West', 'Rainforest Wild Adventure East'}, 90, 2.5, MD_ZONES, MD_LABELS, rot=45,
           pois=[(1.4068, 103.78973, 'parking', '만다이 이스트')], ts_name='mandaiMap')
+    # 센토사는 자료가 커서 두 번에 나눠 받아 합친 sentosa.json(q_sentosa_a/b)
+    build('sentosa', {'Universal Studios Singapore', 'Singapore Oceanarium', 'Adventure Cove Waterpark', 'Palawan Beach', 'Siloso Beach', 'Tanjong Beach', 'Skyline Luge Sentosa', 'Fort Siloso'},
+          120, 2.5, SEN_ZONES, SEN_LABELS, rot=-90, ts_name='sentosaMap', min_bld=120, use_coast=True)
+    build('botanic', {'National Orchid Garden', "Jacob Ballas Children's Garden", 'Swan Lake', 'Evolution Garden', 'Gallop Extension', 'Botanic Gardens'},
+          50, 2.0, BOT_ZONES, BOT_LABELS, rot=30, ts_name='botanicMap', min_bld=120)

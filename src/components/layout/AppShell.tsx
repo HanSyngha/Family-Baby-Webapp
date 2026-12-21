@@ -64,7 +64,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/ledger', label: '가계부', description: '싱가포르 생활비 지출 (SGD)', icon: LedgerIcon, ledgerOnly: true, archived: true },
   { path: '/housing', label: '집 구하기', description: '싱가포르 월세집 후보', icon: HousingIcon, housingOnly: true, archived: true },
   { path: '/docs', label: '파일', description: '문서·백업 파일 보관함', icon: DocsIcon, docsOnly: true, archived: true },
-  { path: '/outings', label: '나들이 이용권', description: '가든스 바이 더 베이·동물원 — 표마다 갈 수 있는 곳', icon: OutingsIcon, archived: true },
+  { path: '/outings', label: '싱가폴 지도', description: '관광지마다 이용권별로 갈 수 있는 곳', icon: OutingsIcon, archived: true },
   { path: '/trip', label: '여행', icon: TripIcon, hidden: !SHOW_TRIP_TAB },
   { path: '/parenting', label: '육아', description: '수유·수면·기저귀·성장 기록', icon: ParentingIcon, archived: true },
   { path: '/life', label: '생활', description: '캘린더·할 일·노트', icon: LifeIcon, archived: true },

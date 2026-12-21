@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from 'react';
+import { declutter } from './declutter';
 import type { Ticket, Venue, Zone, ZoneShape } from './types';
 import { accessOf, type Access } from './access';
 
@@ -180,6 +181,18 @@ export default function OutingMap({ venue, ticket, selectedId, onSelect }: Props
       '--ax': l < 16 ? '-8%' : l > 80 ? '-96%' : '-50%',
     } as CSSProperties;
   };
+  // 이름표 겹침 정리 — 1배일 때 재고, 확대하면 그 비킴을 그대로 줄여 쓴다
+  const [vpW, setVpW] = useState(0);
+  useEffect(() => {
+    const el = vpRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setVpW(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    if (vpRef.current && viewRef.current.s <= 1.01) declutter(vpRef.current, '.ozLabel, .ozPoi');
+  }, [venue.id, ticket.id, vpW]);
   const onMap = venue.zones.filter(z => z.shape && !z.offMap);
   const ordered = [...onMap.filter(z => z.under), ...onMap.filter(z => !z.under)];
   const zoomed = view.s > 1.01;

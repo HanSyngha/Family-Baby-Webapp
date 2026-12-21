@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import OutingMap from '../components/outings/OutingMap';
+import SgOverview from '../components/outings/SgOverview';
+import { PLACES } from '../components/outings/places';
 import { accessOf } from '../components/outings/access';
-import { gardens } from '../components/outings/gardens';
-import { mandai } from '../components/outings/mandai';
 import type { Ticket, Venue, Zone } from '../components/outings/types';
 import './Outings.css';
 
-// 나들이 — 이용권을 고르면 그 표로 들어갈 수 있는 구역에 지도에서 색이 들어온다(2026-12-21 승하 요청).
+// 싱가폴 지도 — 첫 화면은 싱가포르 전체 지도, 장소를 누르면 그곳의 이용권 지도(표를 고르면 들어갈 수 있는 구역에 색).
+// 2026-12-21 승하 요청.
 
-const VENUES: Venue[] = [gardens, mandai];
 const STORE_KEY = 'outings:v1';
 
 function todaySgt(): string {
@@ -36,11 +36,69 @@ function cheapestFor(zone: Zone, tickets: Ticket[]): Ticket | null {
   return tickets.filter(t => t.covers.includes(zone.id)).sort((a, b) => num(a) - num(b))[0] ?? null;
 }
 
+function BackIcon() {
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 18l-6-6 6-6" /></svg>;
+}
+
 export default function Outings() {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const id = params.get('v');
+  const place = PLACES.find(p => p.id === id) ?? null;
+  const [loaded, setLoaded] = useState<{ id: string; venue: Venue } | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!place) return;
+    let alive = true;
+    setFailed(false);
+    place.load().then(v => { if (alive) setLoaded({ id: place.id, venue: v }); }, () => { if (alive) setFailed(true); });
+    return () => { alive = false; };
+  }, [place]);
+  useEffect(() => { window.scrollTo({ top: 0 }); }, [id]);
+
+  const openPlace = (pid: string) => setParams({ v: pid }, { state: { fromOverview: true } });
+  const backToOverview = () => {
+    if ((location.state as { fromOverview?: boolean } | null)?.fromOverview) navigate(-1);
+    else setParams({}, { replace: true });
+  };
+
+  if (!place) {
+    return (
+      <div className="oz">
+        <header className="ozHeader">
+          <Link to="/all" className="ozBack" aria-label="전체로 돌아가기"><BackIcon /></Link>
+          <h1 className="ozTitle">싱가폴 지도</h1>
+          <span className="ozAsOf">12/21 기준</span>
+        </header>
+        <div className="ozBody ozOverviewBody">
+          <SgOverview onOpen={openPlace} />
+        </div>
+      </div>
+    );
+  }
+  const venue = loaded?.id === place.id ? loaded.venue : null;
+  return (
+    <div className="oz">
+      <header className="ozHeader">
+        <button type="button" className="ozBack" aria-label="싱가폴 지도로 돌아가기" onClick={backToOverview}><BackIcon /></button>
+        <div className="ozTitleWrap">
+          <button type="button" className="ozCrumb" onClick={backToOverview}>싱가폴 지도</button>
+          <h1 className="ozTitle">{place.emoji} {place.name}</h1>
+        </div>
+      </header>
+      {venue ? <VenueView venue={venue} /> : (
+        <div className="ozBody"><div className="ozMapCard ozLoading">{failed ? '지도를 불러오지 못했어요. 다시 열어 주세요.' : '지도를 불러오는 중…'}</div></div>
+      )}
+    </div>
+  );
+}
+
+function VenueView({ venue: raw }: { venue: Venue }) {
   const today = todaySgt();
-  const venueId = params.get('v') === 'mandai' ? 'mandai' : 'gardens';
-  const venue = useMemo(() => liveVenue(VENUES.find(v => v.id === venueId)!, today), [venueId, today]);
+  const venueId = raw.id;
+  const venue = useMemo(() => liveVenue(raw, today), [raw, today]);
   const [choice, setChoice] = useState<Record<string, string>>(loadChoice);
   const ticket = venue.tickets.find(t => t.id === choice[venue.id])
     ?? venue.tickets.find(t => t.id === venue.defaultTicketId) ?? venue.tickets[0];
@@ -58,7 +116,6 @@ export default function Outings() {
     el?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
   }, [ticket.id, venueId]);
 
-  const pickVenue = (id: string) => setParams(id === 'gardens' ? {} : { v: id }, { replace: true });
   const pickTicket = (id: string) => setChoice(c => ({ ...c, [venue.id]: id }));
   const pickZone = (id: string) => {
     setSelId(id);
@@ -73,24 +130,7 @@ export default function Outings() {
 
   let lastGroup = '';
   return (
-    <div className="oz">
-      <header className="ozHeader">
-        <Link to="/all" className="ozBack" aria-label="전체로 돌아가기">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 18l-6-6 6-6" /></svg>
-        </Link>
-        <h1 className="ozTitle">나들이 이용권</h1>
-        <span className="ozAsOf">{venue.asOf.slice(5).replace('-', '/')} 기준</span>
-      </header>
-
-      <div className="ozVenues" role="tablist">
-        {VENUES.map(v => (
-          <button key={v.id} type="button" role="tab" aria-selected={v.id === venue.id}
-            className={`ozVenue${v.id === venue.id ? ' on' : ''}`} onClick={() => pickVenue(v.id)}>
-            <span className="ozVenueLong">{v.tabLabel}</span><span className="ozVenueShort">{v.tabShort}</span>
-          </button>
-        ))}
-      </div>
-
+    <>
       <div className="ozBody">
         <div className="ozMain">
           <div className="ozTickets" ref={ticketRowRef} aria-label="이용권 고르기">
@@ -219,7 +259,7 @@ export default function Outings() {
           </section>
         </div>
       </div>
-    </div>
+    </>
   );
 }
 
