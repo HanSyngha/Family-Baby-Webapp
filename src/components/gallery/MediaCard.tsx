@@ -3,6 +3,7 @@ import type { MediaItem } from '../../api';
 import { api } from '../../api';
 import { rememberLoadedThumb, prefetchMediaOnIntent } from '../../lib/viewerPreload';
 import { avatarColor, avatarInitial } from './avatar';
+import { CameraMark, isActionCam } from './CameraMark';
 import styles from './MediaCard.module.css';
 import Icon from '../ui/Icon';
 
@@ -130,8 +131,12 @@ export default function MediaCard({ item, index = 0, priority, onClick, selectMo
           </div>
         )}
 
-        {/* 좌측 하단: 올린 사람 프사 */}
-        {item.uploaderName && (
+        {/* 좌측 하단: 올린 사람 프사 (액션캠 영상은 카메라 표시) */}
+        {isActionCam(item) ? (
+          <div className={styles.uploaderAvatar} title={`Insta360 · ${item.uploaderName || ''}`}>
+            <CameraMark />
+          </div>
+        ) : item.uploaderName && (
           <div
             className={styles.uploaderAvatar}
             title={item.uploaderName}

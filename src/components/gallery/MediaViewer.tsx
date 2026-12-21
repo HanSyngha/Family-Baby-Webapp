@@ -9,6 +9,7 @@ import NoteSheet from './NoteSheet';
 
 const PlaceSheet = lazy(() => import('./PlaceSheet'));
 import { avatarColor, avatarInitial } from './avatar';
+import { CameraMark, isActionCam } from './CameraMark';
 import Icon, { type IconName } from '../ui/Icon';
 import { showToast } from '../ui/Toast';
 import {
@@ -2342,7 +2343,7 @@ export default function MediaViewer({
               className={styles.topAvatar}
               style={(!activeItem.uploaderImage || avatarErr) ? { backgroundColor: avatarColor(activeItem.uploaderId) } : undefined}
             >
-              {activeItem.uploaderImage && !avatarErr ? (
+              {isActionCam(activeItem) ? <CameraMark /> : activeItem.uploaderImage && !avatarErr ? (
                 <img src={activeItem.uploaderImage} alt="" onError={() => setAvatarErr(true)} />
               ) : (
                 <span aria-hidden="true">{avatarInitial(uploaderName)}</span>
@@ -2866,7 +2867,7 @@ export default function MediaViewer({
                     className={styles.sheetAvatar}
                     style={(!activeItem.uploaderImage || avatarErr) ? { backgroundColor: avatarColor(activeItem.uploaderId) } : undefined}
                   >
-                    {activeItem.uploaderImage && !avatarErr ? (
+                    {isActionCam(activeItem) ? <CameraMark /> : activeItem.uploaderImage && !avatarErr ? (
                       <img src={activeItem.uploaderImage} alt="" onError={() => setAvatarErr(true)} />
                     ) : (
                       <span>{avatarInitial(uploaderName)}</span>

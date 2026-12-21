@@ -18,6 +18,7 @@ export interface ProcessResult {
   takenAt?: string; // EXIF/메타데이터 촬영 시간 (ISO string)
   lat?: number;
   lng?: number;
+  camera?: string; // 찍은 기기 표시용(지금은 'insta360'만)
 }
 
 interface VideoInfo {
@@ -30,6 +31,7 @@ interface VideoInfo {
   codec?: string;
   bitRate?: number;
   fps?: number;
+  camera?: string;
 }
 
 // 영상에는 촬영 시각이 UTC로만 들어 있다. 사진(EXIF)은 폰 시계 그대로(사는 곳의 시각)라, 영상도 같은 시계로 맞춰야
@@ -135,6 +137,8 @@ async function probeVideo(originalPath: string): Promise<VideoInfo> {
       }
       if (v.bit_rate) info.bitRate = parseInt(v.bit_rate);
     }
+    // Insta360 액션캠: 스트림 handler_name이 'INS.HVC' / 'INS.AAC' (앞에 길이 바이트 \x10이 붙어 나옴)
+    if (probe.streams?.some((s: any) => /\bINS\.(HVC|AVC|AAC)\b/.test(s.tags?.handler_name || ''))) info.camera = 'insta360';
     if (probe.format?.duration) info.duration = parseFloat(probe.format.duration);
     if (!info.bitRate && probe.format?.bit_rate) info.bitRate = parseInt(probe.format.bit_rate);
 
@@ -294,6 +298,7 @@ export async function processVideo(filename: string): Promise<ProcessResult> {
     takenAt: info.takenAt,
     lat: info.lat,
     lng: info.lng,
+    camera: info.camera,
   };
 }
 

@@ -570,6 +570,7 @@ try { db.exec('CREATE INDEX IF NOT EXISTS idx_media_uploader_created ON media(up
 // ============================================================
 try { db.exec('ALTER TABLE media ADD COLUMN externalShared INTEGER DEFAULT 0'); } catch {}
 try { db.exec('ALTER TABLE media ADD COLUMN externalSharedAt TEXT'); } catch {}
+try { db.exec('ALTER TABLE media ADD COLUMN camera TEXT'); } catch {} // 찍은 기기('insta360') — 카드·뷰어 동그라미 표시
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_media_external ON media(externalShared, createdAt DESC)'); } catch {}
 
 // ============================================================

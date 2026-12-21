@@ -198,6 +198,7 @@ export interface MediaItem {
   uploadedAt: string | null;
   uploaderName: string;
   uploaderImage: string | null;
+  camera?: string | null; // 'insta360' = 액션캠 영상
   likeCount: number;
   commentCount: number;
   viewCount: number;

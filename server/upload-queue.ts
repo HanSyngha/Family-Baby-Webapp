@@ -190,8 +190,8 @@ async function processNext() {
     } else {
       const nowKst = new Date(Date.now() + 9 * 3600000).toISOString().replace('T', ' ').slice(0, 19);
       const insertResult = db.prepare(`
-        INSERT INTO media (uploaderId, filename, originalName, mimeType, type, size, width, height, duration, hash, createdAt, uploadedAt, takenAt, visibility, ownerId)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO media (uploaderId, filename, originalName, mimeType, type, size, width, height, duration, hash, createdAt, uploadedAt, takenAt, visibility, ownerId, camera)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         item.uploaderId,
         item.filename,
@@ -208,6 +208,7 @@ async function processNext() {
         result.takenAt ?? null,
         item.visibility ?? 'shared',
         item.ownerId ?? null,
+        result.camera ?? null,
       );
 
       // 수동 재업로드로 다시 살아났으면 삭제 묘비 해제(다음 백업 dedup이 정상 동작하게).

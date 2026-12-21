@@ -8,7 +8,7 @@ import { attachHasNote } from '../notes-access.js';
 const MEDIA_COLS = `
   m.id, m.uploaderId, m.filename, m.originalName, m.mimeType, m.type, m.size, m.hash,
   m.width, m.height, m.duration, m.createdAt, m.takenAt, m.source, m.visibility, m.ownerId,
-  m.lat, m.lng, m.livePhotoGroup,
+  m.lat, m.lng, m.livePhotoGroup, m.camera,
   u.name as uploaderName, u.profileImage as uploaderImage,
   (SELECT COUNT(*) FROM likes WHERE mediaId = m.id) as likeCount,
   (SELECT COUNT(*) FROM comments WHERE mediaId = m.id) as commentCount,
