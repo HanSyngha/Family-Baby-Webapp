@@ -11,7 +11,8 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import * as THREE from 'three';
 import type { Ticket, Venue } from '../types';
 import { accessOf } from '../access';
-import { buildPlaceScene, buildSgOverviewScene, type BuiltScene, type QualityTier } from './scenes';
+import { buildEnvScene,
+  buildPlaceScene, HORIZON_HEX, buildSgOverviewScene, type BuiltScene, type QualityTier } from './scenes';
 
 export interface Singapore3DProps {
   /** null = Singapore aerial overview, Venue = front view of that place */
@@ -53,7 +54,7 @@ interface CamPose {
   target: THREE.Vector3;
 }
 
-const FOV_DEG = 38;
+const FOV_DEG = 30;
 const FOV_RAD = (FOV_DEG * Math.PI) / 180;
 
 function computeIdealDistance(boundsRadius: number, aspect: number, distMult: number): number {
@@ -63,8 +64,8 @@ function computeIdealDistance(boundsRadius: number, aspect: number, distMult: nu
   return (boundsRadius / Math.sin(minHalf)) * distMult;
 }
 
-function easeOutCubic(t: number): number {
-  return 1 - Math.pow(1 - t, 3);
+function easeInOutCubic(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
 function initialQuality(): QualityTier {
@@ -142,44 +143,60 @@ export default function Singapore3DCanvas({
     }
 
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.0;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.domElement.className = 'sg3dCanvas';
     container.insertBefore(renderer.domElement, container.firstChild);
 
     const threeScene = new THREE.Scene();
     threeScene.background = new THREE.Color(0xcdeafa);
-    threeScene.fog = new THREE.Fog(0xdfeff7, 88, 215);
+    threeScene.fog = new THREE.Fog(HORIZON_HEX, 90, 260);
 
-    const camera = new THREE.PerspectiveCamera(FOV_DEG, 1, 0.5, 360);
+    // 하늘빛 반사(환경맵) — 작은 하늘 장면을 한 번만 구워 유리·물·금속이 하늘을 비추게 한다
+    const envScene = buildEnvScene();
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envRT = pmrem.fromScene(envScene.scene, 0.03);
+    pmrem.dispose();
+    envScene.dispose();
+    threeScene.environment = envRT.texture;
+    threeScene.environmentIntensity = 0.62;
+
+    const camera = new THREE.PerspectiveCamera(FOV_DEG, 1, 2, 460);
 
     // Warm golden-hour sunlit tropical diorama lighting
-    const hemi = new THREE.HemisphereLight(0xcbe8ff, 0xc9a882, 1.08);
+    const hemi = new THREE.HemisphereLight(0xbfe0ff, 0xb9a27a, 0.42);
     threeScene.add(hemi);
 
-    const sunLight = new THREE.DirectionalLight(0xfff0d4, 1.72);
-    sunLight.position.set(28, 36, 30);
-    sunLight.shadow.mapSize.set(1024, 1024);
+    const sunLight = new THREE.DirectionalLight(0xffe2b4, 2.7);
+    sunLight.position.set(-30, 34, 22);
+    sunLight.shadow.mapSize.set(2048, 2048);
     sunLight.shadow.camera.near = 10;
     sunLight.shadow.camera.far = 120;
     sunLight.shadow.camera.left = -28;
     sunLight.shadow.camera.right = 28;
     sunLight.shadow.camera.top = 28;
     sunLight.shadow.camera.bottom = -28;
-    sunLight.shadow.bias = -0.0008;
+    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.normalBias = 0.04;
+    sunLight.shadow.intensity = 0.82;
     threeScene.add(sunLight);
 
-    const rim = new THREE.DirectionalLight(0x8ed4ff, 0.55);
-    rim.position.set(-26, 16, -24);
+    const rim = new THREE.DirectionalLight(0x9fd6ff, 0.5);
+    rim.position.set(26, 14, -24);
     threeScene.add(rim);
 
+    let shadowsOff = false;
     const applyQuality = (q: QualityTier) => {
       const dpr = window.devicePixelRatio || 1;
-      const targetDpr = q === 'high' ? Math.min(dpr, 2) : q === 'med' ? Math.min(dpr, 1.5) : 1;
+      const targetDpr = q === 'high' ? Math.min(dpr, 2) : q === 'med' ? Math.min(dpr, 1.6) : Math.min(dpr, 1.2);
       renderer.setPixelRatio(targetDpr);
-      const enableShadows = q === 'high';
+      // 장면이 거의 안 움직이므로 그림자는 장면을 바꿀 때 한 번만 그린다(매 프레임 비용 없음)
+      // 화질을 낮출 때도 해상도부터 줄이고, 그래도 느릴 때만 그림자를 끈다
+      const enableShadows = !shadowsOff;
       renderer.shadowMap.enabled = enableShadows;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = true;
       sunLight.castShadow = enableShadows;
       if (engineRef.current) engineRef.current.quality = q;
     };
@@ -486,6 +503,7 @@ export default function Singapore3DCanvas({
     // Adaptive quality rolling frame-time sampler
     const frameTimes: number[] = [];
     let lastAdaptiveCheck = performance.now();
+    let sampledScene: BuiltScene | null = null;
     let prevNow = performance.now();
     let rafId = 0;
     let alive = true;
@@ -514,7 +532,13 @@ export default function Singapore3DCanvas({
       const dt = Math.min(0.05, Math.max(0.001, rawDt * 0.001));
 
       // Adaptive quality check (after initial warmup, step down if FPS drops, step up on strong devices)
-      if (rawDt > 2 && rawDt < 250) {
+      // 장면을 막 바꾼 뒤 2초(셰이더 준비·비행)는 재지 않는다
+      if (eng.built !== sampledScene) {
+        sampledScene = eng.built;
+        frameTimes.length = 0;
+        lastAdaptiveCheck = now + 2000;
+      }
+      if (now > lastAdaptiveCheck && rawDt > 2 && rawDt < 250) {
         frameTimes.push(rawDt);
         if (frameTimes.length > 48) frameTimes.shift();
       }
@@ -528,6 +552,10 @@ export default function Singapore3DCanvas({
         } else if (med > 23 && eng.quality === 'med') {
           applyQuality('low');
           frameTimes.length = 0;
+        } else if (med > 28 && eng.quality === 'low' && !shadowsOff) {
+          shadowsOff = true;
+          applyQuality('low');
+          frameTimes.length = 0;
         } else if (med < 13.5 && eng.quality === 'med' && window.innerWidth >= 768) {
           applyQuality('high');
           frameTimes.length = 0;
@@ -538,7 +566,7 @@ export default function Singapore3DCanvas({
       let camMoved = false;
       if (eng.animT < 1) {
         eng.animT = Math.min(1, eng.animT + dt / Math.max(0.05, eng.animDur));
-        const k = easeOutCubic(eng.animT);
+        const k = easeInOutCubic(eng.animT);
         eng.curCam.azimuth = eng.startCam.azimuth + (eng.goalCam.azimuth - eng.startCam.azimuth) * k;
         eng.curCam.polar = eng.startCam.polar + (eng.goalCam.polar - eng.startCam.polar) * k;
         eng.curCam.distance = eng.startCam.distance + (eng.goalCam.distance - eng.startCam.distance) * k;
@@ -589,6 +617,7 @@ export default function Singapore3DCanvas({
         eng.built.dispose();
         eng.built = null;
       }
+      envRT.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       engineRef.current = null;
@@ -619,6 +648,7 @@ export default function Singapore3DCanvas({
       prevBuilt.dispose();
     }
     eng.threeScene.add(nextBuilt.root);
+    eng.renderer.shadowMap.needsUpdate = true;
     eng.built = nextBuilt;
     eng.zoomFactor = 1;
     setIsZoomed(false);
@@ -627,6 +657,20 @@ export default function Singapore3DCanvas({
     const h = Math.max(1, mountRef.current?.clientHeight ?? 360);
     const goalDist = computeIdealDistance(nextBuilt.boundsRadius, w / h, nextBuilt.defaultCam.distMult);
     eng.baseDist = goalDist;
+    const fog = eng.threeScene.fog as THREE.Fog;
+    // 장소 화면은 배경을 일찍 흐려 주인공이 도드라지게
+    fog.near = goalDist * (venue ? 1.08 : 1.2);
+    fog.far = goalDist * (venue ? 2.4 : 3.4);
+    // 그림자 범위를 장면 크기에 딱 맞춰 선명하게
+    const t0 = nextBuilt.defaultCam.target;
+    const sh = eng.sunLight.shadow.camera;
+    const sr = nextBuilt.boundsRadius * 1.25;
+    sh.left = sh.bottom = -sr;
+    sh.right = sh.top = sr;
+    sh.updateProjectionMatrix();
+    eng.sunLight.position.set(t0.x - 30, 34, t0.z + 22);
+    eng.sunLight.target.position.set(t0.x, 0, t0.z);
+    eng.sunLight.target.updateMatrixWorld();
 
     eng.goalCam = {
       azimuth: nextBuilt.defaultCam.azimuth,
@@ -666,7 +710,7 @@ export default function Singapore3DCanvas({
         target: eng.startCam.target.clone(),
       };
       eng.animT = 0;
-      eng.animDur = 0.72;
+      eng.animDur = 1.1;
     } else {
       // Place -> Overview: pull back up to Singapore aerial view
       eng.startCam = {
@@ -682,7 +726,7 @@ export default function Singapore3DCanvas({
         target: eng.startCam.target.clone(),
       };
       eng.animT = 0;
-      eng.animDur = 0.65;
+      eng.animDur = 1.0;
     }
 
     eng.needsLabelUpdate = true;
@@ -694,6 +738,7 @@ export default function Singapore3DCanvas({
     const eng = engineRef.current;
     if (!eng || !eng.built || !venue || !ticket) return;
     eng.built.applyTicket?.(ticket, selectedZoneId);
+    eng.renderer.shadowMap.needsUpdate = true;
     eng.needsLabelUpdate = true;
     setLabelVersion(v => v + 1);
   }, [venue, ticket, selectedZoneId]);
@@ -919,14 +964,15 @@ export default function Singapore3DCanvas({
               key={a.id}
               ref={n => setLabelRef(a.id, n)}
               type="button"
-              className={`sg3dLabel sg3dZoneLabel oz-${acc}${isSel ? ' isSel' : ''}`}
+              className={`sg3dLabel sg3dZoneLabel oz-${acc}${isSel ? ' isSel' : ''}${acc !== 'in' && !isSel ? ' isDot' : ''}`}
               onClick={() => onSelectZone(a.id)}
               aria-label={`${a.text} — ${acc === 'in' ? '입장 가능' : acc === 'free' ? '무료' : '이 표로 안 됨'}`}
             >
               <span className="sg3dEmoji" aria-hidden="true">
-                {acc === 'out' ? (a.evening ? '🌙' : '🔒') : a.emoji}
+                {a.emoji}
               </span>
-              <span>{a.shortText}</span>
+              {acc === 'out' && <span className="sg3dLock" aria-hidden="true">{a.evening ? '🌙' : '🔒'}</span>}
+              {(acc === 'in' || isSel) && <span>{a.shortText}</span>}
             </button>
           );
         })}

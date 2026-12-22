@@ -6,7 +6,38 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { disposeLandmark, makeLandmark, type Landmark, type LandmarkKind } from '../landmarks3d';
+import { disposeLandmark, type Landmark, type LandmarkKind } from '../landmarks3d';
+
+import { buildMBS, buildSupertrees, buildFlowerDome, buildCloudForest, buildFlyer, buildSkyway, buildObservatory } from '../heroGardens';
+import { buildZooGate, buildBirdAviary, buildNightSafari, buildRiverBoat, buildRainforest, buildTreeCluster, buildBandstand, buildOrchid } from '../heroNature';
+import { buildUssGlobe, buildOceanarium, buildSentosaBeach, buildCableCar, buildLuge, buildChildrenGarden, buildJewel, buildControlTower, buildMerlion } from '../heroCity';
+
+const MODELS: Record<LandmarkKind, () => Landmark> = {
+  mbs: buildMBS,
+  supertrees: buildSupertrees,
+  flowerDome: buildFlowerDome,
+  cloudForest: buildCloudForest,
+  flyer: buildFlyer,
+  skyway: buildSkyway,
+  observatory: buildObservatory,
+  zooGate: buildZooGate,
+  birdAviary: buildBirdAviary,
+  nightSafari: buildNightSafari,
+  riverBoat: buildRiverBoat,
+  rainforest: buildRainforest,
+  treeCluster: buildTreeCluster,
+  bandstand: buildBandstand,
+  orchid: buildOrchid,
+  ussGlobe: buildUssGlobe,
+  oceanarium: buildOceanarium,
+  sentosaBeach: buildSentosaBeach,
+  cableCar: buildCableCar,
+  luge: buildLuge,
+  childrenGarden: buildChildrenGarden,
+  jewel: buildJewel,
+  controlTower: buildControlTower,
+  merlion: buildMerlion,
+};
 
 export type HighlightState = 'on' | 'free' | 'off';
 
@@ -18,8 +49,47 @@ export interface OptimizedLandmark {
   dispose: () => void;
 }
 
+const GLASS_OPACITY = 0.34;
 const _tmpColor = new THREE.Color();
 const _glowColor = new THREE.Color();
+
+/** 둥근 면은 매끈하게, 꺾인 각이 큰 모서리는 살린다(three의 toCreasedNormals와 같은 결과, 문자열 키가 없어 빠르다). */
+function creaseNormals(g: THREE.BufferGeometry, angle: number) {
+  const p = g.getAttribute('position').array as Float32Array;
+  const nV = p.length / 3, nF = nV / 3, cosA = Math.cos(angle);
+  const fn = new Float32Array(nF * 3);
+  for (let f = 0; f < nF; f++) {
+    const i = f * 9;
+    const ax = p[i + 3] - p[i], ay = p[i + 4] - p[i + 1], az = p[i + 5] - p[i + 2];
+    const bx = p[i + 6] - p[i], by = p[i + 7] - p[i + 1], bz = p[i + 8] - p[i + 2];
+    const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
+    const l = Math.hypot(x, y, z) || 1;
+    fn[f * 3] = x / l; fn[f * 3 + 1] = y / l; fn[f * 3 + 2] = z / l;
+  }
+  // 같은 자리 꼭짓점끼리 이어 둔다
+  const head = new Map<number, number>();
+  const next = new Int32Array(nV).fill(-1);
+  const keys = new Int32Array(nV);
+  for (let v = 0; v < nV; v++) {
+    const k = (Math.round(p[v * 3] * 2e4) * 73856093) ^ (Math.round(p[v * 3 + 1] * 2e4) * 19349663) ^ (Math.round(p[v * 3 + 2] * 2e4) * 83492791);
+    keys[v] = k;
+    next[v] = head.get(k) ?? -1;
+    head.set(k, v);
+  }
+  const out = new Float32Array(nV * 3);
+  for (let v = 0; v < nV; v++) {
+    const f = ((v / 3) | 0) * 3;
+    const nx = fn[f], ny = fn[f + 1], nz = fn[f + 2];
+    let x = 0, y = 0, z = 0;
+    for (let o = head.get(keys[v])!; o >= 0; o = next[o]) {
+      const h = ((o / 3) | 0) * 3;
+      if (fn[h] * nx + fn[h + 1] * ny + fn[h + 2] * nz > cosA) { x += fn[h]; y += fn[h + 1]; z += fn[h + 2]; }
+    }
+    const l = Math.hypot(x, y, z) || 1;
+    out[v * 3] = x / l; out[v * 3 + 1] = y / l; out[v * 3 + 2] = z / l;
+  }
+  g.setAttribute('normal', new THREE.BufferAttribute(out, 3));
+}
 
 function bakeVertexColors(
   srcGeo: THREE.BufferGeometry,
@@ -27,10 +97,12 @@ function bakeVertexColors(
   baseHex: number,
   emissiveHex: number,
   emissiveIntensity: number,
+  roughness: number,
+  metalness: number,
 ): { geo: THREE.BufferGeometry; origColors: Float32Array; offColors: Float32Array } {
   const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
   g.applyMatrix4(worldMatrix);
-  if (!g.getAttribute('normal')) g.computeVertexNormals();
+  creaseNormals(g, 0.6);
 
   for (const name of Object.keys(g.attributes)) {
     if (name !== 'position' && name !== 'normal') {
@@ -50,29 +122,73 @@ function bakeVertexColors(
     _tmpColor.g = Math.min(1, _tmpColor.g + em.g * emissiveIntensity * 0.55);
     _tmpColor.b = Math.min(1, _tmpColor.b + em.b * emissiveIntensity * 0.55);
   }
+  // 어두운 색도 배경 숲보다 밝게 — 폰에서 검은 덩어리로 뭉치지 않게 바닥값을 둔다
+  const lum0 = _tmpColor.r * 0.2126 + _tmpColor.g * 0.7152 + _tmpColor.b * 0.0722;
+  if (lum0 < 0.16) {
+    const k = Math.min(3.2, (0.075 + lum0 * 0.53) / Math.max(lum0, 0.004));
+    _tmpColor.multiplyScalar(k).addScalar(0.012);
+  }
   const r = _tmpColor.r;
   const gr = _tmpColor.g;
   const b = _tmpColor.b;
 
-  // Desaturated cool frosted-mist greyscale for 'off' state (clearly recedes!)
-  const lum = r * 0.299 + gr * 0.587 + b * 0.114;
-  const gv = lum * 0.42 + 0.44;
-  const or = gv * 0.93;
-  const og = gv * 0.96;
-  const ob = gv * 1.03;
+  // 못 가는 곳: 채도만 빼고 살짝 어둡게(재질·음영은 그대로)
+  const lum = r * 0.2126 + gr * 0.7152 + b * 0.0722;
+  const mixOff = (v: number) => (lum + (v - lum) * 0.22) * 0.72 + 0.05;
+  const or = mixOff(r);
+  const og = mixOff(gr);
+  const ob = mixOff(b);
+  const nor = g.getAttribute('normal');
+  const rm = new Float32Array(count * 2);
 
   for (let i = 0; i < count; i++) {
     const idx = i * 3;
-    origColors[idx] = r;
-    origColors[idx + 1] = gr;
-    origColors[idx + 2] = b;
-    offColors[idx] = or;
-    offColors[idx + 1] = og;
-    offColors[idx + 2] = ob;
+    // 가짜 AO: 옆면은 땅 가까이에서, 아랫면은 전체를 어둡게
+    const ny = nor.getY(i);
+    const side = 1 - Math.max(0, ny);
+    const low = 1 - Math.min(1, Math.max(0, pos.getY(i)) / 0.3);
+    const ao = (1 - 0.18 * low * low * side) * (ny < -0.2 ? 0.8 : 1);
+    origColors[idx] = r * ao;
+    origColors[idx + 1] = gr * ao;
+    origColors[idx + 2] = b * ao;
+    offColors[idx] = or * ao;
+    offColors[idx + 1] = og * ao;
+    offColors[idx + 2] = ob * ao;
+    rm[i * 2] = roughness;
+    rm[i * 2 + 1] = metalness;
   }
 
   g.setAttribute('color', new THREE.BufferAttribute(origColors, 3));
+  g.setAttribute('aRM', new THREE.BufferAttribute(rm, 2));
   return { geo: g, origColors, offColors };
+}
+
+interface RimUniforms {
+  uRim: { value: THREE.Color };
+  uRimK: { value: number };
+}
+
+/** 합친 재질에 정점별 roughness·metalness를 되살리고, 가장자리에만 표 색 빛을 얹는다(드로콜 그대로). */
+function patchMaterial(mat: THREE.MeshStandardMaterial, glass: boolean): RimUniforms {
+  const u: RimUniforms = { uRim: { value: new THREE.Color(0xffffff) }, uRimK: { value: 0 } };
+  mat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, u);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 aRM;\nvarying vec2 vRM;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRM = aRM;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vRM;\nuniform vec3 uRim;\nuniform float uRimK;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vRM.x;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vRM.y;')
+      .replace(
+        '#include <emissivemap_fragment>',
+        `float rimF = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.6);
+         totalEmissiveRadiance += uRim * rimF * uRimK;
+         ${glass ? 'diffuseColor.a = mix(diffuseColor.a, min(1.0, diffuseColor.a + 0.5), rimF);' : ''}`,
+      );
+  };
+  mat.customProgramCacheKey = () => (glass ? 'lm-glass' : 'lm-solid');
+  return u;
 }
 
 function concatFloat32(arrays: Float32Array[]): Float32Array {
@@ -146,104 +262,69 @@ function getContactShadowMesh(): THREE.Mesh {
   return m;
 }
 
-/** Build a strictly 1-2 draw-call version of any landmark from landmarks3d.ts. */
-export function createOptimizedLandmark(kind: LandmarkKind, addShadowDisc = true): OptimizedLandmark {
-  const raw: Landmark = makeLandmark(kind);
+interface BakedPart { geo: THREE.BufferGeometry; orig: Float32Array; off: Float32Array }
+/** 한 번 구운 모형은 기억해 둔다 — 장소와 항공뷰를 오갈 때 다시 만들지 않는다. */
+const bakedCache = new Map<LandmarkKind, { solid: BakedPart | null; glass: BakedPart | null }>();
+
+function bakeLandmark(kind: LandmarkKind) {
+  const hit = bakedCache.get(kind);
+  if (hit) return hit;
+  const raw = MODELS[kind]();
   raw.updateMatrixWorld(true);
-
-  const opaqueGeos: THREE.BufferGeometry[] = [];
-  const opaqueOrig: Float32Array[] = [];
-  const opaqueOff: Float32Array[] = [];
-
-  const transGeos: THREE.BufferGeometry[] = [];
-  const transOrig: Float32Array[] = [];
-  const transOff: Float32Array[] = [];
-
+  const solid: ReturnType<typeof bakeVertexColors>[] = [];
+  const glass: ReturnType<typeof bakeVertexColors>[] = [];
   raw.traverse(obj => {
     if (!(obj instanceof THREE.Mesh)) return;
-    const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-    if (!mat) return;
-
-    const std = mat as THREE.MeshStandardMaterial;
-    const baseHex = std.color ? std.color.getHex() : 0xffffff;
-    const emHex = std.emissive ? std.emissive.getHex() : 0x000000;
-    const emInt = std.emissiveIntensity ?? 0;
-    const isTrans = !!std.transparent && (std.opacity ?? 1) < 0.96;
-
-    const baked = bakeVertexColors(obj.geometry, obj.matrixWorld, baseHex, emHex, emInt);
-    if (isTrans) {
-      transGeos.push(baked.geo);
-      transOrig.push(baked.origColors);
-      transOff.push(baked.offColors);
-    } else {
-      opaqueGeos.push(baked.geo);
-      opaqueOrig.push(baked.origColors);
-      opaqueOff.push(baked.offColors);
-    }
+    const std = (Array.isArray(obj.material) ? obj.material[0] : obj.material) as THREE.MeshStandardMaterial;
+    if (!std) return;
+    const isGlass = !!std.transparent && (std.opacity ?? 1) < 0.96;
+    (isGlass ? glass : solid).push(bakeVertexColors(
+      obj.geometry, obj.matrixWorld,
+      std.color?.getHex() ?? 0xffffff, std.emissive?.getHex() ?? 0, std.emissiveIntensity ?? 0,
+      std.roughness ?? 0.7, std.metalness ?? 0,
+    ));
   });
-
-  // Dispose raw unmerged landmark immediately — zero wasted GPU memory!
   disposeLandmark(raw);
+  const join = (list: typeof solid): BakedPart | null => {
+    if (!list.length) return null;
+    const geo = mergeGeometries(list.map(b => b.geo), false);
+    for (const b of list) b.geo.dispose();
+    return geo && { geo, orig: concatFloat32(list.map(b => b.origColors)), off: concatFloat32(list.map(b => b.offColors)) };
+  };
+  const out = { solid: join(solid), glass: join(glass) };
+  bakedCache.set(kind, out);
+  return out;
+}
 
+/** 모형 하나 = 불투명 1 + 유리 1, 최대 2드로콜. */
+export function createOptimizedLandmark(kind: LandmarkKind, addShadowDisc = true): OptimizedLandmark {
+  const baked = bakeLandmark(kind);
   const group = new THREE.Group();
   group.userData.kind = kind;
-
   const ownedGeos: THREE.BufferGeometry[] = [];
   const ownedMats: THREE.Material[] = [];
 
-  let opaqueMesh: THREE.Mesh | null = null;
-  let opaqueOrigAttr: THREE.BufferAttribute | null = null;
-  let opaqueOffAttr: THREE.BufferAttribute | null = null;
-  let opaqueMat: THREE.MeshStandardMaterial | null = null;
-
-  if (opaqueGeos.length > 0) {
-    const merged = mergeGeometries(opaqueGeos, false);
-    for (const g of opaqueGeos) g.dispose();
-    if (merged) {
-      opaqueOrigAttr = new THREE.BufferAttribute(concatFloat32(opaqueOrig), 3);
-      opaqueOffAttr = new THREE.BufferAttribute(concatFloat32(opaqueOff), 3);
-      merged.setAttribute('color', opaqueOrigAttr);
-      opaqueMat = new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.7,
-        metalness: 0.06,
-        flatShading: true,
-      });
-      opaqueMesh = new THREE.Mesh(merged, opaqueMat);
-      opaqueMesh.castShadow = true;
-      opaqueMesh.receiveShadow = true;
-      group.add(opaqueMesh);
-      ownedGeos.push(merged);
-      ownedMats.push(opaqueMat);
-    }
-  }
-
-  let transMesh: THREE.Mesh | null = null;
-  let transOrigAttr: THREE.BufferAttribute | null = null;
-  let transOffAttr: THREE.BufferAttribute | null = null;
-  let transMat: THREE.MeshStandardMaterial | null = null;
-
-  if (transGeos.length > 0) {
-    const merged = mergeGeometries(transGeos, false);
-    for (const g of transGeos) g.dispose();
-    if (merged) {
-      transOrigAttr = new THREE.BufferAttribute(concatFloat32(transOrig), 3);
-      transOffAttr = new THREE.BufferAttribute(concatFloat32(transOff), 3);
-      merged.setAttribute('color', transOrigAttr);
-      transMat = new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.18,
-        metalness: 0.14,
-        transparent: true,
-        opacity: 0.64,
-        depthWrite: false,
-      });
-      transMesh = new THREE.Mesh(merged, transMat);
-      group.add(transMesh);
-      ownedGeos.push(merged);
-      ownedMats.push(transMat);
-    }
-  }
+  const addPart = (part: BakedPart | null, isGlass: boolean) => {
+    if (!part) return null;
+    // 같은 모형이 한 장면에 둘 있어도 색 상태가 섞이지 않게 속성만 나눠 쓴다
+    const geo = new THREE.BufferGeometry();
+    for (const k of ['position', 'normal', 'aRM']) geo.setAttribute(k, part.geo.getAttribute(k));
+    const orig = new THREE.BufferAttribute(part.orig, 3);
+    const off = new THREE.BufferAttribute(part.off, 3);
+    geo.setAttribute('color', orig);
+    const mat = new THREE.MeshStandardMaterial(
+      isGlass ? { vertexColors: true, transparent: true, opacity: GLASS_OPACITY, depthWrite: false } : { vertexColors: true },
+    );
+    const rim = patchMaterial(mat, isGlass);
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = m.receiveShadow = !isGlass;
+    group.add(m);
+    ownedGeos.push(geo);
+    ownedMats.push(mat);
+    return { m, mat, rim, orig, off };
+  };
+  const solid = addPart(baked.solid, false);
+  const glass = addPart(baked.glass, true);
 
   if (addShadowDisc) {
     group.add(getContactShadowMesh());
@@ -264,48 +345,15 @@ export function createOptimizedLandmark(kind: LandmarkKind, addShadowDisc = true
     curColorHex = hex;
     curStrength = s;
 
-    if (opaqueMesh && opaqueMat && opaqueOrigAttr && opaqueOffAttr) {
-      if (state === 'free') {
-        opaqueMesh.geometry.setAttribute('color', opaqueOrigAttr);
-        opaqueMat.emissive.setHex(0x1e4d26);
-        opaqueMat.emissiveIntensity = 0.06;
-        opaqueMat.transparent = false;
-        opaqueMat.opacity = 1;
-      } else if (state === 'on') {
-        opaqueMesh.geometry.setAttribute('color', opaqueOrigAttr);
-        opaqueMat.emissive.copy(_glowColor);
-        opaqueMat.emissiveIntensity = 0.64 * s;
-        opaqueMat.transparent = false;
-        opaqueMat.opacity = 1;
-      } else {
-        opaqueMesh.geometry.setAttribute('color', opaqueOffAttr);
-        opaqueMat.emissive.setHex(0x000000);
-        opaqueMat.emissiveIntensity = 0;
-        // 안 되는 곳도 건물은 그대로 보이게(회색으로만) — 반투명이면 돔처럼 유리가 많은 건물은 사라져 보였다
-        opaqueMat.transparent = false;
-        opaqueMat.opacity = 1;
-      }
-      opaqueMat.needsUpdate = true;
-    }
-
-    if (transMesh && transMat && transOrigAttr && transOffAttr) {
-      if (state === 'free') {
-        transMesh.geometry.setAttribute('color', transOrigAttr);
-        transMat.emissive.setHex(0x000000);
-        transMat.emissiveIntensity = 0;
-        transMat.opacity = 0.68;
-      } else if (state === 'on') {
-        transMesh.geometry.setAttribute('color', transOrigAttr);
-        transMat.emissive.copy(_glowColor);
-        transMat.emissiveIntensity = 0.72 * s;
-        transMat.opacity = 0.88;
-      } else {
-        transMesh.geometry.setAttribute('color', transOffAttr);
-        transMat.emissive.setHex(0x000000);
-        transMat.emissiveIntensity = 0;
-        transMat.opacity = 0.5;
-      }
-      transMat.needsUpdate = true;
+    // 재질은 그대로 두고 가장자리 빛과 아주 약한 자체 발광으로만 알린다
+    const on = state === 'on';
+    for (const [p, glow] of [[solid, 0.05], [glass, 0.08]] as const) {
+      if (!p) continue;
+      p.m.geometry.setAttribute('color', state === 'off' ? p.off : p.orig);
+      p.mat.emissive.copy(_glowColor);
+      p.mat.emissiveIntensity = on ? glow * s : 0;
+      p.rim.uRim.value.copy(_glowColor);
+      p.rim.uRimK.value = on ? 0.55 * s : 0;
     }
   };
 

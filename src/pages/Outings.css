@@ -868,8 +868,9 @@
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 2px 8px rgba(26, 40, 56, 0.2);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 2px 8px rgba(26, 40, 56, 0.16);
   font-size: 20px;
   font-weight: 700;
   color: var(--color-text);
@@ -897,4 +898,23 @@
 }
 @media (max-width: 340px) {
   .sg3dHint { font-size: 9.5px; padding: 3px 8px; }
+}
+
+/* 갈 수 있는 곳만 이름을 띄우고, 나머지는 작은 동그라미(누르면 이름이 펼쳐진다) */
+.sg3dLabel.isDot {
+  width: 24px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+  justify-content: center;
+}
+.sg3dLabel.isDot::after { inset: -10px; }
+.sg3dLabel.isDot .sg3dEmoji { font-size: 12px; }
+.sg3dLabel.oz-out .sg3dEmoji { filter: grayscale(0.75); opacity: 0.7; }
+.sg3dLock {
+  position: absolute;
+  right: -5px;
+  bottom: -4px;
+  font-size: 9px;
+  line-height: 1;
 }

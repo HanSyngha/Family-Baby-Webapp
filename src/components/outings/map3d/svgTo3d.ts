@@ -219,10 +219,11 @@ export function buildExtrudedLayer(
   height: number,
   yBase = 0,
   minAbsArea = 0.002,
+  ringFilter?: (r: PolyRing) => boolean,
 ): THREE.BufferGeometry | null {
   if (!d) return null;
   const rings = parseSvgRings(d, tf);
-  const shapes = ringsToShapes(rings, minAbsArea);
+  const shapes = ringsToShapes(ringFilter ? rings.filter(ringFilter) : rings, minAbsArea);
   if (shapes.length === 0) return null;
 
   let geo: THREE.BufferGeometry;
@@ -372,117 +373,158 @@ function mulberry32(seed: number) {
 }
 
 /** Sample deterministic world (x, z, scale) positions inside SVG wood/green polygons for instanced trees. */
+/** 지붕 색(선형): 연한 테라코타·회색·베이지 */
+const ROOFS = [[0.46, 0.25, 0.17], [0.36, 0.37, 0.38], [0.52, 0.46, 0.37], [0.42, 0.42, 0.41]];
+
+/** 건물 윤곽마다 높이를 다르게 세워 하나로 합친다(1드로콜). 높이는 바닥 넓이와 고정 난수로 정한다. */
+export function buildBuildingBlocks(
+  d: string | undefined,
+  tf: MapTransform,
+  yBase: number,
+  minH: number,
+  maxH: number,
+): THREE.BufferGeometry | null {
+  if (!d) return null;
+  const shapes = ringsToShapes(parseSvgRings(d, tf), 0.004);
+  if (!shapes.length) return null;
+  const rand = mulberry32(911);
+  const geos = shapes.map(sh => {
+    const area = Math.abs(THREE.ShapeUtils.area(sh.getPoints(1)));
+    const k = Math.min(1, Math.sqrt(area) / 1.4);
+    const h = minH + (maxH - minH) * k * (0.35 + 0.65 * rand());
+    const g = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 1 });
+    g.rotateX(-Math.PI / 2);
+    g.translate(0, yBase, 0);
+    g.deleteAttribute('uv');
+    const n = g.getAttribute('position').count;
+    const tint = 0.5 + rand() * 0.1, warm = 0.05 + rand() * 0.03;
+    const roof = ROOFS[Math.floor(rand() * ROOFS.length)];
+    const c = new Float32Array(n * 3);
+    const nr = g.getAttribute('normal');
+    for (let i = 0; i < n; i++) {
+      const top = nr.getY(i) > 0.9;
+      c[i * 3] = top ? roof[0] : tint + warm; c[i * 3 + 1] = top ? roof[1] : tint; c[i * 3 + 2] = top ? roof[2] : tint - warm;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    return g;
+  });
+  const merged = mergeGeometries(geos, false);
+  for (const g of geos) g.dispose();
+  return merged;
+}
+
+/** 경로 안쪽에 고르게 점을 뿌린다. exclude 경로 안이나 avoid 원 안은 뺀다. */
 export function sampleTreePositions(
   d: string | undefined,
   tf: MapTransform,
   maxTrees: number,
   seed = 1337,
   avoidPoints?: [number, number, number][], // [wx, wz, minRadius]
+  opts: { exclude?: (string | undefined)[]; ringFilter?: (r: PolyRing) => boolean; minDist?: number } = {},
 ): [number, number, number][] {
   if (!d || maxTrees <= 0) return [];
-  const rings = parseSvgRings(d, tf).filter(r => r.pts.length >= 3 && Math.abs(r.area) > 0.08);
+  let rings = parseSvgRings(d, tf).filter(r => r.pts.length >= 3 && Math.abs(r.area) > 0.03);
+  if (opts.ringFilter) rings = rings.filter(opts.ringFilter);
   if (rings.length === 0) return [];
+  const exRings = (opts.exclude ?? []).flatMap(e => (e ? parseSvgRings(e, tf).filter(r => r.pts.length >= 3) : []));
+  const insideOf = (x: number, z: number, rs: PolyRing[]) => {
+    let inside = false;
+    for (const r of rs) if (pointInRing(x, z, r)) inside = !inside;
+    return inside;
+  };
 
   const rand = mulberry32(seed);
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  for (const r of rings) {
-    if (r.minX < minX) minX = r.minX;
-    if (r.maxX > maxX) maxX = r.maxX;
-    if (r.minY < minY) minY = r.minY;
-    if (r.maxY > maxY) maxY = r.maxY;
-  }
+  // 넓은 고리에 더 많이 — 고리를 넓이에 비례해 고른 뒤 그 안에서 뽑는다(빈 곳을 헛돌지 않음)
+  const cum: number[] = [];
+  let total = 0;
+  for (const r of rings) cum.push((total += Math.abs(r.area)));
+  const minD = opts.minDist ?? Math.max(0.3, Math.sqrt(total / maxTrees) * 0.62);
+  const cell = new Map<string, [number, number][]>();
+  const key = (a: number, b: number) => a + ',' + b;
 
   const out: [number, number, number][] = [];
-  const attempts = maxTrees * 9;
-  const minDistSq = Math.pow(Math.max(0.45, Math.hypot(maxX - minX, maxY - minY) / Math.sqrt(maxTrees * 3.5)), 2);
-
+  const attempts = maxTrees * 8;
   for (let a = 0; a < attempts && out.length < maxTrees; a++) {
-    const x = minX + rand() * (maxX - minX);
-    const z = minY + rand() * (maxY - minY);
-    // Even-odd inside check across rings
-    let inside = false;
-    for (const r of rings) {
-      if (pointInRing(x, z, r)) inside = !inside;
-    }
-    if (!inside) continue;
-
-    if (avoidPoints) {
-      let tooClose = false;
-      for (const [ax, az, ar] of avoidPoints) {
-        const dx = x - ax, dz = z - az;
-        if (dx * dx + dz * dz < ar * ar) {
-          tooClose = true;
-          break;
-        }
-      }
-      if (tooClose) continue;
-    }
-
+    const pick = rand() * total;
+    const r = rings[cum.findIndex(c => c >= pick)] ?? rings[0];
+    const x = r.minX + rand() * (r.maxX - r.minX);
+    const z = r.minY + rand() * (r.maxY - r.minY);
+    if (!pointInRing(x, z, r) || !insideOf(x, z, rings)) continue;
+    if (avoidPoints?.some(([ax, az, ar]) => (x - ax) ** 2 + (z - az) ** 2 < ar * ar)) continue;
+    const cx = Math.floor(x / minD), cz = Math.floor(z / minD);
     let crowd = false;
-    for (let k = Math.max(0, out.length - 40); k < out.length; k++) {
-      const dx = x - out[k][0], dz = z - out[k][1];
-      if (dx * dx + dz * dz < minDistSq) {
-        crowd = true;
-        break;
-      }
+    for (let i = -1; i <= 1 && !crowd; i++) for (let j = -1; j <= 1 && !crowd; j++) {
+      crowd = !!cell.get(key(cx + i, cz + j))?.some(q => (q[0] - x) ** 2 + (q[1] - z) ** 2 < minD * minD);
     }
-    if (crowd) continue;
-
-    out.push([x, z, 0.72 + rand() * 0.56]);
+    if (crowd || (exRings.length && insideOf(x, z, exRings))) continue;
+    const k = key(cx, cz);
+    const list = cell.get(k);
+    if (list) list.push([x, z]); else cell.set(k, [[x, z]]);
+    out.push([x, z, 0.7 + rand() * 0.6]);
   }
   return out;
 }
 
-/** Build a 2-draw-call instanced tropical tree forest (trunks + stylized layered foliage crowns). */
+/** 나무 숲: 줄기 1 + 뭉게뭉게한 수관 1 = 2드로콜. 수관은 아래가 어둡고 위가 밝다. */
 export function buildInstancedTrees(
-  positions: [number, number, number][],
+  positions: ([number, number, number] | [number, number, number, number])[], // x, z, 크기, (선택) 바닥 높이
   baseY: number,
   treeHeight = 0.95,
 ): THREE.Group {
   const group = new THREE.Group();
   if (positions.length === 0) return group;
+  const H = treeHeight;
+  const trunkGeo = new THREE.CylinderGeometry(0.035 * H, 0.06 * H, 0.42 * H, 5, 1, true);
+  trunkGeo.translate(0, 0.21 * H, 0);
 
-  const trunkGeo = new THREE.CylinderGeometry(0.055 * treeHeight, 0.095 * treeHeight, 0.36 * treeHeight, 5);
-  trunkGeo.translate(0, 0.18 * treeHeight, 0);
+  const lobes: [number, number, number, number, number][] = [
+    [0, 0.6, 0, 0.31, 1], [0.2, 0.5, 0.1, 0.21, 0], [-0.17, 0.52, 0.13, 0.2, 0], [0.02, 0.5, -0.2, 0.21, 0],
+  ];
+  const parts = lobes.map(([x, y, z, rad, det]) => {
+    const g = new THREE.IcosahedronGeometry(rad * H, det);
+    g.scale(1, 0.84, 1);
+    g.translate(x * H, y * H, z * H);
+    return g;
+  });
+  const crownGeo = mergeGeometries(parts, false);
+  for (const g of parts) g.dispose();
+  // 수관 전체를 하나의 둥근 덩어리처럼 비추도록 법선을 중심에서 바깥으로, 색은 아래로 갈수록 어둡게
+  const pos = crownGeo.getAttribute('position');
+  const nor = crownGeo.getAttribute('normal');
+  const col = new Float32Array(pos.count * 3);
+  const v = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    n.fromBufferAttribute(nor, i);
+    v.y -= 0.46 * H;
+    n.multiplyScalar(0.55).add(v.normalize()).normalize();
+    nor.setXYZ(i, n.x, n.y, n.z);
+    const sh = 0.5 + 0.6 * Math.min(1, Math.max(0, (pos.getY(i) / H - 0.34) / 0.5));
+    col[i * 3] = sh; col[i * 3 + 1] = sh; col[i * 3 + 2] = sh * 0.94;
+  }
+  crownGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
 
-  // Merge two stacked low-poly foliage spheres/cones into 1 crown geometry
-  const c1 = new THREE.DodecahedronGeometry(0.32 * treeHeight, 0);
-  c1.scale(1.05, 0.85, 1.05);
-  c1.translate(0, 0.52 * treeHeight, 0);
-  const c2 = new THREE.DodecahedronGeometry(0.22 * treeHeight, 0);
-  c2.scale(1.0, 0.88, 1.0);
-  c2.translate(0.04 * treeHeight, 0.76 * treeHeight, -0.02 * treeHeight);
-  const crownGeo = mergeGeometries([c1, c2], false);
-  c1.dispose();
-  c2.dispose();
-
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x8e6746, roughness: 0.92, metalness: 0 });
-  const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84, metalness: 0.02, flatShading: true });
-
-  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, positions.length);
-  const crowns = new THREE.InstancedMesh(crownGeo, crownMat, positions.length);
-  trunks.frustumCulled = false;
-  crowns.frustumCulled = false;
+  const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshLambertMaterial({ color: 0x7a5a40 }), positions.length);
+  const crowns = new THREE.InstancedMesh(crownGeo, new THREE.MeshLambertMaterial({ vertexColors: true }), positions.length);
+  trunks.frustumCulled = crowns.frustumCulled = false;
+  crowns.castShadow = true;
 
   const dummy = new THREE.Object3D();
-  const palette = [0x4ba84f, 0x62be5b, 0x3b8f48, 0x76c963, 0x2f8245];
-  const col = new THREE.Color();
-
+  // 배경이라 채도와 명암 차이를 낮춘다 — 대표 건물이 먼저 보여야 한다
+  const palette = [0x5f9a52, 0x74a85a, 0x528a4c, 0x85b560, 0x4a7f48, 0x689f58];
+  const c = new THREE.Color();
+  const rand = mulberry32(positions.length * 13 + 5);
   for (let i = 0; i < positions.length; i++) {
-    const [x, z, s] = positions[i];
-    dummy.position.set(x, baseY, z);
-    dummy.rotation.set(0, (i * 2.39996) % (Math.PI * 2), 0);
-    dummy.scale.set(s, s * (0.92 + (i % 5) * 0.05), s);
+    const [x, z, s, y] = positions[i];
+    dummy.position.set(x, y ?? baseY, z);
+    dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+    dummy.scale.set(s * (0.88 + rand() * 0.3), s * (0.85 + rand() * 0.4), s * (0.88 + rand() * 0.3));
     dummy.updateMatrix();
     trunks.setMatrixAt(i, dummy.matrix);
     crowns.setMatrixAt(i, dummy.matrix);
-    col.setHex(palette[i % palette.length]);
-    crowns.setColorAt(i, col);
+    c.setHex(palette[Math.floor(rand() * palette.length)]).multiplyScalar(0.92 + rand() * 0.16);
+    crowns.setColorAt(i, c);
   }
-  trunks.instanceMatrix.needsUpdate = true;
-  crowns.instanceMatrix.needsUpdate = true;
-  if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
-
   group.add(trunks, crowns);
   return group;
 }
