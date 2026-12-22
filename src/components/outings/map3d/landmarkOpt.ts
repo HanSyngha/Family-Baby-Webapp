@@ -39,7 +39,7 @@ const MODELS: Record<LandmarkKind, () => Landmark> = {
   merlion: buildMerlion,
 };
 
-export type HighlightState = 'on' | 'free' | 'off';
+export type HighlightState = 'on' | 'off';
 
 export interface OptimizedLandmark {
   group: THREE.Group;
@@ -132,12 +132,12 @@ function bakeVertexColors(
   const gr = _tmpColor.g;
   const b = _tmpColor.b;
 
-  // 못 가는 곳: 채도만 빼고 살짝 어둡게(재질·음영은 그대로)
+  // 못 가는 곳: 빨간색으로 칠한다(2026-12-22 승하). 밝기 차이는 남겨 모양이 보이게
   const lum = r * 0.2126 + gr * 0.7152 + b * 0.0722;
-  const mixOff = (v: number) => (lum + (v - lum) * 0.22) * 0.72 + 0.05;
-  const or = mixOff(r);
-  const og = mixOff(gr);
-  const ob = mixOff(b);
+  const shade = Math.min(1, 0.32 + Math.sqrt(lum) * 0.75);
+  const or = 0.82 * shade;
+  const og = 0.07 * shade + lum * 0.1;
+  const ob = 0.055 * shade + lum * 0.09;
   const nor = g.getAttribute('normal');
   const rm = new Float32Array(count * 2);
 
@@ -352,6 +352,7 @@ export function createOptimizedLandmark(kind: LandmarkKind, addShadowDisc = true
       p.m.geometry.setAttribute('color', state === 'off' ? p.off : p.orig);
       p.mat.emissive.copy(_glowColor);
       p.mat.emissiveIntensity = on ? glow * s : 0;
+      if (p === glass) p.mat.opacity = state === 'off' ? 0.55 : GLASS_OPACITY;
       p.rim.uRim.value.copy(_glowColor);
       p.rim.uRimK.value = on ? 0.55 * s : 0;
     }

@@ -1,6 +1,10 @@
 /* 나들이 이용권 지도 — 280/360/768/1920 */
 
 .oz {
+  /* 지도의 뜻은 표 색과 상관없이 늘 같다: 파랑=이 표로 입장, 초록=무료, 빨강=못 감 */
+  --zone-in: #2F6FD0;
+  --zone-free: #1E9A40;
+  --zone-out: #D9332B;
   width: 100%;
   min-height: 100%;
   padding-bottom: calc(var(--tab-bar-height) + env(safe-area-inset-bottom) + 40px);
@@ -342,9 +346,9 @@
   z-index: 1;
 }
 .ozLabel > span { font-size: 11px; }
-.ozLabel.oz-in { background: var(--oz-c); color: #FFFFFF; border-color: #FFFFFF; z-index: 2; }
-.ozLabel.oz-free { background: #FFFFFF; color: #2F6B22; border-color: #8CCB78; }
-.ozLabel.oz-out { background: rgba(255, 255, 255, 0.94); color: #8E857A; border-color: #DCD5CA; font-weight: 700; }
+.ozLabel.oz-in { background: var(--zone-in); color: #FFFFFF; border-color: #FFFFFF; z-index: 2; }
+.ozLabel.oz-free { background: var(--zone-free); color: #FFFFFF; border-color: #FFFFFF; }
+.ozLabel.oz-out { background: var(--zone-out); color: #FFFFFF; border-color: #FFFFFF; }
 .ozLabel.ozSel { transform: translate(calc(var(--ax, -50%) + var(--dx, 0px) * var(--inv, 1)), calc(-50% + var(--dy, 0px) * var(--inv, 1))) scale(calc(var(--inv, 1) * 1.1)); box-shadow: 0 0 0 3px rgba(35, 25, 15, 0.16), 0 3px 10px rgba(40, 36, 30, 0.2); z-index: 3; }
 
 .ozPoi {
@@ -379,9 +383,9 @@
 }
 .ozLegend span { display: inline-flex; align-items: center; gap: 5px; }
 .ozLegend i { width: 12px; height: 12px; border-radius: 4px; display: inline-block; }
-.ozLegend .lgIn { background: var(--oz-c); }
-.ozLegend .lgFree { background: #8CCB78; }
-.ozLegend .lgOut { background: #DCD6CD; border: 1.5px dashed #ADA498; }
+.ozLegend .lgIn { background: var(--zone-in); }
+.ozLegend .lgFree { background: var(--zone-free); }
+.ozLegend .lgOut { background: var(--zone-out); }
 
 .ozHint {
   margin: 10px 4px 0;
@@ -442,9 +446,9 @@
 }
 .ozChip:active { transform: scale(0.97); }
 .ozChip small { font-weight: 600; opacity: 0.85; }
-.ozChip.in { background: color-mix(in srgb, var(--oz-c) 13%, #FFF); color: color-mix(in srgb, var(--oz-c) 80%, #000); border-color: color-mix(in srgb, var(--oz-c) 35%, transparent); }
+.ozChip.in { background: #E6EEFA; color: #1F4F9C; border-color: #B4CBEE; }
 .ozChip.free { background: #EEF7E8; color: #2F6B22; border-color: #CBE6BE; }
-.ozChip.out { background: var(--color-bg); color: var(--color-text-secondary); border-color: var(--color-border-light); }
+.ozChip.out { background: #FDECEA; color: #A8231C; border-color: #F2BDB8; }
 .ozChip.cur { box-shadow: 0 0 0 2px var(--color-text); }
 
 .ozNotes {
@@ -470,9 +474,9 @@
   padding: 4px 9px;
   white-space: nowrap;
 }
-.ozBadge.in { background: var(--oz-c); color: #FFF; }
-.ozBadge.free { background: #EEF7E8; color: #2F6B22; }
-.ozBadge.out { background: var(--color-bg-secondary); color: var(--color-text-secondary); }
+.ozBadge.in { background: var(--zone-in); color: #FFF; }
+.ozBadge.free { background: var(--zone-free); color: #FFF; }
+.ozBadge.out { background: var(--zone-out); color: #FFF; }
 .ozClose {
   width: 40px;
   height: 40px;
@@ -740,12 +744,12 @@
 }
 .sg3dLeader.isPlacePin line { stroke: rgba(255, 255, 255, 0.92); }
 .sg3dLeader.isPlacePin circle { fill: #E0457B; }
-.sg3dLeader.oz-in line { stroke: var(--oz-c, #2F6FD0); stroke-width: 1.8; }
-.sg3dLeader.oz-in circle { fill: var(--oz-c, #2F6FD0); }
-.sg3dLeader.oz-free line { stroke: rgba(71, 189, 94, 0.85); }
-.sg3dLeader.oz-free circle { fill: #47BD5E; }
-.sg3dLeader.oz-out line { stroke: rgba(160, 156, 150, 0.52); stroke-dasharray: 2.5 2.5; }
-.sg3dLeader.oz-out circle { fill: #A4A099; }
+.sg3dLeader.oz-in line { stroke: var(--zone-in); stroke-width: 1.8; }
+.sg3dLeader.oz-in circle { fill: var(--zone-in); }
+.sg3dLeader.oz-free line { stroke: var(--zone-free); stroke-width: 1.8; }
+.sg3dLeader.oz-free circle { fill: var(--zone-free); }
+.sg3dLeader.oz-out line { stroke: var(--zone-out); stroke-width: 1.8; }
+.sg3dLeader.oz-out circle { fill: var(--zone-out); }
 
 .sg3dLabels {
   position: absolute;
@@ -797,24 +801,22 @@
 .sg3dPlaceLabel:active { filter: brightness(0.95); }
 
 .sg3dZoneLabel.oz-in {
-  background: var(--oz-c, #2F6FD0);
+  background: var(--zone-in);
   color: #FFFFFF;
   border-color: rgba(255, 255, 255, 0.95);
-  box-shadow: 0 2px 12px color-mix(in srgb, var(--oz-c, #2F6FD0) 58%, rgba(0, 0, 0, 0.28));
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--zone-in) 58%, rgba(0, 0, 0, 0.28));
   z-index: 3;
 }
 .sg3dZoneLabel.oz-free {
-  background: rgba(255, 255, 255, 0.94);
-  color: #1E6126;
-  border-color: #54BC5C;
+  background: var(--zone-free);
+  color: #FFFFFF;
+  border-color: rgba(255, 255, 255, 0.95);
   z-index: 2;
 }
 .sg3dZoneLabel.oz-out {
-  background: rgba(244, 242, 238, 0.72);
-  color: #7A756D;
-  border-color: rgba(198, 194, 186, 0.8);
-  font-weight: 700;
-  box-shadow: 0 1px 4px rgba(20, 30, 42, 0.14);
+  background: var(--zone-out);
+  color: #FFFFFF;
+  border-color: rgba(255, 255, 255, 0.95);
   z-index: 1;
 }
 .sg3dZoneLabel.isSel {
@@ -828,11 +830,6 @@
     padding: 1.5px 5.5px 1.5px 4.5px;
     font-size: 9px;
     gap: 2px;
-  }
-  .sg3dZoneLabel.oz-out {
-    min-height: 17px;
-    padding: 1px 4.5px 1px 3.5px;
-    font-size: 8.2px;
   }
   .sg3dPlaceLabel {
     min-height: 21px;
@@ -900,21 +897,5 @@
   .sg3dHint { font-size: 9.5px; padding: 3px 8px; }
 }
 
-/* 갈 수 있는 곳만 이름을 띄우고, 나머지는 작은 동그라미(누르면 이름이 펼쳐진다) */
-.sg3dLabel.isDot {
-  width: 24px;
-  min-height: 24px;
-  height: 24px;
-  padding: 0;
-  justify-content: center;
-}
-.sg3dLabel.isDot::after { inset: -10px; }
-.sg3dLabel.isDot .sg3dEmoji { font-size: 12px; }
-.sg3dLabel.oz-out .sg3dEmoji { filter: grayscale(0.75); opacity: 0.7; }
-.sg3dLock {
-  position: absolute;
-  right: -5px;
-  bottom: -4px;
-  font-size: 9px;
-  line-height: 1;
-}
+.sg3dMark { font-weight: 900; margin-left: 1px; }
+.sg3dZoneLabel.oz-free .sg3dMark { font-size: 0.86em; padding: 1px 4px; border-radius: var(--radius-full); background: #FFFFFF; color: #187A33; }

@@ -268,10 +268,10 @@ export default function Outings() {
             </Suspense>
 
             {place && ticket ? (
-              <div className="ozLegend" style={{ '--oz-c': ticket.color } as CSSProperties}>
-                <span><i className="lgIn" />{ticket.id === 'free' ? '무료' : `${ticket.name} 입장 가능`}</span>
-                {ticket.id !== 'free' && <span><i className="lgFree" />무료</span>}
-                <span><i className="lgOut" />이 표로는 안 됨</span>
+              <div className="ozLegend">
+                {ticket.covers.length > 0 && <span><i className="lgIn" />{ticket.name} 입장</span>}
+                <span><i className="lgFree" />무료</span>
+                <span><i className="lgOut" />못 가는 곳</span>
               </div>
             ) : !place ? (
               <div className="sgLegend">
@@ -513,10 +513,10 @@ function VenueBodyFallback({
 
         <div className="ozMapCard" data-no-tab-swipe>
           <OutingMap venue={venue} ticket={ticket} selectedId={selId} onSelect={onPickZone} />
-          <div className="ozLegend" style={{ '--oz-c': ticket.color } as CSSProperties}>
-            <span><i className="lgIn" />{ticket.id === 'free' ? '무료' : `${ticket.name} 입장 가능`}</span>
-            {ticket.id !== 'free' && <span><i className="lgFree" />무료</span>}
-            <span><i className="lgOut" />이 표로는 안 됨</span>
+          <div className="ozLegend">
+            {ticket.covers.length > 0 && <span><i className="lgIn" />{ticket.name} 입장</span>}
+            <span><i className="lgFree" />무료</span>
+            <span><i className="lgOut" />못 가는 곳</span>
           </div>
         </div>
 

@@ -42,7 +42,6 @@ export interface LabelAnchor {
   /** Optional screen-space offset preference in px [dx, dy] so labels never cover landmarks */
   screenOffset?: [number, number];
   access?: Access;
-  evening?: boolean;
   minor?: boolean;
 }
 
@@ -955,51 +954,47 @@ function createCustomPavilion(kind: 'indoor' | 'fireworks' | 'xmas', scale: numb
   return { mesh, mat, origHex };
 }
 
-function applyZoneAccessVisuals(zv: ZoneVisual, access: Access, ticketColor: string, isSelected: boolean) {
-  zv.access = access;
-  const col = new THREE.Color(ticketColor);
-  const freeCol = new THREE.Color(0x47bd5e);
-  const outCol = new THREE.Color(0xb6b2aa);
+/** 표 색과 상관없이 지도에서는 늘 같은 뜻: 파랑=이 표로 입장, 초록=무료, 빨강=못 감 */
+const ACCESS_HEX: Record<Access, number> = { in: 0x2f6fd0, free: 0x22a447, out: 0xe0342b };
 
-  // 건물 재질은 그대로 두고, 바닥 테두리·빛 원판·가장자리 빛으로만 알린다. 빛기둥은 고른 한 곳만.
-  const inOrFree = access !== 'out';
-  const zoneCol = access === 'in' ? col : access === 'free' ? freeCol : outCol;
+function applyZoneAccessVisuals(zv: ZoneVisual, access: Access, isSelected: boolean) {
+  zv.access = access;
+  const can = access !== 'out';
+  const zoneCol = new THREE.Color(ACCESS_HEX[access]);
+  // 저녁 행사 구역은 낮에 무료인 구역을 덮고 있어 바닥은 칠하지 않는다(건물만 빨강)
+  const quiet = !can && !!zv.zone.evening;
   zv.targetY = zv.baseY + (isSelected ? 0.06 : 0);
   if (zv.slabMat) {
     zv.slabMat.color.copy(zoneCol);
     zv.slabMat.emissive.copy(zoneCol);
-    zv.slabMat.emissiveIntensity = access === 'in' ? 0.14 : 0;
-    zv.slabMat.opacity = access === 'in' ? (isSelected ? 0.34 : 0.2) : access === 'free' ? 0.14 : zv.zone.evening ? 0.04 : 0.16;
+    zv.slabMat.emissiveIntensity = can ? 0.16 : 0.1;
+    zv.slabMat.opacity = quiet ? 0.03 : can ? (isSelected ? 0.4 : 0.26) : 0.42;
   }
   if (zv.borderMat) {
     zv.borderMat.color.copy(zoneCol);
     zv.borderMat.emissive.copy(zoneCol);
-    zv.borderMat.emissiveIntensity = access === 'in' ? 0.7 : access === 'free' ? 0.15 : 0;
-    zv.borderMat.opacity = access === 'in' ? 1 : access === 'free' ? 0.75 : 0.35;
+    zv.borderMat.emissiveIntensity = 0.7;
+    zv.borderMat.opacity = quiet ? 0.2 : 1;
   }
   const grow = isSelected ? 1.08 : 1;
   for (const lm of zv.landmarks) {
-    lm.setState(access === 'in' ? 'on' : access === 'free' ? 'free' : 'off', access === 'in' ? ticketColor : undefined, isSelected ? 1 : 0.85);
+    lm.setState(can ? 'on' : 'off', ACCESS_HEX[access], isSelected ? 1 : 0.85);
     lm.group.scale.setScalar(zv.baseScale * grow);
   }
   for (const cm of zv.customMeshes) {
-    cm.mat.color.setHex(cm.origHex);
-    if (!inOrFree) {
-      const l = cm.mat.color.r * 0.2126 + cm.mat.color.g * 0.7152 + cm.mat.color.b * 0.0722;
-      cm.mat.color.lerp(new THREE.Color(l, l, l), 0.8).multiplyScalar(0.75);
-    }
-    cm.mat.emissive.copy(col);
-    cm.mat.emissiveIntensity = access === 'in' ? 0.12 : 0;
+    cm.mat.color.setHex(can ? cm.origHex : ACCESS_HEX.out);
+    cm.mat.emissive.copy(zoneCol);
+    cm.mat.emissiveIntensity = can ? 0.12 : 0;
     cm.mesh.scale.setScalar(grow);
   }
   if (zv.beaconRing && zv.beaconMat) {
-    zv.beaconRing.visible = access === 'in' || isSelected;
-    zv.beaconMat.color.set(isSelected ? 0xffd15c : ticketColor);
-    zv.beaconMat.opacity = isSelected ? 1 : 0.92;
+    zv.beaconRing.visible = can || isSelected;
+    zv.beaconMat.color.copy(zoneCol);
+    zv.beaconMat.opacity = 1;
   }
   if (zv.glowBeam && zv.glowBeamMat) {
     zv.glowBeam.visible = isSelected;
-    zv.glowBeamMat.color.set(access === 'in' ? ticketColor : 0xffd56b);
+    zv.glowBeamMat.color.copy(zoneCol);
     zv.glowBeamMat.opacity = 0.5;
   }
 }
@@ -1269,7 +1264,6 @@ function buildOsmPlaceScene(venue: Venue, quality: QualityTier): BuiltScene {
       pinBase,
       screenOffset: ZONE_SCREEN_OFFSETS[venue.id]?.[zone.id],
       access: 'out',
-      evening: zone.evening,
       minor: zone.minorLabel,
     });
   }
@@ -1329,7 +1323,7 @@ function buildOsmPlaceScene(venue: Venue, quality: QualityTier): BuiltScene {
       for (let i = 0; i < zoneVisuals.length; i++) {
         const zv = zoneVisuals[i];
         const a = accessOf(zv.zone, ticket);
-        applyZoneAccessVisuals(zv, a, ticket.color, selectedId === zv.zone.id);
+        applyZoneAccessVisuals(zv, a, selectedId === zv.zone.id);
         anchors[i].access = a;
       }
     },
@@ -1788,7 +1782,7 @@ function buildJewelDioramaScene(venue: Venue, quality: QualityTier): BuiltScene 
       for (let i = 0; i < zoneVisuals.length; i++) {
         const zv = zoneVisuals[i];
         const a = accessOf(zv.zone, ticket);
-        applyZoneAccessVisuals(zv, a, ticket.color, selectedId === zv.zone.id);
+        applyZoneAccessVisuals(zv, a, selectedId === zv.zone.id);
         anchors[i].access = a;
       }
     },

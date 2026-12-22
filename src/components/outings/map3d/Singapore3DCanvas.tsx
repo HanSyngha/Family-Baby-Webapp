@@ -7,7 +7,7 @@
 // - Zero-overlap 3D-projected Korean pill labels with >=40px touch targets
 // - Vertical page scroll preserved via touch-action: pan-y
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { Ticket, Venue } from '../types';
 import { accessOf } from '../access';
@@ -913,14 +913,12 @@ export default function Singapore3DCanvas({
 
   const anchors = engineRef.current?.built?.anchors ?? [];
   const isNarrow = viewportW < 420;
-  const activeColor = ticket?.color ?? '#E0457B';
 
   return (
     <div
       ref={mountRef}
       data-no-tab-swipe
       className={`sg3dViewport${venue ? ' isPlace' : ' isOverview'}`}
-      style={{ '--oz-c': activeColor } as CSSProperties}
       data-label-v={labelVersion}
     >
       {/* Crisp thin SVG leader lines connecting floating tags to their 3D landmarks */}
@@ -964,15 +962,15 @@ export default function Singapore3DCanvas({
               key={a.id}
               ref={n => setLabelRef(a.id, n)}
               type="button"
-              className={`sg3dLabel sg3dZoneLabel oz-${acc}${isSel ? ' isSel' : ''}${acc !== 'in' && !isSel ? ' isDot' : ''}`}
+              className={`sg3dLabel sg3dZoneLabel oz-${acc}${isSel ? ' isSel' : ''}`}
               onClick={() => onSelectZone(a.id)}
               aria-label={`${a.text} — ${acc === 'in' ? '입장 가능' : acc === 'free' ? '무료' : '이 표로 안 됨'}`}
             >
               <span className="sg3dEmoji" aria-hidden="true">
                 {a.emoji}
               </span>
-              {acc === 'out' && <span className="sg3dLock" aria-hidden="true">{a.evening ? '🌙' : '🔒'}</span>}
-              {(acc === 'in' || isSel) && <span>{a.shortText}</span>}
+              <span>{a.shortText}</span>
+              <b className="sg3dMark" aria-hidden="true">{acc === 'in' ? '✓' : acc === 'free' ? '무료' : '✕'}</b>
             </button>
           );
         })}

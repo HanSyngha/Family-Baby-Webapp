@@ -10,9 +10,10 @@ interface Props {
   onSelect: (zoneId: string) => void;
 }
 
-const FREE_FILL = '#5DBB63';
-const FREE_STROKE = '#3E9B45';
-const OUT_STROKE = '#8F877B';
+const IN_COLOR = '#2F6FD0';
+const FREE_FILL = '#1E9A40';
+const FREE_STROKE = '#1E9A40';
+const OUT_STROKE = '#D9332B';
 const MAX_SCALE = 5;
 
 function shapeCenter(s: ZoneShape): { x: number; y: number } {
@@ -41,9 +42,9 @@ function ZoneShapeEl({ zone, access, color, selected, u, zs, onSelect }: {
   }
   let fill: string, fillOpacity: number, stroke: string, strokeWidth: number, dash: string | undefined;
   if (access === 'in') { fill = color; fillOpacity = 0.45; stroke = color; strokeWidth = selected ? 3.4 : 2.4; dash = undefined; }
-  else if (access === 'free') { fill = FREE_FILL; fillOpacity = 0.26; stroke = FREE_STROKE; strokeWidth = selected ? 3 : 1.7; dash = undefined; }
-  else if (zone.evening) { fill = '#000000'; fillOpacity = 0; stroke = '#B0566E'; strokeWidth = selected ? 2.6 : 1.6; dash = '5 4'; }
-  else { fill = 'url(#oz-hatch)'; fillOpacity = 1; stroke = OUT_STROKE; strokeWidth = selected ? 2.6 : 1.5; dash = '5 4'; }
+  else if (access === 'free') { fill = FREE_FILL; fillOpacity = 0.42; stroke = FREE_STROKE; strokeWidth = selected ? 3.4 : 2.4; dash = undefined; }
+  else if (zone.evening) { fill = '#000000'; fillOpacity = 0; stroke = OUT_STROKE; strokeWidth = selected ? 2.6 : 1.6; dash = '5 4'; }
+  else { fill = OUT_STROKE; fillOpacity = 0.45; stroke = OUT_STROKE; strokeWidth = selected ? 2.6 : 1.5; dash = '5 4'; }
   // 확대해도 테두리는 화면에서 같은 굵기로
   strokeWidth /= zs;
   const geom = (props: Record<string, unknown>) => (
@@ -210,18 +211,12 @@ export default function OutingMap({ venue, ticket, selectedId, onSelect }: Props
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})`, '--inv': `${1 / view.s}` } as CSSProperties}
       >
         <svg viewBox={venue.viewBox.join(' ')} className="ozSvg" role="img" aria-label={`${venue.name} 지도`}>
-          <defs>
-            <pattern id="oz-hatch" width={10 * u} height={10 * u} patternUnits="userSpaceOnUse" patternTransform={`rotate(45) scale(${1 / view.s})`}>
-              <rect width={10 * u} height={10 * u} fill="#8F877B" fillOpacity="0.2" />
-              <rect width={3 * u} height={10 * u} fill="#6F675C" fillOpacity="0.32" />
-            </pattern>
-          </defs>
           <g onClick={venue.baseZoneId ? () => onSelect(venue.baseZoneId!) : undefined}>{venue.base}</g>
           {ordered.map(z => {
             const a = accessOf(z, ticket);
             return (
               <g key={`${z.id}-${ticket.id}`} className={a === 'in' ? 'ozPop' : undefined}>
-                <ZoneShapeEl zone={z} access={a} color={ticket.color} selected={selectedId === z.id} u={u} zs={view.s} onSelect={() => onSelect(z.id)} />
+                <ZoneShapeEl zone={z} access={a} color={IN_COLOR} selected={selectedId === z.id} u={u} zs={view.s} onSelect={() => onSelect(z.id)} />
               </g>
             );
           })}
