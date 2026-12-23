@@ -287,6 +287,7 @@ export class CinemaCameraDirector {
     legIdx: number | null;
     phase: 'dwell' | 'move' | 'transition';
     rawProgress: number;
+    moveZoom: number;
     easedProgress: number;
     fastCommute?: boolean;
     playing: boolean;
@@ -308,6 +309,7 @@ export class CinemaCameraDirector {
       legIdx,
       phase,
       rawProgress,
+      moveZoom,
       easedProgress,
       fastCommute = false,
       playing,
@@ -511,12 +513,9 @@ export class CinemaCameraDirector {
                 goal.viewOffsetRatio = 0.08;
               }
 
-              // 이동 줌: 출발 직후 멀어져 두 곳을 모두 담고, 도착 직전에 다시 가까워진다(비행기는 자체 상승·하강 연출)
+              // 이동 줌: 멀어져 두 곳을 모두 담은 다음 출발하고, 도착한 다음 다시 가까워진다(시간 배분은 timeline.ts)(비행기는 자체 상승·하강 연출)
               if (leg.mode !== 'plane') {
-                const homeward = (r?: StoryStop['role']) => r === 'home' || r === 'pickup' || r === 'dropoff';
-                const zoomOut = fastCommute && homeward(leg.from.role) ? 1 : smootherstep(0, 0.34, rawProgress);
-                const zoomIn = fastCommute && homeward(leg.to.role) ? 1 : 1 - smootherstep(0.7, 1, rawProgress);
-                routeZoom = Math.min(zoomOut, zoomIn);
+                routeZoom = moveZoom;
                 this.blendToFit(goal, journeyStops(ch, stopIdx, true, fastCommute), routeZoom, halfTanV, halfTanH, viewportH, tiles);
               }
             }

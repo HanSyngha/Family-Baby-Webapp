@@ -105,6 +105,10 @@ export interface TimelineSegment {
   fromChapterIdx?: number;
   /** 4번째 장 이후 빠른 출·귀가 연속 카메라 구간 여부 */
   fastCommute?: boolean;
+  /** move: 지도가 멀어지는 동안 탈것이 출발지에서 기다리는 시간 */
+  leadSec?: number;
+  /** move: 탈것이 도착한 뒤 지도가 다시 확대되는 시간 */
+  tailSec?: number;
   startSec: number;
   endSec: number;
   durSec: number;
@@ -124,7 +128,7 @@ export interface StoryTimeline {
   totalSec: number;
 }
 
-/** 이동 시간: 짧은 이동 3.2초, 먼 이동 최대 6초, 비행 4~8.6초(2026-12-24 '이동이 지나치게 빠르다'는 의견으로 늘림). */
+/** 이동 시간: 달리는 시간만 — 짧은 이동 2.8초, 먼 이동 최대 5.2초, 비행 4~8.6초(2026-12-24 '이동이 지나치게 빠르다'는 의견으로 늘림). */
 export function legDurationSec(a: StoryStop, b: StoryStop, mode: StoryMode = 'car'): number {
   const distKm = haversineKm(a.lat, a.lng, b.lat, b.lng);
   if (mode === 'plane') {
@@ -134,8 +138,14 @@ export function legDurationSec(a: StoryStop, b: StoryStop, mode: StoryMode = 'ca
     }
     return Math.min(6.2, 4 + (distKm / 1000) * 2.2);
   }
-  const sec = 3.2 + Math.log2(Math.max(1, distKm / 5)) * 0.6;
-  return Math.min(6, sec);
+  const sec = 2.8 + Math.log2(Math.max(1, distKm / 5)) * 0.5;
+  return Math.min(5.2, sec);
+}
+
+/** 지도가 멀어지거나 다시 가까워지는 데 쓰는 시간. 가까운 곳은 거의 안 멀어지므로 짧게. */
+function zoomSec(a: StoryStop, b: StoryStop): number {
+  const distKm = haversineKm(a.lat, a.lng, b.lat, b.lng);
+  return Math.min(1.5, 0.5 + Math.log2(Math.max(1, distKm / 3)) * 0.22);
 }
 
 /** 머묾 시간: 사진 없는 자리는 짧게, 사진 있는 자리는 카드가 넘어갈 여유. */
@@ -201,7 +211,7 @@ export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 
       }
     }
 
-    // 처음 세 장(ci < 3)은 집→태우기→첫 장소를 여유 있게(각 3.6초), 4번째 장부터는 출가 전체 약 4.6초 · 귀가 전체 약 4.1초
+    // 처음 세 장(ci < 3)은 집→태우기→첫 장소를 여유 있게(각 2.8초), 4번째 장부터는 쉬지 않고 이어서
     const fastOutbound = !isMoveIn && mode === 'story' && ci >= 3 && outEndIdx > 0;
     const fastReturn = !isMoveIn && mode === 'story' && ci >= 3 && retStartIdx < n - 1;
 
@@ -222,9 +232,9 @@ export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 
       } else if (fastOutbound && si < outEndIdx) {
         isFastDwell = true;
         if (outLegCount >= 2) {
-          dDur = st.role === 'pickup' ? 0.42 : 0.14;
+          dDur = st.role === 'pickup' ? 0.6 : 1; // 첫 자리는 새 하루의 경로가 화면에 다 들어올 때까지 기다렸다 출발
         } else {
-          dDur = 0.28;
+          dDur = 1;
         }
       } else if (fastReturn && si > retStartIdx) {
         isFastDwell = true;
@@ -251,45 +261,52 @@ export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 
         let isFastMove = false;
 
         if (isMoveIn) {
-          mDur = 3.8;
+          mDur = 3;
         } else if (si < outEndIdx) {
           if (fastOutbound) {
             isFastMove = true;
-            // 출가 전체 합계 약 4.6초 — 집·태우기·첫 장소를 한 화면에 담은 채 지나가고 첫 장소에서만 확대
-            mDur = outLegCount >= 2 ? 2 : 3.6;
+            // 집·태우기·첫 장소를 한 화면에 담은 채 지나가고 첫 장소에서만 확대
+            mDur = outLegCount >= 2 ? 2 : 3;
           } else {
-            // 처음 세 장: 집→태우기→첫 장소 각 3.6초
-            mDur = 3.6;
+            // 처음 세 장: 집→태우기→첫 장소 각 2.8초
+            mDur = 2.8;
           }
         } else if (si >= retStartIdx) {
           if (fastReturn) {
             isFastMove = true;
-            // 귀가 전체 합계 약 4.1초
-            mDur = retLegCount >= 2 ? 1.8 : 3.2;
+            mDur = retLegCount >= 2 ? 1.8 : 2.8;
           } else {
-            mDur = 3.4;
+            mDur = 2.8;
           }
         } else {
           mDur = legDurationSec(st, ch.stops[si + 1], legMode);
         }
 
+        // 멀어지기 → 출발 → 도착 → 확대 순서. 멀어진 채 이어 가는 집 앞 길은 생략하고, 비행기는 자체 상승·하강 연출을 쓴다.
+        const next = ch.stops[si + 1];
+        const zoom = legMode === 'plane' ? 0 : zoomSec(st, next);
+        const leadSec = isFastMove && isHomeRole(st.role) ? 0 : zoom;
+        const tailSec = isFastMove && isHomeRole(next.role) ? 0 : zoom;
+
         rawSegs.push({
           kind: 'move',
+          leadSec,
+          tailSec,
           chapterIdx: ci,
           stopIdx: si,
           toStopIdx: si + 1,
           legIdx: si,
           fastCommute: isFastMove || undefined,
-          durSec: mDur,
+          durSec: leadSec + mDur + tailSec,
         });
       }
     }
   }
 
-  // 전체 이야기 재생이 대규모(예: 61장)일 때도 30분(2배속 15분) 이내로 쾌적하게 끝나도록 자동 호흡 조정(머무는 시간만 줄이고 이동 속도는 그대로)
+  // 전체 이야기 재생이 대규모(예: 61장)일 때도 35분(2배속 17분 반) 이내로 쾌적하게 끝나도록 자동 호흡 조정(머무는 시간만 줄이고 이동 속도는 그대로)
   if (mode === 'story') {
     const rawTotal = rawSegs.reduce((s, seg) => s + seg.durSec, 0);
-    const MAX_STORY_SEC = 1800;
+    const MAX_STORY_SEC = 2100;
     if (rawTotal > MAX_STORY_SEC) {
       let fixedSec = 0;
       let flexSec = 0;
@@ -419,6 +436,8 @@ export interface PlaybackSample {
   easedProgress: number;
   activeStopIdx: number | null; // 폴라로이드·안내 카드를 띄울 머문 곳
   fastCommute?: boolean;
+  /** 0 = 가까이, 1 = 출발지·도착지가 다 보이게 멀어진 상태(move만) */
+  routeZoom?: number;
   targetCam: Camera;
 }
 
@@ -462,6 +481,15 @@ export function sampleTimeline(
   }
 
   if (seg.kind === 'move' && seg.toStopIdx !== undefined && seg.legIdx !== undefined) {
+    const lead = seg.leadSec ?? 0;
+    const tail = seg.tailSec ?? 0;
+    const at = t - seg.startSec;
+    // 탈것은 멀어지기가 끝난 뒤 떠나서, 확대가 시작되기 전에 도착한다
+    const travel = Math.max(0, Math.min(1, (at - lead) / Math.max(0.01, seg.durSec - lead - tail)));
+    const moved = easeInOutSine(travel);
+    // 카메라가 목표를 조금 늦게 따라오므로 목표는 0.25초쯤 먼저 끝낸다
+    const ramp = (sec: number, len: number) => easeInOutSine(sec / Math.max(0.01, len - 0.25));
+    const routeZoom = Math.min(lead > 0 ? ramp(at, lead) : 1, tail > 0 ? 1 - ramp(at - (seg.durSec - tail), tail) : 1);
     const a = ch.stops[seg.stopIdx];
     const b = ch.stops[seg.toStopIdx];
     const leg = ch.legs[seg.legIdx];
@@ -476,14 +504,14 @@ export function sampleTimeline(
 
     // 먼 이동(비행 등)은 출발·도착이 함께 보이도록 중간에 물러났다가 도착지로 다가간다.
     const peakSpan = Math.max(fromSpan, toSpan, pairFit.span);
-    const baseSpan = Math.exp(Math.log(fromSpan) + (Math.log(toSpan) - Math.log(fromSpan)) * eased);
-    const pullOut = Math.sin(Math.PI * raw);
+    const baseSpan = Math.exp(Math.log(fromSpan) + (Math.log(toSpan) - Math.log(fromSpan)) * moved);
+    const pullOut = leg?.mode === 'plane' ? Math.sin(Math.PI * travel) : routeZoom;
     const span = distKm > 25
       ? Math.exp(Math.log(baseSpan) + (Math.log(peakSpan) - Math.log(baseSpan)) * pullOut * 0.92)
       : Math.max(baseSpan, pairFit.span * (0.75 + 0.25 * pullOut));
 
-    const vehX = a.lng + dLng * eased;
-    const vehY = aY + (bY - aY) * eased;
+    const vehX = a.lng + dLng * moved;
+    const vehY = aY + (bY - aY) * moved;
     const midX = a.lng + dLng * 0.5;
     const midY = (aY + bY) * 0.5;
     const midBlend = distKm > 150 ? pullOut * 0.55 : pullOut * 0.2;
@@ -501,8 +529,9 @@ export function sampleTimeline(
       phase: 'move',
       stopIdx: seg.stopIdx,
       legIdx: seg.legIdx,
-      rawProgress: raw,
-      easedProgress: eased,
+      rawProgress: travel,
+      easedProgress: moved,
+      routeZoom,
       activeStopIdx: null,
       fastCommute: seg.fastCommute,
       targetCam: { mx, my, span },

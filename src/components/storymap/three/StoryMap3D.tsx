@@ -764,6 +764,7 @@ export default function StoryMap3D({
         legIdx,
         phase,
         rawProgress,
+        moveZoom: sample?.routeZoom ?? 0,
         easedProgress,
         fastCommute: sample?.fastCommute,
         playing: pr.playing,
