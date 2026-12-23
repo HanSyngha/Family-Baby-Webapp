@@ -3,7 +3,7 @@ import { authenticate } from '../auth.js';
 import db from '../db.js';
 import { ADMIN_USER_IDS, isAdminUserId } from '../admins.js';
 import { getTravelLog, travelItemsWhere, type TravelLog } from '../travel-logs.js';
-import { attachHomes, listStoryHomes, moveInDays, saveStoryHomes } from '../story-homes.js';
+import { attachHomes, listStoryHomes, listStoryNights, moveInDays, saveStoryHomes, saveStoryNights } from '../story-homes.js';
 import { haversineKm, resolveAutoName, resolveCountryCode } from '../geo-places.js';
 
 // 우리 이야기 지도: 처음 만난 뒤의 데이트(하루)와 여행을 시간순 장(chapter)·머문 곳(stop)·이동 구간(leg)으로 돌려준다.
@@ -659,7 +659,8 @@ function buildSharedStory(): StoryData {
   // 4) 집에서 나서고 돌아오는 길 + 합친 날
   const homes = listStoryHomes();
   const [driver, rider] = ADMIN_USER_IDS;
-  const withHomes = homes.length ? chapters.map(c => attachHomes(c, homes, driver, rider, isInKorea)) : chapters;
+  const nights = listStoryNights();
+  const withHomes = homes.length ? chapters.map(c => attachHomes(c, homes, driver, rider, isInKorea, nights)) : chapters;
   for (const mv of homes.length ? moveInDays(homes, driver, rider) : []) {
     const photos = dedupePoints((db
       .prepare("SELECT id, type, filename, hash, createdAt FROM media INDEXED BY idx_media_created WHERE createdAt >= ? AND createdAt < ? AND visibility = 'shared' ORDER BY createdAt, id")
@@ -704,7 +705,8 @@ function buildSingleTrip(log: TravelLog): StoryData {
   const homes = log.scope === 'shared' ? listStoryHomes() : [];
   if (!homes.length) return { chapters: built };
   const [driver, rider] = ADMIN_USER_IDS;
-  return { chapters: built.map(c => attachHomes(c, homes, driver, rider, isInKorea)), ...storyPeople() };
+  const nights = listStoryNights();
+  return { chapters: built.map(c => attachHomes(c, homes, driver, rider, isInKorea, nights)), ...storyPeople() };
 }
 
 export function validateManualModes(raw: unknown): { ok: true; items: ManualModeInput[] } | { ok: false; error: string } {
@@ -803,6 +805,18 @@ export function registerStoryRouteRoutes(app: FastifyInstance) {
     if (!saveStoryHomes((request.body as { homes?: unknown } | null)?.homes)) return reply.code(400).send({ error: '집 자료 형식이 맞지 않습니다' });
     clearStoryRouteCache();
     return { homes: listStoryHomes() };
+  });
+
+  // 따로 살던 때 한 집에서 함께 잔 밤(관리자만)
+  app.get('/api/story-nights', auth, async (request, reply) => {
+    if (!isAdminUserId((request as any).user.userId)) return reply.code(404).send({ error: 'Not found' });
+    return { nights: listStoryNights() };
+  });
+  app.put('/api/story-nights', auth, async (request, reply) => {
+    if (!isAdminUserId((request as any).user.userId)) return reply.code(404).send({ error: 'Not found' });
+    if (!saveStoryNights((request.body as { nights?: unknown } | null)?.nights)) return reply.code(400).send({ error: '밤 자료 형식이 맞지 않습니다' });
+    clearStoryRouteCache();
+    return { nights: listStoryNights() };
   });
 
   // 여행 구간별 수동 이동 수단 읽기

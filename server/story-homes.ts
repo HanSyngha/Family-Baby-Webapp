@@ -13,10 +13,17 @@ db.exec(`
     lng REAL NOT NULL,
     fromDate TEXT NOT NULL,
     toDate TEXT
+  );
+  CREATE TABLE IF NOT EXISTS story_nights (
+    date TEXT PRIMARY KEY,
+    hostId INTEGER NOT NULL
   )
 `);
 
 export type StoryHome = { userId: number; label: string; lat: number; lng: number; fromDate: string; toDate: string | null };
+
+/** 따로 살던 때 한쪽 집에서 함께 잔 밤(사진 근거가 있는 날만). date = 잠든 날, hostId = 그 집 주인. */
+export type StoryNight = { date: string; hostId: number };
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const NEAR_HOME_KM = 0.7;
@@ -43,6 +50,22 @@ export function saveStoryHomes(input: unknown): boolean {
   return true;
 }
 
+export function listStoryNights(): StoryNight[] {
+  return db.prepare('SELECT date, hostId FROM story_nights ORDER BY date').all() as StoryNight[];
+}
+
+export function saveStoryNights(input: unknown): boolean {
+  if (!Array.isArray(input) || input.length > 500) return false;
+  if (!input.every(n => n && DATE_RE.test(n.date) && Number.isInteger(n.hostId)) || new Set(input.map(n => n.date)).size !== input.length) return false;
+  db.transaction(() => {
+    db.prepare('DELETE FROM story_nights').run();
+    const ins = db.prepare('INSERT INTO story_nights (date, hostId) VALUES (?, ?)');
+    for (const n of input as StoryNight[]) ins.run(n.date, n.hostId);
+  })();
+  return true;
+}
+
+const dayBefore = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 const homeOf = (homes: StoryHome[], userId: number, date: string) =>
   homes.find(h => h.userId === userId && h.fromDate <= date && (h.toDate == null || h.toDate >= date)) ?? null;
 const near = (a: { lat: number; lng: number }, b: { lat: number; lng: number }, km = NEAR_HOME_KM) => haversineKm(a.lat, a.lng, b.lat, b.lng) <= km;
@@ -52,10 +75,14 @@ function point(p: { label: string; lat: number; lng: number }, at: string, role:
 }
 
 /** 운전하는 사람(driver)이 자기 집에서 나와 다른 사람(rider)을 태우고, 끝나면 데려다주고 돌아온다. 같이 살면 함께 나갔다 함께 돌아온다. */
-export function attachHomes(ch: StoryChapter, homes: StoryHome[], driver: number, rider: number, inKorea: (lat: number, lng: number) => boolean): StoryChapter {
+export function attachHomes(ch: StoryChapter, homes: StoryHome[], driver: number, rider: number, inKorea: (lat: number, lng: number) => boolean, nights: StoryNight[] = []): StoryChapter {
   const both = [driver, rider];
-  const startD = homeOf(homes, driver, ch.date), startR = homeOf(homes, rider, ch.date);
-  const endD = homeOf(homes, driver, ch.endDate), endR = homeOf(homes, rider, ch.endDate);
+  let startD = homeOf(homes, driver, ch.date), startR = homeOf(homes, rider, ch.date);
+  let endD = homeOf(homes, driver, ch.endDate), endR = homeOf(homes, rider, ch.endDate);
+  // 전날 밤이나 이날 밤 한 집에서 함께 잤으면 데리러 가거나 바래다주지 않고 그 집에서 함께 나서고 함께 들어간다.
+  const sleptAt = (date: string) => { const n = nights.find(x => x.date === date); return n ? homeOf(homes, n.hostId, date) : null; };
+  startD = sleptAt(dayBefore(ch.date)) ?? startD; startR = sleptAt(dayBefore(ch.date)) ?? startR;
+  endD = sleptAt(ch.endDate) ?? endD; endR = sleptAt(ch.endDate) ?? endR;
   const first = ch.stops[0], last = ch.stops[ch.stops.length - 1];
   const airport = (s: StoryStop) => !inKorea(s.lat, s.lng) ? AIRPORT.overseas : s.lat < 33.7 ? AIRPORT.jeju : null;
 
@@ -96,7 +123,7 @@ export function attachHomes(ch: StoryChapter, homes: StoryHome[], driver: number
 export function moveInDays(homes: StoryHome[], driver: number, rider: number): { date: string; from: StoryHome; driverFrom: StoryHome | null; to: StoryHome }[] {
   const out = [];
   for (const h of homes.filter(x => x.userId === rider)) {
-    const prevDay = new Date(Date.parse(`${h.fromDate}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const prevDay = dayBefore(h.fromDate);
     const from = homeOf(homes, rider, prevDay), driverFrom = homeOf(homes, driver, prevDay), d = homeOf(homes, driver, h.fromDate);
     if (from && d && near(d, h) && !(driverFrom && near(driverFrom, from))) out.push({ date: h.fromDate, from, driverFrom, to: h });
   }
