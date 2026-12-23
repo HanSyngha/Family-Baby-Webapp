@@ -22,6 +22,17 @@ db.exec(`
     PRIMARY KEY (logId, mediaId)
   );
   CREATE INDEX IF NOT EXISTS idx_travel_items_media ON travel_log_items(mediaId);
+  CREATE TABLE IF NOT EXISTS travel_log_modes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    logId INTEGER NOT NULL REFERENCES travel_logs(id) ON DELETE CASCADE,
+    fromAt TEXT NOT NULL,
+    toAt TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('car', 'plane', 'train', 'ship')),
+    lat REAL,
+    lng REAL,
+    label TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_travel_log_modes_log ON travel_log_modes(logId, fromAt);
 `);
 
 export type TravelLog = {

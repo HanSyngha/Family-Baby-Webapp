@@ -64,15 +64,33 @@
 }
 @media (prefers-reduced-motion: reduce) { .tl-item, .tl-skelCard { animation: none; } }
 
-/* 공간 고르기: 우리 이야기(공유) / 내 기록(개인) */
-.tl-scope { flex: none; display: flex; gap: 4px; margin: 2px 14px 8px; padding: 4px; border-radius: 14px; background: var(--color-surface-hover); }
+/* 공간 고르기: 우리 이야기(공유) / 내 기록(개인) + 목록/지도 전환 */
+.tl-topControls { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 2px 14px 8px; }
+.tl-scope { flex: none; display: flex; gap: 4px; padding: 4px; border-radius: 14px; background: var(--color-surface-hover); }
 .tl-scopeBtn { flex: 1; min-height: 40px; border: 0; border-radius: 10px; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; -webkit-tap-highlight-color: transparent; position: relative; transition: background 0.2s, color 0.2s, box-shadow 0.2s; }
 .tl-scopeBtn::before { content: ''; position: absolute; inset: -4px 0; }
 .tl-scopeOn { background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-sm); }
+.tl-viewSwitch { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border-radius: 12px; background: var(--color-bg-secondary); }
+.tl-viewBtn { min-height: 40px; border: 0; border-radius: 9px; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; -webkit-tap-highlight-color: transparent; position: relative; transition: background 0.2s, color 0.2s, box-shadow 0.2s; }
+.tl-viewBtn::before { content: ''; position: absolute; inset: -3px 0; }
+.tl-viewOn { background: var(--color-surface); color: var(--color-primary); box-shadow: var(--shadow-sm); }
+.tl-mapPane { flex: 1; min-height: 0; display: flex; position: relative; border-top: 1px solid var(--color-border-light); }
+.tl-mapLoading { flex: 1; display: grid; place-items: center; color: var(--color-text-secondary); font-size: 14px; font-weight: 600; background: var(--color-bg); }
 .tl-item-milestone { border-color: color-mix(in srgb, #C2456B 45%, var(--color-border-light)); background: color-mix(in srgb, #C2456B 6%, var(--color-surface)); }
 .tl-item-milestone .tl-kind { color: #C2456B; }
 .tl-item-milestone .tl-coverEmpty { color: #C2456B; font-size: 24px; }
-@media (min-width: 768px) { .tl-scope { margin-left: max(24px, calc((100% - 1400px) / 2)); margin-right: max(24px, calc((100% - 1400px) / 2)); max-width: 420px; } }
+@media (max-width: 320px) {
+  .tl-topControls { padding-left: 10px; padding-right: 10px; }
+  .tl-scopeBtn, .tl-viewBtn { font-size: 13px; }
+}
+@media (min-width: 640px) {
+  .tl-topControls { flex-direction: row; align-items: center; gap: 10px; }
+  .tl-scope { flex: 1; max-width: 360px; }
+  .tl-viewSwitch { width: 176px; }
+}
+@media (min-width: 768px) {
+  .tl-topControls { padding-left: max(24px, calc((100% - 1400px) / 2)); padding-right: max(24px, calc((100% - 1400px) / 2)); }
+}
 
 /* 여행 기록 */
 .tl-item-trip { border-color: color-mix(in srgb, #1E8A8A 45%, var(--color-border-light)); background: color-mix(in srgb, #1E8A8A 6%, var(--color-surface)); }

@@ -419,6 +419,18 @@ export function resolveAutoName(lat: number | null | undefined, lng: number | nu
   return resolveAutoNameWithIndex(loadGeoIndex(), lat, lng);
 }
 
+/** 좌표에서 가장 가까운 국가 ISO-2 코드를 오프라인 지명 색인으로 찾는다. */
+export function resolveCountryCode(lat: number | null | undefined, lng: number | null | undefined): string | null {
+  if (lat == null || lng == null || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const idx = loadGeoIndex();
+  if (!idx) return null;
+  for (const r of [MAX_LOCAL_DIST_KM, 120, 350, MAX_COUNTRY_FALLBACK_KM]) {
+    const hit = searchNearestInRadius(idx, lat, lng, r);
+    if (hit) return idx.countries[hit.index] || null;
+  }
+  return null;
+}
+
 export function searchPlacesWithIndex(idx: GeoIndex | null, query: string, limit = 10): PlaceSearchResult[] {
   if (!idx) return [];
   const raw = query.trim();

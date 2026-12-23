@@ -32,6 +32,7 @@ import { registerMediaPlaceRoutes } from './routes/media-places.js';
 import { registerMovesRoutes } from './routes/moves.js';
 import { registerTimelineRoutes } from './routes/timeline.js';
 import { registerTravelLogRoutes } from './routes/travel-logs.js';
+import { registerStoryRouteRoutes } from './routes/story-route.js';
 import { startHealthCheck } from './llm-health.js';
 import { startCalendarNotifyScheduler } from './calendar-notify.js';
 import { startNoteNudgeScheduler } from './notes-notify.js';
@@ -127,6 +128,7 @@ registerMediaPlaceRoutes(app);
 registerMovesRoutes(app);
 registerTimelineRoutes(app);
 registerTravelLogRoutes(app);
+registerStoryRouteRoutes(app);
 
 // SPA 정적 파일 서빙 (production)
 const publicDir = path.resolve('dist/public');

@@ -7,6 +7,7 @@ import { useBackClose } from '../hooks/useBackClose';
 import './TravelLog.css';
 
 const MediaViewer = lazy(() => import('../components/gallery/MediaViewer'));
+const TripMapCard = lazy(() => import('../components/storymap/TripMapCard'));
 
 // 여행 기록 하나: 표지 → 날짜 칩(다닌 곳) → 떠난 날부터 순서대로 사진.
 
@@ -88,6 +89,11 @@ export default function TravelLogPage({ user }: { user: User }) {
               {log?.place && <p className="tv-place">📍 {log.place}</p>}
             </div>
           </header>
+          {log && (
+            <Suspense fallback={null}>
+              <TripMapCard tripId={log.id} />
+            </Suspense>
+          )}
           {log && log.days.length > 1 && (
             <nav className="tv-days" aria-label="날짜로 이동">
               {log.days.map((d, i) => (

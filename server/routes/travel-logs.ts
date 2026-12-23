@@ -5,6 +5,7 @@ import { isAdminUserId } from '../admins.js';
 import { getTravelLog, travelItemsWhere } from '../travel-logs.js';
 import { resolveAutoName } from '../geo-places.js';
 import { clearTimelineCache } from './timeline.js';
+import { clearStoryRouteCache } from './story-route.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -69,6 +70,7 @@ export function registerTravelLogRoutes(app: FastifyInstance) {
       return { id: logId, items };
     })();
     clearTimelineCache();
+    clearStoryRouteCache();
     return { ok: true, ...result };
   };
   app.post('/api/travel-logs', auth, save);
@@ -80,10 +82,12 @@ export function registerTravelLogRoutes(app: FastifyInstance) {
     const log = getTravelLog(Number((request.params as { id: string }).id), me);
     if (!log || !isAdminUserId(me)) return reply.code(404).send({ error: 'Not found' });
     db.transaction(() => {
+      db.prepare('DELETE FROM travel_log_modes WHERE logId = ?').run(log.id);
       db.prepare('DELETE FROM travel_log_items WHERE logId = ?').run(log.id);
       db.prepare('DELETE FROM travel_logs WHERE id = ?').run(log.id);
     })();
     clearTimelineCache();
+    clearStoryRouteCache();
     return { ok: true };
   });
 }

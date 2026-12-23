@@ -1538,6 +1538,16 @@ export const api = {
   getTravelMedia: (id: number, cursor?: string | null) =>
     request<{ items: MediaItem[]; nextCursor: string | null }>(`/media?trip=${id}&limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
   getTimeline: (scope: 'shared' | 'private' = 'shared') => request<Timeline>(`/timeline?scope=${scope}`),
+  // 우리 이야기 지도: 공유 이야기 전체 또는 여행 하나의 이동 경로
+  getStoryRoute: (tripId?: number) =>
+    request<StoryRouteResponse>(tripId != null ? `/story-route?trip=${tripId}` : '/story-route'),
+  getTravelLogModes: (tripId: number) =>
+    request<{ items: TravelLogMode[] }>(`/travel-logs/${tripId}/modes`),
+  saveTravelLogModes: (tripId: number, items: Omit<TravelLogMode, 'id'>[]) =>
+    request<{ items: TravelLogMode[] }>(`/travel-logs/${tripId}/modes`, {
+      method: 'PUT',
+      body: JSON.stringify({ items }),
+    }),
   getMilestones: () => request<{ met: string | null; wedding: string | null }>('/milestones'),
   thumbUrl: (id: number, v?: string, w?: 640 | 1280 | 2048) => {
     const q = new URLSearchParams({ cv: MEDIA_CV });
@@ -1902,4 +1912,56 @@ export interface MovesDay {
   located: number;
   people: { id: number; name: string }[];
   stops: MoveStop[];
+}
+
+export type StoryMode = 'car' | 'plane' | 'train' | 'ship';
+
+export interface StoryStopItem {
+  id: number;
+  type: string;
+  v: string;
+}
+
+export interface StoryStop {
+  lat: number;
+  lng: number;
+  label: string;
+  from: string;
+  to: string;
+  count: number;
+  items: StoryStopItem[];
+}
+
+export interface StoryLeg {
+  from: number;
+  to: number;
+  mode: StoryMode;
+}
+
+export interface StoryChapter {
+  key: string;
+  kind: 'day' | 'trip';
+  tripId?: number;
+  date: string;
+  endDate: string;
+  title: string;
+  place: string;
+  count: number;
+  overseas: boolean;
+  stops: StoryStop[];
+  legs: StoryLeg[];
+}
+
+export interface StoryRouteResponse {
+  chapters: StoryChapter[];
+}
+
+export interface TravelLogMode {
+  id?: number;
+  fromAt: string;
+  toAt: string;
+  mode: StoryMode;
+  lat?: number | null;
+  lng?: number | null;
+  label?: string | null;
 }
