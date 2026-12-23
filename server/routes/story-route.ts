@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { authenticate } from '../auth.js';
 import db from '../db.js';
-import { isAdminUserId } from '../admins.js';
+import { ADMIN_USER_IDS, isAdminUserId } from '../admins.js';
 import { getTravelLog, travelItemsWhere, type TravelLog } from '../travel-logs.js';
+import { attachHomes, listStoryHomes, moveInDays, saveStoryHomes } from '../story-homes.js';
 import { haversineKm, resolveAutoName, resolveCountryCode } from '../geo-places.js';
 
 // 우리 이야기 지도: 처음 만난 뒤의 데이트(하루)와 여행을 시간순 장(chapter)·머문 곳(stop)·이동 구간(leg)으로 돌려준다.
@@ -24,7 +25,12 @@ export interface StoryStop {
   to: string;
   count: number;
   items: StoryStopItem[];
+  role?: 'home' | 'pickup' | 'dropoff' | 'transit'; // 사진 없는 자리: 집에서 출발·도착, 데리러 감, 데려다줌, 공항
+  who?: number[]; // 이 자리를 떠날 때 함께 타고 있는 사람
 }
+
+export type StoryPerson = { id: number; name: string; image: string | null };
+type StoryData = { chapters: StoryChapter[]; people?: StoryPerson[] };
 
 export interface StoryLeg {
   from: number;
@@ -90,8 +96,8 @@ const IBERIA = new Set(['ES', 'PT', 'AD']);
 const EAST_MED = new Set(['IT', 'GR', 'TR', 'HR', 'SI', 'ME', 'AL', 'BA']);
 const MAINLAND_SEA_NEAR_SG = new Set(['MY', 'TH', 'KH', 'VN', 'LA', 'MM']);
 
-let sharedCache: { at: number; data: { chapters: StoryChapter[] } } | null = null;
-const tripCache = new Map<number, { at: number; data: { chapters: StoryChapter[] } }>();
+let sharedCache: { at: number; data: StoryData } | null = null;
+const tripCache = new Map<number, { at: number; data: StoryData }>();
 
 export function clearStoryRouteCache() {
   sharedCache = null;
@@ -530,7 +536,13 @@ function buildTripChapter(log: TravelLog, points: MediaPoint[], modes: ManualMod
   };
 }
 
-function buildSharedStory(): { chapters: StoryChapter[] } {
+/** 지도에서 타고 내리는 두 사람의 이름·얼굴. */
+function storyPeople(): { people: StoryPerson[] } {
+  const get = db.prepare('SELECT id, name, profileImage AS image FROM users WHERE id = ?');
+  return { people: ADMIN_USER_IDS.map(id => get.get(id) as StoryPerson | undefined).filter((p): p is StoryPerson => !!p) };
+}
+
+function buildSharedStory(): StoryData {
   // 1) 기념일(처음 만난 날) · 아이 출생일
   const metRow = db
     .prepare("SELECT date FROM family_milestones WHERE key = 'met'")
@@ -644,11 +656,34 @@ function buildSharedStory(): { chapters: StoryChapter[] } {
     }
   }
 
-  chapters.sort((a, b) => a.date.localeCompare(b.date) || (a.kind === 'trip' ? -1 : 1) || a.key.localeCompare(b.key));
-  return { chapters };
+  // 4) 집에서 나서고 돌아오는 길 + 합친 날
+  const homes = listStoryHomes();
+  const [driver, rider] = ADMIN_USER_IDS;
+  const withHomes = homes.length ? chapters.map(c => attachHomes(c, homes, driver, rider, isInKorea)) : chapters;
+  for (const mv of homes.length ? moveInDays(homes, driver, rider) : []) {
+    const photos = dedupePoints((db
+      .prepare("SELECT id, type, filename, hash, createdAt FROM media INDEXED BY idx_media_created WHERE createdAt >= ? AND createdAt < ? AND visibility = 'shared' ORDER BY createdAt, id")
+      .all(`${mv.date} 00:00:00`, `${mv.date} 23:59:60`) as Omit<MediaPoint, 'lat' | 'lng' | 'label'>[])
+      .map(m => ({ ...m, lat: mv.to.lat, lng: mv.to.lng, label: null })));
+    const at = `${mv.date} 12:00:00`;
+    const base = { from: at, to: at, count: 0, items: [] as StoryStopItem[] };
+    const stops: StoryStop[] = [
+      ...(mv.driverFrom ? [{ ...base, lat: mv.driverFrom.lat, lng: mv.driverFrom.lng, label: mv.driverFrom.label, role: 'home' as const, who: [driver] }] : []),
+      { ...base, lat: mv.from.lat, lng: mv.from.lng, label: mv.from.label, role: 'pickup', who: [driver, rider] },
+      { ...base, lat: mv.to.lat, lng: mv.to.lng, label: mv.to.label, role: 'home', who: [driver, rider], count: photos.length, items: pickStopItems(photos) },
+    ];
+    withHomes.push({
+      key: `movein:${mv.date}`, kind: 'day', date: mv.date, endDate: mv.date, title: '함께 살기 시작한 날', place: mv.to.label,
+      count: photos.length, overseas: false, stops,
+      legs: stops.slice(1).map((_, i) => ({ from: i, to: i + 1, mode: 'car' as const })),
+    });
+  }
+
+  withHomes.sort((a, b) => a.date.localeCompare(b.date) || (a.kind === 'trip' ? -1 : 1) || a.key.localeCompare(b.key));
+  return { chapters: withHomes, ...storyPeople() };
 }
 
-function buildSingleTrip(log: TravelLog): { chapters: StoryChapter[] } {
+function buildSingleTrip(log: TravelLog): StoryData {
   const where = travelItemsWhere(log);
   const points = db
     .prepare(
@@ -665,7 +700,11 @@ function buildSingleTrip(log: TravelLog): { chapters: StoryChapter[] } {
     .all(log.id) as ManualModeInput[];
 
   const ch = buildTripChapter(log, points, modes);
-  return { chapters: ch ? [ch] : [] };
+  const built: StoryChapter[] = ch ? [ch] : [];
+  const homes = log.scope === 'shared' ? listStoryHomes() : [];
+  if (!homes.length) return { chapters: built };
+  const [driver, rider] = ADMIN_USER_IDS;
+  return { chapters: built.map(c => attachHomes(c, homes, driver, rider, isInKorea)), ...storyPeople() };
 }
 
 export function validateManualModes(raw: unknown): { ok: true; items: ManualModeInput[] } | { ok: false; error: string } {
@@ -752,6 +791,18 @@ export function registerStoryRouteRoutes(app: FastifyInstance) {
     const data = buildSharedStory();
     sharedCache = { at: Date.now(), data };
     return data;
+  });
+
+  // 두 사람이 살던 집(관리자만) — 집에서 나서고 데려다주는 길을 만드는 자료
+  app.get('/api/story-homes', auth, async (request, reply) => {
+    if (!isAdminUserId((request as any).user.userId)) return reply.code(404).send({ error: 'Not found' });
+    return { homes: listStoryHomes() };
+  });
+  app.put('/api/story-homes', auth, async (request, reply) => {
+    if (!isAdminUserId((request as any).user.userId)) return reply.code(404).send({ error: 'Not found' });
+    if (!saveStoryHomes((request.body as { homes?: unknown } | null)?.homes)) return reply.code(400).send({ error: '집 자료 형식이 맞지 않습니다' });
+    clearStoryRouteCache();
+    return { homes: listStoryHomes() };
   });
 
   // 여행 구간별 수동 이동 수단 읽기

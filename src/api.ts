@@ -1930,6 +1930,8 @@ export interface StoryStop {
   to: string;
   count: number;
   items: StoryStopItem[];
+  role?: 'home' | 'pickup' | 'dropoff' | 'transit'; // 사진 없는 자리: 집·데리러 감·데려다줌·공항
+  who?: number[]; // 이 자리를 떠날 때 함께 타고 있는 사람 id
 }
 
 export interface StoryLeg {
@@ -1954,6 +1956,7 @@ export interface StoryChapter {
 
 export interface StoryRouteResponse {
   chapters: StoryChapter[];
+  people?: { id: number; name: string; image: string | null }[]; // 타고 내리는 두 사람
 }
 
 export interface TravelLogMode {
