@@ -31,6 +31,7 @@ export interface PropAsset {
 export interface ModelsModule {
   createVehicle: (kind: VehicleKind) => VehicleModel;
   setCarPlate?: (text: string | null) => void;
+  createParasail?: () => { group: THREE.Group; update(tSec: number, rise: number): void; dispose(): void };
   LANDMARKS: LandmarkDef[];
   createLandmark: (kind: string) => { group: THREE.Group; dispose(): void };
   createCityBlock?: (seed?: number) => PropAsset;

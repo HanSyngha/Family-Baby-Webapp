@@ -840,7 +840,7 @@ export class StoryTileManager {
     const url =
       job.kind === 'sat'
         ? `/api/story-tiles/sat/${job.z}/${job.x}/${job.y}.webp`
-        : `/api/story-tiles/dem/${job.z}/${job.x}/${job.y}.png`;
+        : `/api/story-tiles/dem/${job.z}/${job.x}/${job.y}.png?v=2`;
     try {
       const res = await fetch(url);
       if (this.disposed) return;

@@ -29,6 +29,7 @@ export interface StoryStop {
   items: StoryStopItem[];
   role?: 'home' | 'pickup' | 'dropoff' | 'transit'; // 사진 없는 자리: 집에서 출발·도착, 데리러 감, 데려다줌, 공항
   who?: number[]; // 이 자리를 떠날 때 함께 타고 있는 사람
+  activity?: string; // 그 자리에서 한 일(지도에서 따로 연출: 'parasail')
 }
 
 export type StoryPerson = { id: number; name: string; image: string | null };
@@ -203,12 +204,31 @@ export function inferDefaultMode(
   return 'car';
 }
 
+interface ActivityInput { fromAt: string; toAt: string; kind: string }
+
 interface RawStop {
   lat: number;
   lng: number;
   from: string;
   to: string;
   pts: MediaPoint[];
+  activity?: string;
+}
+
+/** 특별한 활동(패러세일링 등) 시간의 사진은 앞뒤 장소와 가까워도 따로 한 곳으로 뗀다. */
+function splitActivities(stops: RawStop[], points: MediaPoint[], activities: ActivityInput[]): RawStop[] {
+  for (const a of activities) {
+    const during = points.filter(p => p.createdAt >= a.fromAt && p.createdAt <= a.toAt);
+    if (!during.length) continue;
+    const rest = stops.flatMap(s => {
+      if (s.activity || s.to < a.fromAt || s.from > a.toAt) return [s];
+      return [s.pts.filter(p => p.createdAt < a.fromAt), s.pts.filter(p => p.createdAt > a.toAt)]
+        .filter(pts => pts.length > 0)
+        .map(makeRawStop);
+    });
+    stops = [...rest, { ...makeRawStop(during), activity: a.kind }].sort((x, y) => x.from.localeCompare(y.from));
+  }
+  return stops;
 }
 
 function makeRawStop(pts: MediaPoint[]): RawStop {
@@ -408,6 +428,7 @@ export function buildStopsAndLegs(
   options?: {
     resolveName?: (lat: number, lng: number) => string | null;
     resolveCountry?: (lat: number, lng: number) => string | null;
+    activities?: ActivityInput[];
   },
 ): { stops: StoryStop[]; legs: StoryLeg[]; overseas: boolean; keptCount: number } {
   const points = dedupePoints(rawPoints);
@@ -438,6 +459,8 @@ export function buildStopsAndLegs(
       .map(x => x.s);
   }
 
+  rawStops = splitActivities(rawStops, points, options?.activities ?? []);
+
   const keptCount = rawStops.reduce((sum, s) => sum + s.pts.length, 0);
 
   type TaggedStop = StoryStop & { _wp: boolean; _ord: number };
@@ -449,6 +472,7 @@ export function buildStopsAndLegs(
     to: s.to,
     count: s.pts.length,
     items: pickStopItems(s.pts),
+    ...(s.activity ? { activity: s.activity } : {}),
     _wp: false,
     _ord: idx,
   }));
@@ -520,7 +544,9 @@ export function buildStopsAndLegs(
 }
 
 function buildTripChapter(log: TravelLog, points: MediaPoint[], modes: ManualModeInput[]): StoryChapter | null {
-  const { stops, legs, overseas, keptCount } = buildStopsAndLegs(points, 'trip', modes);
+  const { stops, legs, overseas, keptCount } = buildStopsAndLegs(points, 'trip', modes, {
+    activities: db.prepare('SELECT fromAt, toAt, kind FROM travel_log_activities WHERE logId = ? ORDER BY fromAt').all(log.id) as ActivityInput[],
+  });
   if (stops.length === 0) return null;
   const place = log.place.trim() || mostFrequentLabel(points) || stops[0].label;
   return {

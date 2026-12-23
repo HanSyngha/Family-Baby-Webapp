@@ -369,6 +369,7 @@ export default function StoryMap3D({
     scene.add(vehShadowMesh);
 
     const vehicles = new Map<VehicleKind, VehicleModel>();
+    let parasail: { group: THREE.Group; update(tSec: number, rise: number): void; dispose(): void } | null = null;
     const rebuildVehicles = () => {
       for (const v of vehicles.values()) {
         vehicleWrapper.remove(v.group);
@@ -997,6 +998,38 @@ export default function StoryMap3D({
         movingBoxes.visible = false;
       }
 
+      // 패러세일링: 배가 바다 위를 돌며 낙하산에 매달린 두 사람을 끌고, 머무는 동안 떠올랐다가 내려온다
+      const isParasail = !pr.overview && phase === 'dwell' && curStop?.activity === 'parasail';
+      if (isParasail && !parasail) {
+        parasail = getLoadedModelsModule().createParasail?.() ?? null;
+        if (parasail) scene.add(parasail.group);
+      }
+      if (parasail) parasail.group.visible = isParasail;
+      if (isParasail && parasail && curStop) {
+        const mp = lngLatToMercKm(curStop.lng, curStop.lat);
+        const cx = wrapMercKm(mp.x - camOut.originX);
+        const cz = mp.z - camOut.originZ;
+        const distTo = Math.max(1, camera.position.distanceTo(new THREE.Vector3(cx, 0, cz)));
+        const frustumH = 2 * distTo * Math.tan((camera.fov * Math.PI) / 360);
+        const scaleKm = Math.min(frustumH * 0.118, frustumH * camera.aspect * 0.19);
+        // 화면에서 옆모습이 보이도록 카메라 쪽을 바라보는 완만한 호를 그린다
+        const t = pr.reducedMotion ? 0 : elapsedSec;
+        const angle = t * 0.32;
+        const radius = scaleKm * 1.05;
+        const lx = cx + Math.cos(angle) * radius;
+        const lz = cz + Math.sin(angle) * radius;
+        const heading = -angle - Math.PI; // 진행 방향(-Z가 앞)
+        const y = -curvatureDropKm(lx, lz, camOut.cosLat, camOut.curveMul) + 0.02;
+        const up = Math.min(1, rawProgress / 0.28);
+        const down = Math.min(1, (1 - rawProgress) / 0.16);
+        const rise = THREE.MathUtils.smoothstep(Math.min(up, down), 0, 1);
+        parasail.group.position.set(lx, y, lz);
+        parasail.group.rotation.y = heading;
+        parasail.group.scale.setScalar(scaleKm);
+        parasail.update(t, rise);
+        shipPose = { localPos: new THREE.Vector3(lx, y, lz), headingRad: heading, scaleKm: scaleKm * 0.62 };
+      }
+
       // 9) 하늘·구름, 쿼드트리 지형, 3D 도시·숲 인스턴스, 경로·효과, 핀·명소 업데이트
       skyAndClouds.update(
         camera,
@@ -1369,6 +1402,7 @@ export default function StoryMap3D({
       canvas.removeEventListener('wheel', onWheel);
 
       for (const vm of vehicles.values()) vm.dispose();
+      parasail?.dispose();
       vehicles.clear();
       movingBoxes.traverse(o => {
         if (o instanceof THREE.Mesh) {

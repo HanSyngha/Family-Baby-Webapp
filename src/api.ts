@@ -1932,6 +1932,7 @@ export interface StoryStop {
   items: StoryStopItem[];
   role?: 'home' | 'pickup' | 'dropoff' | 'transit'; // 사진 없는 자리: 집·데리러 감·데려다줌·공항
   who?: number[]; // 이 자리를 떠날 때 함께 타고 있는 사람 id
+  activity?: string; // 그 자리에서 한 일(지도에서 따로 연출: 'parasail')
 }
 
 export interface StoryLeg {

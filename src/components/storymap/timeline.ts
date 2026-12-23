@@ -44,7 +44,8 @@ export function simplifyChapterForStory(chapter: StoryChapter): StoryChapter {
     return chapter;
   }
 
-  const mustPhoto = new Set<number>([photoIndices[0], photoIndices[photoIndices.length - 1]]);
+  const activityIndices = photoIndices.filter(i => chapter.stops[i].activity);
+  const mustPhoto = new Set<number>([photoIndices[0], photoIndices[photoIndices.length - 1], ...activityIndices]);
   for (const leg of chapter.legs) {
     if (leg.mode !== 'car') {
       if (!isRoleStop(chapter.stops[leg.from])) mustPhoto.add(leg.from);
@@ -55,8 +56,8 @@ export function simplifyChapterForStory(chapter: StoryChapter): StoryChapter {
   let keptPhoto: number[];
   if (mustPhoto.size >= STORY_MAX_TRIP_PHOTO_STOPS) {
     const sortedMust = [...mustPhoto].sort((a, b) => a - b);
-    const pick = new Set<number>([sortedMust[0], sortedMust[sortedMust.length - 1]]);
-    const rest = sortedMust.slice(1, -1).sort(
+    const pick = new Set<number>([sortedMust[0], sortedMust[sortedMust.length - 1], ...activityIndices]);
+    const rest = sortedMust.filter(i => !pick.has(i)).sort(
       (a, b) => chapter.stops[b].count - chapter.stops[a].count || a - b,
     );
     for (const idx of rest) {
@@ -150,6 +151,7 @@ function zoomSec(a: StoryStop, b: StoryStop): number {
 
 /** 머묾 시간: 사진 없는 자리는 짧게, 사진 있는 자리는 카드가 넘어갈 여유. */
 export function dwellDurationSec(stop: StoryStop, onlyStop: boolean): number {
+  if (stop.activity) return 9; // 떠오르고, 날고, 내려오는 연출
   if (stop.role === 'transit' && stop.count === 0) return 0.42;
   if (isHomeRole(stop.role) && stop.count === 0) {
     if (stop.role === 'pickup') return 0.92;

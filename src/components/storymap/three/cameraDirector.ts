@@ -369,17 +369,17 @@ export class CinemaCameraDirector {
 
             // 머문 곳: 더 높고 내려다보는 각도(38~50° → 42.5° ≈ 0.74 rad), 화면 폭 땅에서 6~9km 유지
             // 합친 날(movein:) 새 집 도착이나 집 출발/태우기에서는 집 모형과 얼굴 배지가 친근하게 보이도록 살짝 가까이
-            const targetGroundWidthKm = isMoveInArrival ? 5.8 : isHomeStop && fastCommute ? 8.2 : maxZ >= 13 ? 7.0 : 8.4;
+            const targetGroundWidthKm = isMoveInArrival ? 5.8 : st.activity ? 4.6 : isHomeStop && fastCommute ? 8.2 : maxZ >= 13 ? 7.0 : 8.4;
             const distForWidth = targetGroundWidthKm / (2 * Math.max(0.11, halfTanH));
 
             goal.targetX = mp.x;
             goal.targetZ = mp.z;
             goal.targetY = metersToWorldY(groundM, st.lat, approxExag) + 0.14;
-            goal.distance = Math.max(minD * 1.35, Math.max(7.2, Math.min(26.5, distForWidth)));
-            goal.pitch = isMoveInArrival ? 0.64 : fastCommute ? 0.56 : 0.74;
+            goal.distance = Math.max(minD * (st.activity ? 1 : 1.35), Math.max(st.activity ? 5.5 : 7.2, Math.min(26.5, distForWidth)));
+            goal.pitch = isMoveInArrival ? 0.64 : st.activity ? 0.42 : fastCommute ? 0.56 : 0.74;
             goal.azimuth = this.baseOrbitAz + this.orbitAccum;
             // 하단 폴라로이드/축하 배너가 핀·집 모형을 가리지 않게 카메라 중심을 위로 이동
-            goal.viewOffsetRatio = isMoveInArrival ? 0.10 : st.count > 0 ? 0.15 : 0.04;
+            goal.viewOffsetRatio = isMoveInArrival ? 0.10 : st.activity ? 0.11 : st.count > 0 ? 0.15 : 0.04;
             // 집→태우기→첫 장소처럼 빠르게 지나는 자리에서는 멀어진 채로 둔다(확대·축소 반복 방지)
             if (fastCommute && ch.stops.length > 1) {
               routeZoom = 1;

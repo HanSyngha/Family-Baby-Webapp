@@ -33,6 +33,13 @@ db.exec(`
     label TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_travel_log_modes_log ON travel_log_modes(logId, fromAt);
+  CREATE TABLE IF NOT EXISTS travel_log_activities (
+    logId INTEGER NOT NULL REFERENCES travel_logs(id) ON DELETE CASCADE,
+    fromAt TEXT NOT NULL,
+    toAt TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    PRIMARY KEY (logId, fromAt)
+  );
 `);
 
 export type TravelLog = {
