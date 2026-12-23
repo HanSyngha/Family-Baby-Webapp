@@ -72,7 +72,7 @@ const TS_RE = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/;
 const CACHE_MS = 5 * 60 * 1000;
 const DAY_MIN_PHOTOS = 5;
 const DAY_MAX_STOPS = 8;
-const TRIP_MAX_STOPS = 40;
+const TRIP_MAX_STOPS = 60;
 const MAX_STOP_ITEMS = 6;
 const AIRPORT_RE = /공항|airport|aeroporto|aeropuerto|aéroport|flughafen|havaliman|空港|changi|창이|나리타|하네다|간사이|klia/i;
 
@@ -180,6 +180,8 @@ export function inferDefaultMode(
   to: { lat: number; lng: number; from: string },
   countryResolver?: (lat: number, lng: number) => string | null,
 ): StoryMode {
+  // 국내 이동은 자동차. 시각이 어긋난 사진 때문에 비행기가 뜨지 않게 한다(제주처럼 비행기로 간 곳은 사람이 정한 탈것으로 넣는다).
+  if (isInKorea(from.lat, from.lng) && isInKorea(to.lat, to.lng)) return 'car';
   const dist = haversineKm(from.lat, from.lng, to.lat, to.lng);
   const dtHours = (parseTsMs(to.from) - parseTsMs(from.to)) / 3_600_000;
   const speed = dtHours > 0 ? dist / dtHours : (dist > 0 ? Infinity : 0);
@@ -311,6 +313,31 @@ export function filterOutlierStops(initialStops: RawStop[], radiusKm: number): R
   return stops;
 }
 
+/** 비행 중에 여러 번 찍어 토막 난 구간을 하나로: 빠른 구간이 이어지는 동안의 곳(공항 제외)과, 착륙 직전 상공에서 찍은 곳을 뺀다. */
+export function collapseFlights(stops: RawStop[]): RawStop[] {
+  const hours = (i: number) => (parseTsMs(stops[i + 1].from) - parseTsMs(stops[i].to)) / 3_600_000;
+  const fast = (i: number) => {
+    const d = haversineKm(stops[i].lat, stops[i].lng, stops[i + 1].lat, stops[i + 1].lng);
+    const h = hours(i);
+    return d > 60 && (h > 0 ? d / h : Infinity) > 250;
+  };
+  const drop = new Set<number>();
+  for (let i = 0; i < stops.length - 1; i++) {
+    if (!fast(i) || (isInKorea(stops[i].lat, stops[i].lng) && isInKorea(stops[i + 1].lat, stops[i + 1].lng))) continue;
+    let lastFast = i;
+    let j = i + 1;
+    for (; j < stops.length - 1; j++) {
+      const dwell = (parseTsMs(stops[j].to) - parseTsMs(stops[j].from)) / 3_600_000;
+      if (isAirportRawStop(stops[j]) || dwell > 0.5 || !(fast(j) || hours(j) < 1)) break;
+      if (fast(j)) lastFast = j;
+    }
+    const end = isAirportRawStop(stops[j]) ? j - 1 : lastFast;
+    for (let k = i + 1; k <= end; k++) drop.add(k);
+    i = Math.max(i, end);
+  }
+  return stops.filter((_, i) => !drop.has(i));
+}
+
 function pickStopItems(pts: MediaPoint[]): StoryStopItem[] {
   const images = pts.filter(p => p.type === 'image');
   const others = pts.filter(p => p.type !== 'image');
@@ -382,14 +409,14 @@ export function buildStopsAndLegs(
   const allDomestic = points.every(p => isInKorea(p.lat, p.lng));
   let radiusKm = kind === 'day' && allDomestic ? 0.5 : 3.0;
 
-  let rawStops = filterOutlierStops(clusterPoints(points, radiusKm), radiusKm);
+  let rawStops = collapseFlights(filterOutlierStops(clusterPoints(points, radiusKm), radiusKm));
 
-  // 여행 장이 40곳을 넘으면 반경을 1.6배씩 늘려 40곳 이하로 줄인다.
+  // 여행 장이 60곳을 넘으면 반경을 1.6배씩 늘려 60곳 이하로 줄인다.
   if (kind === 'trip' && rawStops.length > TRIP_MAX_STOPS) {
     const cleanPts = rawStops.flatMap(s => s.pts);
     while (rawStops.length > TRIP_MAX_STOPS && radiusKm < 500) {
       radiusKm *= 1.6;
-      rawStops = filterOutlierStops(clusterPoints(cleanPts, radiusKm), radiusKm);
+      rawStops = collapseFlights(filterOutlierStops(clusterPoints(cleanPts, radiusKm), radiusKm));
     }
   }
 
