@@ -1,7 +1,7 @@
 // 위성(sat) · 고도(dem) 타일 매니저:
 // - /api/story-tiles/manifest.json 으로 영역별 최대 줌을 파악해 불필요한 404 방지
 // - 없는 타일(404)은 부모 타일 UV를 잘라 대체(fallback)
-// - LRU 120장 상한(sat 120 + dem 120), 동시 요청 최대 8개, 프레임당 GPU 업로드 2장
+// - LRU 상한(sat 160 + dem 140, 화면에 쓰는 타일은 상한을 넘어도 버리지 않음), 동시 요청 최대 8개, 프레임당 GPU 업로드 2장
 // - createImageBitmap 비동기 디코드, DEM은 RGBA16F(고도km·기울기X·기울기Z·해안거리) + CPU 33×33 샘플러로 변환
 
 import * as THREE from 'three';
@@ -38,6 +38,8 @@ export interface SatTileEntry {
   /** z>=9 타일의 64×64 다운샘플 sRGB 픽셀(도시·숲·수면 자동 판별용, 타일당 12KB) */
   rgb64: Uint8Array | null;
   uploadedAt: number;
+  /** 마지막으로 화면에 쓴 프레임(frameSeq). 쓰는 중인 타일은 버리지 않는다 */
+  lastUsed: number;
 }
 
 export interface DemTileEntry {
@@ -52,6 +54,8 @@ export interface DemTileEntry {
   minM: number;
   maxM: number;
   uploadedAt: number;
+  /** 마지막으로 화면에 쓴 프레임(frameSeq). 쓰는 중인 타일은 버리지 않는다 */
+  lastUsed: number;
 }
 
 export interface ResolvedTexture<T> {
@@ -61,8 +65,10 @@ export interface ResolvedTexture<T> {
   isExact: boolean;
 }
 
-const MAX_SAT_CACHE = 120;
-const MAX_DEM_CACHE = 120;
+const MAX_SAT_CACHE = 160;
+const MAX_DEM_CACHE = 140;
+const MAX_COARSE_KEEP = 40; // 줌아웃 때 바로 쓰려고 남겨 두는 z3~6 타일 수
+const IN_USE_FRAMES = 60;   // 이 프레임 안에 쓴 타일은 보호(부모→자식 크로스페이드 0.24초 포함)
 const MAX_CONCURRENT_FETCH = 8;
 const MAX_UPLOADS_PER_FRAME = 2;
 const DEM_TEX_SIZE = 128;
@@ -119,6 +125,7 @@ export class StoryTileManager {
   private queuedMap = new Map<string, FetchJob>();
   private activeFetches = 0;
   private pendingUploads: PendingUpload[] = [];
+  private pendingByKey = new Map<string, PendingUpload>(); // 받았지만 아직 GPU에 안 올린 타일(중복 요청 방지)
   private disposed = false;
   private frameSeq = 1;
   private notFoundCount = 0;
@@ -583,6 +590,7 @@ export class StoryTileManager {
         const isStale = it.isPrefetch || this.frameSeq - it.frameSeq > 90;
         if (isStale) {
           this.pendingUploads.splice(i, 1);
+          this.pendingByKey.delete(`${it.kind}:${it.key}`);
           it.bitmap?.close();
         }
       }
@@ -609,6 +617,7 @@ export class StoryTileManager {
         }
       }
       const [item] = this.pendingUploads.splice(bestIdx, 1);
+      this.pendingByKey.delete(`${item.kind}:${item.key}`);
       if (this.disposed) {
         item.bitmap?.close();
         continue;
@@ -635,6 +644,7 @@ export class StoryTileManager {
           texture: tex,
           rgb64: item.rgb64 ?? null,
           uploadedAt: nowSec,
+          lastUsed: this.frameSeq,
         };
         this.putSat(item.key, entry);
         if (item.z >= 9) this.detailRevision++;
@@ -665,6 +675,7 @@ export class StoryTileManager {
           minM: item.demData.minM,
           maxM: item.demData.maxM,
           uploadedAt: nowSec,
+          lastUsed: this.frameSeq,
         };
         this.putDem(item.key, entry);
         if (item.z >= 8) this.detailRevision++;
@@ -722,6 +733,7 @@ export class StoryTileManager {
       u.bitmap?.close();
     }
     this.pendingUploads.length = 0;
+    this.pendingByKey.clear();
     this.queuedMap.clear();
     this.fallbackSat.dispose();
     this.fallbackDem.dispose();
@@ -743,6 +755,16 @@ export class StoryTileManager {
     }
     if (this.inflight.has(fullKey)) {
       if (!isPrefetch) this.inflight.set(fullKey, false);
+      return;
+    }
+
+    const waiting = this.pendingByKey.get(fullKey);
+    if (waiting) {
+      if (!isPrefetch) {
+        waiting.isPrefetch = false;
+        waiting.frameSeq = this.frameSeq;
+        if (priority < waiting.priority) waiting.priority = priority;
+      }
       return;
     }
 
@@ -773,6 +795,11 @@ export class StoryTileManager {
       if (worstKey) this.queuedMap.delete(worstKey);
     }
     this.pumpQueue();
+  }
+
+  private addPending(item: PendingUpload): void {
+    this.pendingUploads.push(item);
+    this.pendingByKey.set(`${item.kind}:${item.key}`, item);
   }
 
   private pumpQueue(): void {
@@ -848,7 +875,7 @@ export class StoryTileManager {
             rgb64[q + 2] = rgba[p + 2];
           }
         }
-        this.pendingUploads.push({
+        this.addPending({
           kind: 'sat',
           z: job.z,
           x: job.x,
@@ -863,7 +890,7 @@ export class StoryTileManager {
       } else {
         const demData = this.decodeTerrariumDem(bitmap, job.z, job.x, job.y);
         bitmap.close();
-        this.pendingUploads.push({
+        this.addPending({
           kind: 'dem',
           z: job.z,
           x: job.x,
@@ -1002,58 +1029,47 @@ export class StoryTileManager {
   }
 
   private touchSat(key: string, entry: SatTileEntry): void {
+    entry.lastUsed = this.frameSeq;
     this.satCache.delete(key);
     this.satCache.set(key, entry);
   }
 
   private touchDem(key: string, entry: DemTileEntry): void {
+    entry.lastUsed = this.frameSeq;
     this.demCache.delete(key);
     this.demCache.set(key, entry);
   }
 
   private putSat(key: string, entry: SatTileEntry): void {
-    if (this.satCache.has(key)) {
-      const old = this.satCache.get(key)!;
-      const img = old.texture.image as ImageBitmap | undefined;
-      old.texture.dispose();
-      img?.close?.();
-      this.satCache.delete(key);
-    }
     this.satCache.set(key, entry);
-    // LRU 120장 상한 유지(z<=6 세계·광역 베이스 타일을 먼저 보존해 줌아웃·전체보기 시 즉시 선명)
-    if (this.satCache.size > MAX_SAT_CACHE) {
-      for (const pass of [0, 1]) {
-        for (const [k, v] of this.satCache) {
-          if (v.z <= 2) continue;
-          if (pass === 0 && v.z <= 6) continue;
-          const img = v.texture.image as ImageBitmap | undefined;
-          v.texture.dispose();
-          img?.close?.();
-          this.satCache.delete(k);
-          if (this.satCache.size <= MAX_SAT_CACHE) break;
-        }
-        if (this.satCache.size <= MAX_SAT_CACHE) break;
-      }
-    }
+    this.evict(this.satCache, MAX_SAT_CACHE, v => {
+      v.texture.dispose();
+      (v.texture.image as ImageBitmap | undefined)?.close?.();
+    });
   }
 
   private putDem(key: string, entry: DemTileEntry): void {
-    if (this.demCache.has(key)) {
-      this.demCache.get(key)!.texture.dispose();
-      this.demCache.delete(key);
-    }
     this.demCache.set(key, entry);
-    if (this.demCache.size > MAX_DEM_CACHE) {
-      for (const pass of [0, 1]) {
-        for (const [k, v] of this.demCache) {
-          if (v.z <= 2) continue;
-          if (pass === 0 && v.z <= 6) continue;
-          v.texture.dispose();
-          this.demCache.delete(k);
-          if (this.demCache.size <= MAX_DEM_CACHE) break;
-        }
-        if (this.demCache.size <= MAX_DEM_CACHE) break;
+    this.evict(this.demCache, MAX_DEM_CACHE, v => v.texture.dispose());
+  }
+
+  /**
+   * 오래 안 쓴 타일부터 버린다. 화면에 쓰는 중인 타일을 버리면 닫힌 이미지가 그려져 검은 조각이 되므로,
+   * 버릴 것이 없으면 잠시 상한을 넘긴다. z0~2는 늘, z3~6은 MAX_COARSE_KEEP장까지 남긴다.
+   */
+  private evict<T extends { z: number; lastUsed: number }>(cache: Map<string, T>, max: number, free: (v: T) => void): void {
+    if (cache.size <= max) return;
+    let coarse = 0;
+    for (const v of cache.values()) if (v.z > 2 && v.z <= 6) coarse++;
+    for (const [k, v] of cache) {
+      if (v.z <= 2 || this.frameSeq - v.lastUsed <= IN_USE_FRAMES) continue;
+      if (v.z <= 6) {
+        if (coarse <= MAX_COARSE_KEEP) continue;
+        coarse--;
       }
+      cache.delete(k);
+      free(v);
+      if (cache.size <= max) break;
     }
   }
 }

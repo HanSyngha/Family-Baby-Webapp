@@ -850,6 +850,7 @@ export class TerrainQuadtree {
 
     const blend = slot.blendStartSec > 0 ? Math.min(1, (tSec - slot.blendStartSec) / BLEND_DURATION_SEC) : 1;
     u.uSatTex.value = satTex;
+    if (blend >= 1) u.uSatPrevTex.value = satTex; // 전환이 끝난 옛 타일을 붙잡고 있지 않게(버려진 뒤 다시 올리지 않게)
     (u.uSatRect.value as THREE.Vector4).set(...satRect);
     u.uSatBlend.value = blend * blend * (3 - 2 * blend);
 
