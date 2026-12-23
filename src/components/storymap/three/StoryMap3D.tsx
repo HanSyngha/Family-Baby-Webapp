@@ -10,21 +10,24 @@ import * as THREE from 'three';
 import type { StoryMode, StoryRouteResponse } from '../../../api';
 import { sampleTimeline, type StoryTimeline } from '../timeline';
 import {
+  WORLD_KM,
   curvatureDropKm,
   lngLatToMercKm,
+  mercKmToLngLat,
   metersToWorldY,
   moodFromTimestamp,
   shortestAngleDelta,
   wrapMercKm,
   type TimeMood,
 } from './coords';
-import { CinemaCameraDirector } from './cameraDirector';
+import { CinemaCameraDirector, isInKorea } from './cameraDirector';
 import {
   getLoadedModelsModule,
   loadModelsModule,
   type VehicleKind,
   type VehicleModel,
 } from './modelBridge';
+import { RegionOverlay, journeyStops, type RegionTag } from './regionOverlay';
 import { PinsAndLandmarksSystem, type ProjectedLabel } from './pinsAndLabels';
 import {
   RoutesAndEffectsSystem,
@@ -184,6 +187,7 @@ export default function StoryMap3D({
 }: StoryMap3DProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
+  const [regionTags, setRegionTags] = useState<RegionTag[]>([]);
   const [avatars, setAvatars] = useState<ProjectedAvatarOverlay[]>([]);
   const [failedImages, setFailedImages] = useState<Record<number, boolean>>({});
 
@@ -328,6 +332,10 @@ export default function StoryMap3D({
 
     const routes = new RoutesAndEffectsSystem(propsRef.current.timeline.chapters);
     scene.add(routes.group);
+    const regionOverlay = new RegionOverlay();
+    scene.add(regionOverlay.group);
+    void regionOverlay.load();
+    const koreaStops = propsRef.current.timeline.chapters.flatMap(c => c.stops).filter(s => isInKorea(s.lat, s.lng));
 
     const pinsAndLandmarks = new PinsAndLandmarksSystem();
     scene.add(pinsAndLandmarks.group);
@@ -613,6 +621,13 @@ export default function StoryMap3D({
         if (nextStop) {
           // 이동 시작 때 다음 머문 곳의 z11~z13을 미리 받아 도착 즉시 선명하게 표시
           tiles.prefetchArea(nextStop.lat, nextStop.lng, 13, 30, phase === 'move');
+          // 멀어져서 두 곳을 함께 볼 때 쓸 거친 타일도 미리
+          const pair = journeyStops(curCh, stopIdx, true, !!sample?.fastCommute);
+          const tanV = Math.tan((camera.fov * Math.PI) / 360);
+          const fit = director.fitStops(pair, 0, tanV, (tanV * viewW) / Math.max(1, viewH), viewH);
+          const mid = mercKmToLngLat(fit.x, fit.z);
+          const z = Math.round(Math.log2((WORLD_KM * viewH * currentDpr) / (2 * fit.distance * tanV * 256)));
+          if (z < 11) tiles.prefetchArea(mid.lat, mid.lng, Math.max(5, z), 24, true);
         }
         const nextCh = tl.chapters[chapterIdx + 1];
         if (nextCh?.stops[0]) {
@@ -652,6 +667,7 @@ export default function StoryMap3D({
       terrain.group.visible = !isWorldGlobe;
       worldProps.group.visible = !isWorldGlobe;
       routes.group.visible = !isWorldGlobe;
+      if (isWorldGlobe) regionOverlay.group.visible = false;
       pinsAndLandmarks.group.visible = !isWorldGlobe;
 
       if (isWorldGlobe) {
@@ -671,6 +687,7 @@ export default function StoryMap3D({
         if (now - lastLabelSyncMs > 32) {
           lastLabelSyncMs = now;
           setLabels(globeLabels);
+          setRegionTags([]);
           setAvatars([]);
         }
         renderer.render(scene, camera);
@@ -823,11 +840,11 @@ export default function StoryMap3D({
           scaleKm = frustumH * 0.212; // 화면 높이 20~24%
         } else if (camOut.vehicleMode === 'train') {
           // 5량 기차 전체 길이가 화면 폭의 45~60%(비스듬한 3/4 시점에서도 화면 밖으로 나가지 않게)
-          scaleKm = Math.min(frustumW * 0.42, frustumH * 0.26);
+          scaleKm = Math.min(frustumW * 0.42, frustumH * 0.26) * (1 - 0.5 * camOut.routeZoom);
         } else if (camOut.vehicleMode === 'ship') {
-          scaleKm = frustumH * 0.132; // 화면 높이 14~17%
+          scaleKm = frustumH * 0.132 * (1 - 0.35 * camOut.routeZoom); // 화면 높이 14~17%
         } else {
-          scaleKm = frustumH * 0.112; // 자동차 화면 높이 13~16%
+          scaleKm = frustumH * 0.112 * (1 - 0.3 * camOut.routeZoom); // 자동차 화면 높이 13~16%
         }
         vehicleWrapper.scale.setScalar(scaleKm);
         // 이사 날('movein:') 장에서는 자동차 지붕에 짐 상자 추가 적재
@@ -989,6 +1006,7 @@ export default function StoryMap3D({
         camOut.camAltKm,
         elapsedSec,
         camOut.curveMul,
+        pr.overview ? 0 : camOut.routeZoom,
       );
 
       terrain.update(
@@ -1039,12 +1057,40 @@ export default function StoryMap3D({
         cosLat: camOut.cosLat,
         curveMul: camOut.curveMul,
         camAltKm: camOut.camAltKm,
+        routeZoom: camOut.routeZoom,
         exag: camOut.exag,
         tiles,
         viewportW: viewW,
         viewportH: viewH,
         tSec: elapsedSec,
         shipPose,
+      });
+
+      const showRegions =
+        pr.overview
+          ? pr.overviewScope === 'korea' && pr.mode === 'story'
+            ? { key: 'overview', stops: koreaStops, visited: true }
+            : null
+          : curCh && camOut.routeZoom > 0.02 && !director.manualMode
+            ? (() => {
+                const stops = journeyStops(curCh, stopIdx, phase === 'move', !!sample?.fastCommute);
+                const a = stops[0];
+                const b = stops[stops.length - 1];
+                return { key: `${a.lat},${a.lng}>${b.lat},${b.lng}`, stops, visited: false };
+              })()
+            : null;
+      regionOverlay.update({
+        show: showRegions && showRegions.stops.length > 1 ? showRegions : null,
+        originX: camOut.originX,
+        originZ: camOut.originZ,
+        cosLat: camOut.cosLat,
+        curveMul: camOut.curveMul,
+        exag: camOut.exag,
+        tiles,
+        viewportW: viewW,
+        viewportH: viewH,
+        dpr: currentDpr,
+        dt,
       });
 
       const projLabels = pinsAndLandmarks.update({
@@ -1220,7 +1266,33 @@ export default function StoryMap3D({
       // 이름표·얼굴 배지 DOM은 30fps 수준으로 갱신해 React 부하 최소화
       if (now - lastLabelSyncMs > 32) {
         lastLabelSyncMs = now;
-        setLabels(projLabels);
+        // 이동 중 얼굴 배지가 지나가는 자리의 핀 이름표는 잠깐 숨긴다(아래 이동 안내에 이름이 있다)
+        const riding = nextAvatars.find(a => a.kind === 'riding');
+        const shownLabels = riding
+          ? projLabels.filter(l => Math.abs(l.x - riding.x) > l.text.length * 6.6 + 48 || Math.abs(l.y - 16 - (riding.y - 18)) > 42)
+          : projLabels;
+        setLabels(shownLabels);
+        // 핀 이름표·얼굴 배지·탈것 자리를 피해서 지역 이름을 놓는다
+        const avoid = shownLabels.map(l => ({ x: l.x, y: l.y - 16, w: Math.min(190, l.text.length * 13 + 26), h: 34 }));
+        for (const a of nextAvatars) avoid.push({ x: a.x, y: a.y - 18, w: 64, h: 48 });
+        if (vehicleWrapper.visible) {
+          const v = projPoint(vehicleWrapper.position);
+          avoid.push({ x: v.x, y: v.y - viewH * 0.03, w: viewH * 0.09, h: viewH * 0.09 });
+        }
+        setRegionTags(
+          regionOverlay.projectTags({
+            camera,
+            originX: camOut.originX,
+            originZ: camOut.originZ,
+            cosLat: camOut.cosLat,
+            curveMul: camOut.curveMul,
+            exag: camOut.exag,
+            tiles,
+            viewportW: viewW,
+            viewportH: viewH,
+            avoid,
+          }),
+        );
         setAvatars(nextAvatars);
       }
 
@@ -1308,6 +1380,7 @@ export default function StoryMap3D({
       pinsAndLandmarks.dispose();
       worldGlobe.dispose();
       routes.dispose();
+      regionOverlay.dispose();
       worldProps.dispose();
       terrain.dispose();
       skyAndClouds.dispose();
@@ -1390,6 +1463,15 @@ export default function StoryMap3D({
 
       {/* 3D 핀 위에 투영되는 한국어 이름표(집 자리는 집 아이콘 배지 포함) */}
       <div className="sm-labelLayer" aria-hidden={labels.length === 0}>
+        {regionTags.map(t => (
+          <span
+            key={`rg-${t.id}`}
+            className={`sm-regionTag sm-regionTag-${t.kind}`}
+            style={{ transform: `translate3d(${t.x}px, ${t.y}px, 0) translate(-50%, -50%)` }}
+          >
+            {t.text}
+          </span>
+        ))}
         {labels.map(lb => (
           <button
             key={lb.id}

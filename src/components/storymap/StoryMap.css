@@ -1537,3 +1537,41 @@
     animation: none;
   }
 }
+
+/* 지역 이름(시군구·시도) — 지형 위 글자, 출발·도착 지역은 색 이름표 */
+.sm-regionTag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  white-space: nowrap;
+  font-size: 11.5px;
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #fff;
+  text-shadow: 0 0 3px rgba(8, 16, 24, 0.95), 0 0 6px rgba(8, 16, 24, 0.75);
+  animation: sm-regionIn 0.25s ease both;
+}
+
+.sm-regionTag-visited {
+  color: #FFE2A3;
+}
+
+.sm-regionTag-from,
+.sm-regionTag-to {
+  padding: 2px 9px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 800;
+  text-shadow: none;
+  background: #1B6FB3;
+  box-shadow: 0 2px 8px rgba(8, 16, 24, 0.4);
+}
+
+.sm-regionTag-to {
+  background: #C9411C;
+}
+
+@keyframes sm-regionIn {
+  from { opacity: 0; }
+}

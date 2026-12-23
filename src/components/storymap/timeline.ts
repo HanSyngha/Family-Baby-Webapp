@@ -124,19 +124,18 @@ export interface StoryTimeline {
   totalSec: number;
 }
 
-/** 이동 시간: 짧은 이동 1.6~2.6초, 긴 비행 4.6~6.4초. */
+/** 이동 시간: 짧은 이동 3.2초, 먼 이동 최대 6초, 비행 4~8.6초(2026-12-24 '이동이 지나치게 빠르다'는 의견으로 늘림). */
 export function legDurationSec(a: StoryStop, b: StoryStop, mode: StoryMode = 'car'): number {
   const distKm = haversineKm(a.lat, a.lng, b.lat, b.lng);
   if (mode === 'plane') {
     if (distKm >= 1000) {
-      const sec = 4.6 + Math.log10(distKm / 900 + 1) * 1.6;
-      return Math.max(4.6, Math.min(6.4, sec));
+      const sec = 6.2 + Math.log10(distKm / 900 + 1) * 2.2;
+      return Math.max(6.2, Math.min(8.6, sec));
     }
-    const sec = 3.0 + (distKm / 1000) * 1.6;
-    return Math.max(3.0, Math.min(4.6, sec));
+    return Math.min(6.2, 4 + (distKm / 1000) * 2.2);
   }
-  const sec = 1.55 + Math.log10(Math.max(1, distKm) + 1) * 0.38;
-  return Math.max(1.55, Math.min(2.5, sec));
+  const sec = 3.2 + Math.log2(Math.max(1, distKm / 5)) * 0.6;
+  return Math.min(6, sec);
 }
 
 /** 머묾 시간: 사진 없는 자리는 짧게, 사진 있는 자리는 카드가 넘어갈 여유. */
@@ -202,11 +201,11 @@ export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 
       }
     }
 
-    // 처음 세 장(ci < 3)은 집→태우기→첫 장소를 여유 있게(각 1.6초), 4번째 장부터는 출가 전체 2.0초 · 귀가 전체 1.8초
+    // 처음 세 장(ci < 3)은 집→태우기→첫 장소를 여유 있게(각 3.6초), 4번째 장부터는 출가 전체 약 4.6초 · 귀가 전체 약 4.1초
     const fastOutbound = !isMoveIn && mode === 'story' && ci >= 3 && outEndIdx > 0;
     const fastReturn = !isMoveIn && mode === 'story' && ci >= 3 && retStartIdx < n - 1;
 
-    // 4번째 장 이후 출가/귀가 세부 시간 배분(합계 정확히 2.0초 / 1.8초)
+    // 4번째 장 이후 출가/귀가 세부 시간 배분
     const outLegCount = outEndIdx;
     const retLegCount = n - 1 - retStartIdx;
 
@@ -252,23 +251,23 @@ export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 
         let isFastMove = false;
 
         if (isMoveIn) {
-          mDur = 1.85;
+          mDur = 3.8;
         } else if (si < outEndIdx) {
           if (fastOutbound) {
             isFastMove = true;
-            // 출가 전체 합계 = 2.0초 (2구간: 0.14+0.72+0.42+0.72 = 2.00, 1구간: 0.28+1.72 = 2.00)
-            mDur = outLegCount >= 2 ? 0.72 : 1.72;
+            // 출가 전체 합계 약 4.6초 — 집·태우기·첫 장소를 한 화면에 담은 채 지나가고 첫 장소에서만 확대
+            mDur = outLegCount >= 2 ? 2 : 3.6;
           } else {
-            // 처음 세 장: 집→태우기→첫 장소 각 1.6초
-            mDur = 1.6;
+            // 처음 세 장: 집→태우기→첫 장소 각 3.6초
+            mDur = 3.6;
           }
         } else if (si >= retStartIdx) {
           if (fastReturn) {
             isFastMove = true;
-            // 귀가 전체 합계 = 1.8초 (2구간: 0.66+0.40+0.62+0.12 = 1.80, 1구간: 1.64+0.16 = 1.80)
-            mDur = retLegCount >= 2 ? (si === retStartIdx ? 0.66 : 0.62) : 1.64;
+            // 귀가 전체 합계 약 4.1초
+            mDur = retLegCount >= 2 ? 1.8 : 3.2;
           } else {
-            mDur = 1.45;
+            mDur = 3.4;
           }
         } else {
           mDur = legDurationSec(st, ch.stops[si + 1], legMode);
@@ -287,16 +286,16 @@ export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 
     }
   }
 
-  // 전체 이야기 재생이 대규모(예: 61장)일 때도 14분(840초, 2배속 7분) 이내로 쾌적하게 끝나도록 자동 호흡 조정
+  // 전체 이야기 재생이 대규모(예: 61장)일 때도 30분(2배속 15분) 이내로 쾌적하게 끝나도록 자동 호흡 조정(머무는 시간만 줄이고 이동 속도는 그대로)
   if (mode === 'story') {
     const rawTotal = rawSegs.reduce((s, seg) => s + seg.durSec, 0);
-    const MAX_STORY_SEC = 815; // 13분 35초 목표(14분 상한 아래 안전 여유)
+    const MAX_STORY_SEC = 1800;
     if (rawTotal > MAX_STORY_SEC) {
       let fixedSec = 0;
       let flexSec = 0;
       for (const seg of rawSegs) {
         const ch = chapters[seg.chapterIdx];
-        const locked = ch.key.startsWith('movein:') || seg.chapterIdx < 3;
+        const locked = seg.kind === 'move' || ch.key.startsWith('movein:') || seg.chapterIdx < 3;
         if (locked) fixedSec += seg.durSec;
         else flexSec += seg.durSec;
       }
@@ -305,7 +304,7 @@ export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 
         const ratio = Math.min(1, targetFlex / flexSec);
         for (const seg of rawSegs) {
           const ch = chapters[seg.chapterIdx];
-          if (ch.key.startsWith('movein:') || seg.chapterIdx < 3) continue;
+          if (seg.kind === 'move' || ch.key.startsWith('movein:') || seg.chapterIdx < 3) continue;
           seg.durSec = Math.max(0.10, Number((seg.durSec * ratio).toFixed(3)));
         }
       }
@@ -345,10 +344,9 @@ export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 
   return { chapters, segments, chapterSpans, totalSec: Math.max(0.01, cursor) };
 }
 
-/** 부드러운 출발·도착 가감속(cubic easeInOut). */
-export function easeInOutCubic(t: number): number {
-  const x = Math.max(0, Math.min(1, t));
-  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+/** 부드러운 출발·도착 가감속. 가운데 속도가 평균의 1.57배라 이동이 휙 지나가지 않는다(cubic은 3배였다). */
+export function easeInOutSine(t: number): number {
+  return 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, t)));
 }
 
 /** 여러 좌표가 한 화면에 여유 있게 들어오는 카메라를 계산한다. */
@@ -444,7 +442,7 @@ export function sampleTimeline(
   const seg = tl.segments[lo];
   const ch = tl.chapters[seg.chapterIdx];
   const raw = seg.durSec > 0 ? Math.max(0, Math.min(1, (t - seg.startSec) / seg.durSec)) : 1;
-  const eased = easeInOutCubic(raw);
+  const eased = easeInOutSine(raw);
 
   if (seg.kind === 'dwell') {
     const stop = ch.stops[seg.stopIdx];

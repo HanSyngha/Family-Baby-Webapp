@@ -438,6 +438,7 @@ export class SkyAndCloudsSystem {
     camAltKm: number,
     tSec: number,
     curveMul = 1.0,
+    clearView = 0, // 1이면 구름을 걷어 아래 지도가 보이게(이동 줌)
   ): void {
     // 하늘 돔을 카메라 위치로 고정하고 far 안에 여유 있게 배치
     this.skyMesh.position.copy(camera.position);
@@ -490,8 +491,9 @@ export class SkyAndCloudsSystem {
       u.uCosLat.value = cosLat;
       u.uCurveMul.value = curveMul;
       u.uTime.value = tSec;
-      u.uFade.value = passFade * highFade;
-      layer.mesh.visible = passFade * highFade > 0.02;
+      const fade = passFade * highFade * (1 - clearView * 0.85);
+      u.uFade.value = fade;
+      layer.mesh.visible = fade > 0.02;
     }
   }
 

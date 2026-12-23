@@ -531,6 +531,7 @@ export class TerrainQuadtree {
 
       const mesh = new THREE.Mesh(this.geoNear, mat);
       mesh.visible = false;
+      mesh.renderOrder = -10; // 지역 경계(-2·-1)와 탈것보다 먼저
       mesh.frustumCulled = false; // 직접 쿼드트리 곡률 AABB 컬링 수행
       this.group.add(mesh);
 

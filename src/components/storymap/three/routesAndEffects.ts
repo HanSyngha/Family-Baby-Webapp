@@ -725,6 +725,8 @@ export class RoutesAndEffectsSystem {
     cosLat: number;
     curveMul?: number;
     camAltKm: number;
+    /** 이동 중 멀어진 정도(0~1) — 지금 가는 길만 또렷하게 지난 길을 흐린다 */
+    routeZoom?: number;
     exag: number;
     tiles: StoryTileManager;
     viewportW: number;
@@ -763,6 +765,7 @@ export class RoutesAndEffectsSystem {
     // 고도에 비례해 지표 위 살짝 띄워 산악 지형과 깔끔히 분리
     const groundLift = Math.max(0.075, Math.min(2.6, camAltKm * 0.0075));
     const uvScale = 1 / Math.max(1.2, camAltKm * 0.14);
+    this.pastChapterRibbon.uniforms.uOpacity.value = 0.88 * (1 - 0.82 * (params.routeZoom ?? 0));
 
     const buildSlice = (
       leg: CompiledLegPath,

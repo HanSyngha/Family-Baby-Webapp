@@ -555,7 +555,7 @@ export class StoryTileManager {
     for (const z of zooms) {
       const c = lngLatToTile(lng, lat, z);
       const n = Math.pow(2, z);
-      const r = wide && z >= 11 ? 1 : 0;
+      const r = wide && (z >= 11 || z === clampedZ) ? 1 : 0;
       for (let dy = -r; dy <= r; dy++) {
         const ty = Math.max(0, Math.min(n - 1, c.y + dy));
         for (let dx = -r; dx <= r; dx++) {

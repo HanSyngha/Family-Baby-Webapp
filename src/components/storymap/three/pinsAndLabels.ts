@@ -493,6 +493,21 @@ export class PinsAndLandmarksSystem {
         }
       } else {
         this.pulseRing.visible = false;
+        // 이동 중에도 출발지 이름을 남겨 어디서 어디로 가는지 함께 보이게
+        const proj = projectToScreen(lx, y + pinScale * 1.08, lz);
+        if (proj.visible) {
+          labels.push({
+            id: `from-${chapterIdx}-${stopIdx}`,
+            text: activeStop.label,
+            x: proj.x,
+            y: proj.y,
+            isPrimary: false,
+            isHome: isHomeRole(activeStop.role),
+            chapterIdx,
+            stopIdx,
+            opacity: 0.9,
+          });
+        }
       }
 
       // 같은 장의 인접 정류장 보조 핀(최대 6개)
@@ -523,7 +538,8 @@ export class PinsAndLandmarksSystem {
               text: st.label,
               x: proj.x,
               y: proj.y,
-              isPrimary: false,
+              isPrimary: true,
+              isHome: isHomeRole(st.role),
               chapterIdx,
               stopIdx: si,
               opacity: 0.9,
@@ -537,7 +553,7 @@ export class PinsAndLandmarksSystem {
       this.pinShadow.visible = false;
     }
 
-    return this.avoidLabelOverlap(labels, viewportW, viewportH, false);
+    return this.avoidLabelOverlap(labels, viewportW, viewportH, false, phase === 'move');
   }
 
   /** 도착 지점 반경 3km 안의 명소(LANDMARKS) + 현재 장의 집(role home/pickup/dropoff)을 최대 6개 세운다. */
@@ -634,9 +650,10 @@ export class PinsAndLandmarksSystem {
     w: number,
     h: number,
     overview: boolean,
+    moving = false,
   ): ProjectedLabel[] {
     const out: ProjectedLabel[] = [];
-    const maxY = overview ? h - 116 : h * 0.54; // 폴라로이드 영역 침범 방지
+    const maxY = overview || moving ? h - 116 : h * 0.54; // 폴라로이드 영역 침범 방지
     const minY = 104; // 상단 반투명 한 줄 바 + 챕터 리본 아래 안전 여백
     const padX = Math.min(82, w * 0.24);
     const colW = overview ? 116 : 96;
@@ -648,7 +665,8 @@ export class PinsAndLandmarksSystem {
       return pb - pa;
     });
     for (const lb of sorted) {
-      const x = Math.max(padX, Math.min(w - padX, lb.x));
+      const halfW = Math.max(padX, Math.min(97, lb.text.length * 6.6 + 16) + 8);
+      const x = Math.max(halfW, Math.min(w - halfW, lb.x));
       const y = Math.max(minY, Math.min(maxY, lb.y - 16));
       const minW = lb.isHome ? 72 : colW;
       const minH = lb.isHome ? 30 : colH;

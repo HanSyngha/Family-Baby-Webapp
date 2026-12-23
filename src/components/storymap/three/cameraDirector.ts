@@ -1,13 +1,13 @@
 // 영화 같은 3D 시네마 카메라 연출기:
 // - 머문 곳(dwell): 천천히 도는 궤도, 하단 폴라로이드에 핀이 가리지 않게 광학 중심 위로 이동
-// - 출발·이동(move): 탈것 뒤쪽 위 3/4 추적 시점(차·기차·배 화면 높이 9~13%, 비행기 14~18%)
+// - 출발·이동(move): 차·기차·배는 출발지와 도착지가 한 화면에 다 들어올 만큼 멀어졌다가 도착하면 다시 가까워진다, 비행기는 뒤쪽 위 3/4 추적
 // - 먼 비행: 이륙 → 지구가 휘어 보이는 고도 상승 → 목적지 지형으로 하강 착륙(한 번의 끊김 없는 움직임)
 // - 장 전환(transition): 하늘로 올라갔다 내려오는 0.9~1.2초 전환
 // - 전체 경로(overview): 대한민국 한눈에 3D 부감(또는 단일 여행 전체 부감)
 // - 지형 뚫림 방지(DEM 고도 검사), z13 한계 근접 제한, S곡선 속도·급회전 없음.
 
 import * as THREE from 'three';
-import type { StoryChapter, StoryMode } from '../../../api';
+import type { StoryChapter, StoryMode, StoryStop } from '../../../api';
 import {
   DEG2RAD,
   EARTH_RADIUS_KM,
@@ -26,6 +26,7 @@ import {
 } from './coords';
 import { evalLegPath, evalSmoothedLegElevationMeters, type CompiledLegPath } from './routesAndEffects';
 import { getLoadedModelsModule } from './modelBridge';
+import { journeyStops } from './regionOverlay';
 import type { StoryTileManager } from './tileManager';
 
 export interface CameraState {
@@ -55,13 +56,15 @@ export interface CameraOutput {
   vehicleBankRad: number;
   vehicleMode: StoryMode | null;
   vehicleSpeed01: number;
+  /** 0 = 가까이, 1 = 출발지·도착지가 한 화면에 다 보이게 멀어진 상태 */
+  routeZoom: number;
 }
 
 const FOV_DEG = 38;
 const MIN_CLEARANCE_KM = 0.42;
 
 /** 대한민국 범위 판별(전체 경로 3D 부감용). */
-function isInKorea(lat: number, lng: number): boolean {
+export function isInKorea(lat: number, lng: number): boolean {
   return lat >= 33.0 && lat <= 38.7 && lng >= 124.5 && lng <= 131.9;
 }
 
@@ -327,6 +330,7 @@ export class CinemaCameraDirector {
     let vehicleBankRad = 0;
     let vehicleMode: StoryMode | null = null;
     let vehicleSpeed01 = 0;
+    let routeZoom = 0;
 
     const goal: CameraState = { ...this.state };
 
@@ -374,6 +378,12 @@ export class CinemaCameraDirector {
             goal.azimuth = this.baseOrbitAz + this.orbitAccum;
             // 하단 폴라로이드/축하 배너가 핀·집 모형을 가리지 않게 카메라 중심을 위로 이동
             goal.viewOffsetRatio = isMoveInArrival ? 0.10 : st.count > 0 ? 0.15 : 0.04;
+            // 집→태우기→첫 장소처럼 빠르게 지나는 자리에서는 멀어진 채로 둔다(확대·축소 반복 방지)
+            if (fastCommute && ch.stops.length > 1) {
+              routeZoom = 1;
+              goal.azimuth = this.state.azimuth + shortestAngleDelta(this.state.azimuth, 0);
+              this.blendToFit(goal, journeyStops(ch, stopIdx, false, true), 1, halfTanV, halfTanH, viewportH, tiles);
+            }
           } else if (phase === 'move' && legIdx !== null) {
             const leg = compiledByChapter[chapterIdx]?.[legIdx];
             if (leg) {
@@ -489,37 +499,25 @@ export class CinemaCameraDirector {
                 goal.azimuth = this.state.azimuth + shortestAngleDelta(this.state.azimuth, shipAz);
                 goal.viewOffsetRatio = -0.05;
               } else {
-                // 자동차: 이동 장면 일반 규칙(높은 산·바다·명소가 보이는 쪽 반대편에서 비스듬한 뒤 3/4 추적)
-                const scenic = this.analyzeScenicVista(
-                  `${chapterIdx}:${legIdx}`,
-                  ev.mercX,
-                  ev.mercZ,
-                  ev.dirX,
-                  ev.dirZ,
-                  tiles,
-                );
-                const bell = Math.sin(Math.PI * rawProgress);
-                const baseD = Math.max(minD * 1.32, fastCommute ? 9.5 : 6.8);
-                const midPull = Math.min(fastCommute ? 26 : 18, Math.sqrt(Math.max(1, leg.distKm)) * (fastCommute ? 1.7 : 1.25));
-                const dist = (baseD + midPull * bell * 0.48) * portraitBoost;
-                const ex = elevationExaggeration(dist * 0.48);
-                const groundY = metersToWorldY(groundM, ev.lat, ex);
+                // 자동차: 머문 곳을 보던 높이에서 차를 따라 나섰다가, 아래 '이동 줌'이 출발지·도착지가 한눈에 보이게 멀어진다.
+                // 지도처럼 늘 북쪽을 위로 두어 어느 쪽으로 가는지 헷갈리지 않게 한다.
+                const st = easedProgress < 0.5 ? leg.from : leg.to;
+                goal.targetX = ev.mercX;
+                goal.targetZ = ev.mercZ;
+                goal.targetY = metersToWorldY(groundM, ev.lat, 1.65) + 0.14;
+                goal.distance = this.dwellDistance(st.lng, st.lat, halfTanH, tiles, 7.6);
+                goal.pitch = 0.74;
+                goal.azimuth = this.state.azimuth + shortestAngleDelta(this.state.azimuth, 0);
+                goal.viewOffsetRatio = 0.08;
+              }
 
-                const leadKm = Math.min(dist * 0.05, Math.max(0.2, leg.distKm * 0.025));
-                goal.targetX = wrapMercKm(ev.mercX + ev.dirX * leadKm);
-                goal.targetZ = ev.mercZ + ev.dirZ * leadKm;
-                goal.targetY = groundY + 0.18;
-                goal.distance = dist;
-                // 빠른 출·귀가(4장 이후 2초/1.8초)는 부감 앙각으로 부드럽게 한 번에 이어서 훑어감
-                goal.pitch = fastCommute
-                  ? 0.54 + 0.06 * bell
-                  : scenic.hasCoast || scenic.hasPeak
-                    ? 0.32 + 0.04 * bell
-                    : 0.44 + 0.05 * bell;
-                goal.azimuth = fastCommute
-                  ? this.state.azimuth + shortestAngleDelta(this.state.azimuth, baseBehind + 0.35) * 0.45
-                  : this.state.azimuth + shortestAngleDelta(this.state.azimuth, baseBehind + scenic.sideSign * 0.44);
-                goal.viewOffsetRatio = scenic.hasCoast || scenic.hasPeak ? -0.02 : 0.03;
+              // 이동 줌: 출발 직후 멀어져 두 곳을 모두 담고, 도착 직전에 다시 가까워진다(비행기는 자체 상승·하강 연출)
+              if (leg.mode !== 'plane') {
+                const homeward = (r?: StoryStop['role']) => r === 'home' || r === 'pickup' || r === 'dropoff';
+                const zoomOut = fastCommute && homeward(leg.from.role) ? 1 : smootherstep(0, 0.34, rawProgress);
+                const zoomIn = fastCommute && homeward(leg.to.role) ? 1 : 1 - smootherstep(0.7, 1, rawProgress);
+                routeZoom = Math.min(zoomOut, zoomIn);
+                this.blendToFit(goal, journeyStops(ch, stopIdx, true, fastCommute), routeZoom, halfTanV, halfTanH, viewportH, tiles);
               }
             }
           } else {
@@ -694,7 +692,85 @@ export class CinemaCameraDirector {
       vehicleBankRad,
       vehicleMode,
       vehicleSpeed01,
+      routeZoom,
     };
+  }
+
+  /** 머문 곳을 볼 때의 카메라 거리(화면 폭에 땅 widthKm가 담기게). */
+  private dwellDistance(lng: number, lat: number, halfTanH: number, tiles: StoryTileManager, widthKm: number): number {
+    const minD = this.minDistanceForLocation(lng, lat, tiles);
+    return Math.max(minD * 1.35, Math.max(7.2, Math.min(26.5, widthKm / (2 * Math.max(0.11, halfTanH)))));
+  }
+
+  /** 여러 장소가 위아래 화면 요소(제목 줄·재생 막대)를 피해 한 화면에 들어오는 카메라 목표. */
+  public fitStops(
+    stops: { lat: number; lng: number }[],
+    azimuth: number,
+    halfTanV: number,
+    halfTanH: number,
+    viewportH: number,
+  ): { x: number; z: number; distance: number; pitch: number } {
+    const pitch = 1.08; // 약 62° — 지도처럼 내려다보되 산의 높낮이는 남긴다
+    const first = lngLatToMercKm(stops[0].lng, stops[0].lat);
+    const sinA = Math.sin(azimuth);
+    const cosA = Math.cos(azimuth);
+    // 카메라 기준 오른쪽(u)·앞쪽(v) 땅 좌표
+    const uv = stops.map(s => {
+      const m = lngLatToMercKm(s.lng, s.lat);
+      const dx = wrapMercKm(m.x - first.x);
+      const dz = m.z - first.z;
+      return [dx * cosA - dz * sinA, -dx * sinA - dz * cosA];
+    });
+    // 이름표가 핀 위로 솟으므로 위쪽 여백을 더 둔다
+    const top = 1 - (2 * Math.min(190, viewportH * 0.27)) / viewportH;
+    const bottom = -1 + (2 * Math.min(170, viewportH * 0.24)) / viewportH;
+    const side = 0.66;
+    let cu = 0;
+    let cv = 0;
+    let d = 10;
+    for (let i = 0; i < 24; i++) {
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const [u, v] of uv) {
+        const depth = Math.max(d * 0.15, d + (v - cv) * Math.cos(pitch));
+        const sx = (u - cu) / (depth * halfTanH);
+        const sy = ((v - cv) * Math.sin(pitch)) / (depth * halfTanV);
+        x0 = Math.min(x0, sx);
+        x1 = Math.max(x1, sx);
+        y0 = Math.min(y0, sy);
+        y1 = Math.max(y1, sy);
+      }
+      cu += ((x0 + x1) / 2) * d * halfTanH;
+      cv += (((y0 + y1) / 2 - (top + bottom) / 2) * d * halfTanV) / Math.sin(pitch);
+      d = Math.max(4, d * Math.max(0.3, Math.max((x1 - x0) / (2 * side), (y1 - y0) / (top - bottom))));
+    }
+    return {
+      x: wrapMercKm(first.x + cu * cosA - cv * sinA),
+      z: first.z - cu * sinA - cv * cosA,
+      distance: Math.min(4200, d),
+      pitch,
+    };
+  }
+
+  /** goal을 '모든 장소가 보이는' 자세 쪽으로 w만큼 옮긴다. 이미 가까이서 다 보이는 짧은 이동은 거의 그대로다. */
+  private blendToFit(
+    goal: CameraState,
+    stops: StoryStop[],
+    w: number,
+    halfTanV: number,
+    halfTanH: number,
+    viewportH: number,
+    tiles: StoryTileManager,
+  ): void {
+    const fit = this.fitStops(stops, goal.azimuth, halfTanV, halfTanH, viewportH);
+    const far = Math.max(goal.distance, fit.distance);
+    const ll = mercKmToLngLat(fit.x, fit.z);
+    const fitY = metersToWorldY(Math.max(0, tiles.sampleElevationMeters(fit.x, fit.z)), ll.lat, elevationExaggeration(far));
+    goal.targetX = wrapMercKm(goal.targetX + wrapMercKm(fit.x - goal.targetX) * w);
+    goal.targetZ += (fit.z - goal.targetZ) * w;
+    goal.targetY += (fitY - goal.targetY) * w;
+    goal.distance *= Math.pow(far / goal.distance, w);
+    goal.pitch += (fit.pitch - goal.pitch) * w;
+    goal.viewOffsetRatio *= 1 - w;
   }
 
   /** 전체 경로 3D 부감 카메라 목표 계산. */
