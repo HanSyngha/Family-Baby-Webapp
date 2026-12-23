@@ -22,6 +22,7 @@ const MODE_KO = {
 export default function TripMapCard({ tripId }: { tripId: number }) {
   const [chapters, setChapters] = useState<StoryChapter[] | null>(null);
   const [people, setPeople] = useState<NonNullable<StoryRouteResponse['people']>>([]);
+  const [carPlate, setCarPlate] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [worldReady, setWorldReady] = useState(false);
   const [dark, setDark] = useState(
@@ -44,6 +45,7 @@ export default function TripMapCard({ tripId }: { tripId: number }) {
         if (alive) {
           setChapters(res.chapters);
           setPeople(res.people ?? []);
+          setCarPlate(res.car?.plate ?? null);
         }
       })
       .catch(() => {
@@ -153,6 +155,7 @@ export default function TripMapCard({ tripId }: { tripId: number }) {
             tripId={tripId}
             initialChapters={chapters}
             initialPeople={people}
+            initialCarPlate={carPlate}
             fullscreen
             onClose={close}
           />

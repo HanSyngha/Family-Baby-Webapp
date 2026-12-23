@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { bakeRawToGeos, instantiateBaked, type BakedGeos } from './kit';
-import { createVehicle, type VehicleKind, type VehicleModel } from './vehicles';
+import { createVehicle, setCarPlate, type VehicleKind, type VehicleModel } from './vehicles';
 import {
   buildBanpoBridge,
   buildBuilding63,
@@ -90,6 +90,7 @@ import {
 
 export {
   createVehicle,
+  setCarPlate,
   type VehicleKind,
   type VehicleModel,
   createCityBlock,

@@ -1957,6 +1957,7 @@ export interface StoryChapter {
 export interface StoryRouteResponse {
   chapters: StoryChapter[];
   people?: { id: number; name: string; image: string | null }[]; // 타고 내리는 두 사람
+  car?: { plate: string }; // 우리 차 번호판(NAS 자료에만 있다)
 }
 
 export interface TravelLogMode {

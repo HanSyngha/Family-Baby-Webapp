@@ -1,4 +1,6 @@
 import type { FastifyInstance } from 'fastify';
+import fs from 'node:fs';
+import path from 'node:path';
 import { authenticate } from '../auth.js';
 import db from '../db.js';
 import { ADMIN_USER_IDS, isAdminUserId } from '../admins.js';
@@ -30,7 +32,7 @@ export interface StoryStop {
 }
 
 export type StoryPerson = { id: number; name: string; image: string | null };
-type StoryData = { chapters: StoryChapter[]; people?: StoryPerson[] };
+type StoryData = { chapters: StoryChapter[]; people?: StoryPerson[]; car?: { plate: string } };
 
 export interface StoryLeg {
   from: number;
@@ -536,10 +538,18 @@ function buildTripChapter(log: TravelLog, points: MediaPoint[], modes: ManualMod
   };
 }
 
+/** 우리 차 번호판. 저장소가 공개라 데이터 폴더의 story-car.json에만 둔다. */
+function storyCar(): { car?: { plate: string } } {
+  try {
+    const { plate } = JSON.parse(fs.readFileSync(path.resolve('data', 'story-car.json'), 'utf8'));
+    return typeof plate === 'string' && plate.length <= 12 ? { car: { plate } } : {};
+  } catch { return {}; }
+}
+
 /** 지도에서 타고 내리는 두 사람의 이름·얼굴. */
-function storyPeople(): { people: StoryPerson[] } {
+function storyPeople(): { people: StoryPerson[]; car?: { plate: string } } {
   const get = db.prepare('SELECT id, name, profileImage AS image FROM users WHERE id = ?');
-  return { people: ADMIN_USER_IDS.map(id => get.get(id) as StoryPerson | undefined).filter((p): p is StoryPerson => !!p) };
+  return { people: ADMIN_USER_IDS.map(id => get.get(id) as StoryPerson | undefined).filter((p): p is StoryPerson => !!p), ...storyCar() };
 }
 
 function buildSharedStory(): StoryData {

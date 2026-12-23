@@ -73,6 +73,7 @@ interface Props {
   /** 미리보기 카드에서 이미 받아 둔 자료가 있으면 바로 쓴다. */
   initialChapters?: StoryChapter[];
   initialPeople?: StoryPerson[];
+  initialCarPlate?: string | null;
   fullscreen?: boolean;
   onClose?: () => void;
   /** 전체 화면 3D 지도 상단 한 줄 바에서 뒤로가기·목록 전환용 콜백 */
@@ -150,6 +151,7 @@ export default function StoryMap({
   tripId,
   initialChapters,
   initialPeople,
+  initialCarPlate,
   fullscreen = false,
   onClose,
   onBack,
@@ -162,6 +164,7 @@ export default function StoryMap({
   const [use3D, setUse3D] = useState<boolean>(() => detectWebGL2());
   const [chapters, setChapters] = useState<StoryChapter[] | null>(initialChapters ?? null);
   const [people, setPeople] = useState<StoryPerson[]>(initialPeople ?? []);
+  const [carPlate, setCarPlate] = useState<string | null>(initialCarPlate ?? null);
   const [failedPersonImgs, setFailedPersonImgs] = useState<Record<number, boolean>>({});
   const [error, setError] = useState(false);
   const [worldReady, setWorldReady] = useState(false);
@@ -205,6 +208,7 @@ export default function StoryMap({
         if (alive) {
           setChapters(res.chapters);
           setPeople(res.people ?? []);
+          setCarPlate(res.car?.plate ?? null);
         }
       })
       .catch(() => {
@@ -219,11 +223,12 @@ export default function StoryMap({
     if (initialChapters) {
       setChapters(initialChapters);
       if (initialPeople) setPeople(initialPeople);
+      if (initialCarPlate !== undefined) setCarPlate(initialCarPlate);
       setError(false);
       return;
     }
     return loadData();
-  }, [initialChapters, initialPeople, loadData]);
+  }, [initialChapters, initialPeople, initialCarPlate, loadData]);
 
   // 2D 폴백일 때만 세계 지도 JSON 비동기 로드
   useEffect(() => {
@@ -1064,6 +1069,7 @@ export default function StoryMap({
           <StoryMap3D
             timeline={timeline}
             people={people}
+            carPlate={carPlate}
             mode={mode}
             playing={playing}
             speed={speed}

@@ -62,7 +62,7 @@ function givenNameOf(name: string): string {
   return s.length >= 3 ? s.slice(-2) : s;
 }
 
-/** 이사 날('movein:') SUV 지붕 위에 추가로 싣는 택배·이사 짐 상자 3개(경량 36삼각형). */
+/** 이사 날('movein:') SUV 지붕 위에 추가로 싣는 택배·이사 짐 상자 3개(경량 36삼각형, 바닥 y=0 기준). */
 function createMovingBoxesGroup(): THREE.Group {
   const g = new THREE.Group();
   const boxA = new THREE.MeshStandardMaterial({ color: 0xd9a96c, roughness: 0.78, metalness: 0.0 });
@@ -70,36 +70,37 @@ function createMovingBoxesGroup(): THREE.Group {
   const tape = new THREE.MeshStandardMaterial({ color: 0xf4e8d2, roughness: 0.42, metalness: 0.0 });
   const ribbon = new THREE.MeshStandardMaterial({ color: 0xe66446, roughness: 0.45, metalness: 0.0 });
 
-  const b1 = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.20), boxA);
-  b1.position.set(-0.07, 0.73, 0.16);
+  const b1 = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.11, 0.17), boxA);
+  b1.position.set(-0.055, 0.055, 0.18);
   b1.rotation.y = 0.08;
   b1.castShadow = true;
   g.add(b1);
-  const t1 = new THREE.Mesh(new THREE.BoxGeometry(0.244, 0.018, 0.042), tape);
-  t1.position.set(-0.07, 0.802, 0.16);
+  const t1 = new THREE.Mesh(new THREE.BoxGeometry(0.204, 0.014, 0.036), tape);
+  t1.position.set(-0.055, 0.112, 0.18);
   t1.rotation.y = 0.08;
   g.add(t1);
 
-  const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.17), boxB);
-  b2.position.set(0.11, 0.72, 0.19);
+  const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.095, 0.145), boxB);
+  b2.position.set(0.085, 0.048, 0.20);
   b2.rotation.y = -0.14;
   b2.castShadow = true;
   g.add(b2);
-  const t2 = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.016, 0.174), tape);
-  t2.position.set(0.11, 0.782, 0.19);
+  const t2 = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.013, 0.149), tape);
+  t2.position.set(0.085, 0.098, 0.20);
   t2.rotation.y = -0.14;
   g.add(t2);
 
-  const b3 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.10, 0.14), boxA);
-  b3.position.set(0.0, 0.85, 0.17);
+  const b3 = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.082, 0.12), boxA);
+  b3.position.set(0.0, 0.151, 0.19);
   b3.rotation.y = 0.18;
   b3.castShadow = true;
   g.add(b3);
-  const r3 = new THREE.Mesh(new THREE.BoxGeometry(0.164, 0.018, 0.028), ribbon);
-  r3.position.set(0.0, 0.902, 0.17);
+  const r3 = new THREE.Mesh(new THREE.BoxGeometry(0.139, 0.014, 0.024), ribbon);
+  r3.position.set(0.0, 0.194, 0.19);
   r3.rotation.y = 0.18;
   g.add(r3);
 
+  g.position.y = 0.44;
   g.visible = false;
   return g;
 }
@@ -107,6 +108,7 @@ function createMovingBoxesGroup(): THREE.Group {
 export interface StoryMap3DProps {
   timeline: StoryTimeline;
   people?: StoryPersonInfo[];
+  carPlate?: string | null;
   mode: 'story' | 'trip';
   playing: boolean;
   speed: 1 | 2;
@@ -166,6 +168,7 @@ declare global {
 export default function StoryMap3D({
   timeline,
   people = [],
+  carPlate = null,
   mode,
   playing,
   speed,
@@ -188,6 +191,7 @@ export default function StoryMap3D({
   const propsRef = useRef({
     timeline,
     people,
+    carPlate,
     mode,
     playing,
     speed,
@@ -204,6 +208,7 @@ export default function StoryMap3D({
   propsRef.current = {
     timeline,
     people,
+    carPlate,
     mode,
     playing,
     speed,
@@ -217,6 +222,11 @@ export default function StoryMap3D({
     onSelectStop,
     onWebGLFailed,
   };
+
+  // 서버 응답의 car?.plate가 바뀌거나 나중에 도착해도 자동차 번호판 캔버스 텍스처를 즉시 갱신한다.
+  useEffect(() => {
+    getLoadedModelsModule().setCarPlate?.(carPlate ?? null);
+  }, [carPlate]);
 
   // 타임라인 시계와 카메라 리셋 동기화용 refs
   const simTimeRef = useRef(timeSec);
@@ -358,6 +368,7 @@ export default function StoryMap3D({
       }
       vehicles.clear();
       const mod = getLoadedModelsModule();
+      mod.setCarPlate?.(propsRef.current.carPlate ?? null);
       for (const k of ['car', 'plane', 'train', 'ship'] as VehicleKind[]) {
         const vm = mod.createVehicle(k);
         vm.group.visible = false;
@@ -370,6 +381,8 @@ export default function StoryMap3D({
         vehicleWrapper.add(vm.group);
         vehicles.set(k, vm);
       }
+      const carRoofY = (vehicles.get('car')?.group.userData.roofCargoY as number | undefined) ?? 0.44;
+      movingBoxes.position.y = carRoofY;
     };
     rebuildVehicles();
 
@@ -859,9 +872,10 @@ export default function StoryMap3D({
         }
 
         // 얼굴 배지가 따라다닐 탈것 상단 3D 앵커
+        const carTopY = (vehicles.get('car')?.group.userData.roofTopY as number | undefined) ?? 0.44;
         const badgeLift =
           camOut.vehicleMode === 'car'
-            ? (movingBoxes.visible ? 1.04 : 0.84)
+            ? (movingBoxes.visible ? carTopY + 0.29 : carTopY + 0.14)
             : camOut.vehicleMode === 'plane'
               ? 0.42
               : camOut.vehicleMode === 'train'
@@ -957,7 +971,8 @@ export default function StoryMap3D({
         vehShadowMesh.rotation.set(0, 0.52, 0);
         vehShadowMesh.scale.set(scaleKm * 0.68, 1, scaleKm * 1.08);
         vehShadowMat.opacity = 0.62;
-        vehBadgeAnchor = new THREE.Vector3(lx, surfaceY + 0.045 + scaleKm * (movingBoxes.visible ? 1.04 : 0.84), lz);
+        const carTopYHome = (vehicles.get('car')?.group.userData.roofTopY as number | undefined) ?? 0.44;
+        vehBadgeAnchor = new THREE.Vector3(lx, surfaceY + 0.045 + scaleKm * (movingBoxes.visible ? carTopYHome + 0.29 : carTopYHome + 0.14), lz);
       } else {
         vehicleWrapper.visible = false;
         vehShadowMesh.visible = false;
