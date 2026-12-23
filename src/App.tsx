@@ -11,6 +11,7 @@ const Login = lazy(() => import('./pages/Login'));
 const DayStory = lazy(() => import('./pages/DayStory'));
 const Moves = lazy(() => import('./pages/Moves'));
 const Timeline = lazy(() => import('./pages/Timeline'));
+const TravelLogPage = lazy(() => import('./pages/TravelLog'));
 
 export default function App() {
   const { user, loading, authError, retrying, retry, logout } = useAuth();
@@ -112,6 +113,12 @@ export default function App() {
           path="/moves/:date"
           element={user
             ? <Suspense fallback={null}><Moves /></Suspense>
+            : <Navigate to={authError === 'denied' ? '/login?denied=1' : '/login'} replace />}
+        />
+        <Route
+          path="/travel/:id"
+          element={user
+            ? <Suspense fallback={null}><TravelLogPage user={user} /></Suspense>
             : <Navigate to={authError === 'denied' ? '/login?denied=1' : '/login'} replace />}
         />
         <Route

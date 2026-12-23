@@ -32,6 +32,7 @@ interface Props {
   onEventsChange?: () => void;
   sectionPrefix?: string;   // 월 섹션 id 접두사. 탭(스코프)별로 달라 중복 id 방지
   markShared?: boolean;     // 개인탭에서 이미 공유된 사진에 "공유됨" 배지
+  dayCounts?: Record<string, number>; // 날짜별 전체 장수(없으면 불러온 만큼)
   active?: boolean;         // 숨김 유지 중에는 IntersectionObserver를 멈춘다
 }
 
@@ -57,7 +58,7 @@ interface DateGroup {
   items: { item: MediaItem; globalIndex: number }[];
 }
 
-export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, loadMoreError, onRetryLoadMore, onLoadNewer, hasNewer, sort, columns, selectMode, selectedIds, onSelectDay, onLongPress, isAdmin, canNote, babyBirth, enableEvents, events: externalEvents, onEventsChange, sectionPrefix = 'month-', markShared, active = true }: Props) {
+export default function MediaGrid({ dayCounts, items, onItemClick, onLoadMore, hasMore, loadMoreError, onRetryLoadMore, onLoadNewer, hasNewer, sort, columns, selectMode, selectedIds, onSelectDay, onLongPress, isAdmin, canNote, babyBirth, enableEvents, events: externalEvents, onEventsChange, sectionPrefix = 'month-', markShared, active = true }: Props) {
   // 설이가 태어나기 전 날짜에는 '만난 지 N일'·'결혼 N일'을 붙인다(공유 갤러리 = babyBirth를 넘겨받는 쪽만)
   const milestones = useMilestones(babyBirth !== undefined);
   const navigate = useNavigate();
@@ -244,7 +245,7 @@ export default function MediaGrid({ items, onItemClick, onLoadMore, hasMore, loa
             >
               <span className={styles.dateLine} />
               <span className={styles.dateLabel}>{group.label}</span>
-              <span className={styles.dateCount}>{group.items.length}장</span>
+              <span className={styles.dateCount}>{dayCounts?.[group.dateKey] ?? group.items.length}장</span>
               {(() => { const d = daysSinceBirth(group.dateKey, babyBirth); return d ? <span className={styles.seolBadge}><Icon name="baby" size={13} /> {d}일</span> : null; })()}
               {(() => { const c = coupleLabel(group.dateKey, milestones, babyBirth); return c ? <span className={`${styles.seolBadge} ${styles.coupleBadge} ${c.special ? styles.coupleBadgeSpecial : ''}`}><span aria-hidden="true">♥</span> {c.text}</span> : null; })()}
               {selectMode && (() => {

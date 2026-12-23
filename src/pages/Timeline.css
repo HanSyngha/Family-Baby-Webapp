@@ -73,3 +73,8 @@
 .tl-item-milestone .tl-kind { color: #C2456B; }
 .tl-item-milestone .tl-coverEmpty { color: #C2456B; font-size: 24px; }
 @media (min-width: 768px) { .tl-scope { margin-left: max(24px, calc((100% - 1400px) / 2)); margin-right: max(24px, calc((100% - 1400px) / 2)); max-width: 420px; } }
+
+/* 여행 기록 */
+.tl-item-trip { border-color: color-mix(in srgb, #1E8A8A 45%, var(--color-border-light)); background: color-mix(in srgb, #1E8A8A 6%, var(--color-surface)); }
+.tl-item-trip .tl-kind { color: #1A7A7A; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-item-trip .tl-cover { width: 76px; height: 76px; }

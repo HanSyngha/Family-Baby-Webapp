@@ -1,3 +1,4 @@
+import { getTravelLog, travelItemsWhere } from '../travel-logs.js';
 import type { FastifyInstance } from 'fastify';
 import { authenticate } from '../auth.js';
 import { enqueue, getQueueStatus } from '../upload-queue.js';
@@ -148,14 +149,19 @@ function versionedPlaylist(playlistPath: string): string {
 export function registerMediaRoutes(app: FastifyInstance) {
   // 미디어 목록 (커서 기반 페이지네이션, sort 지원)
   app.get('/api/media', { preHandler: authenticate }, async (request) => {
-    const { cursor, after, limit = '20', sort = 'recent', scope = 'shared' } = request.query as { cursor?: string; after?: string; limit?: string; sort?: string; scope?: string };
+    const { cursor, after, limit = '20', sort = 'recent', scope = 'shared', trip } = request.query as { cursor?: string; after?: string; limit?: string; sort?: string; scope?: string; trip?: string };
     const lim = Math.min(parseInt(limit), 50);
     const { userId, role } = (request as any).user;
 
     // 스코프 필터: 공유(전원) vs 개인(관리자 본인 것만)
     let scopeWhere: string;
     const scopeParams: any[] = [];
-    if (scope === 'private') {
+    const log = trip ? getTravelLog(Number(trip), userId) : null;
+    if (trip && !log) return { items: [], nextCursor: null };
+    if (log) {
+      // 여행 기록 하나의 사진(볼 수 있는 것만)
+      scopeWhere = travelItemsWhere(log);
+    } else if (scope === 'private') {
       if (role !== 'master') return { items: [], nextCursor: null };
       // 개인공간 = 내가 올린 사진 전부(공유 여부 무관). 백업이 채우고, 공유는 토글로.
       // ⚠️ 불변식: 비공개(visibility='private') 행은 반드시 ownerId === uploaderId.
@@ -186,7 +192,11 @@ export function registerMediaRoutes(app: FastifyInstance) {
     `;
 
     let rows: any[];
-    if (sort === 'likes') {
+    if (log) {
+      // 여행은 떠난 날부터 순서대로
+      const c = cursor ? parseVideoCursor(cursor) : null;
+      rows = db.prepare(baseQuery + ` WHERE ${scopeWhere} ${c ? 'AND (m.createdAt > ? OR (m.createdAt = ? AND m.id > ?))' : ''} ORDER BY m.createdAt ASC, m.id ASC LIMIT ?`).all(userId, userId, ...(c ? [c.createdAt, c.createdAt, c.id ?? 0] : []), lim);
+    } else if (sort === 'likes') {
       rows = db.prepare(baseQuery + ` WHERE ${scopeWhere} ORDER BY likeCount DESC, m.id DESC`).all(userId, userId, ...scopeParams);
     } else if (sort === 'views') {
       rows = db.prepare(baseQuery + ` WHERE ${scopeWhere} ORDER BY (SELECT COUNT(*) FROM views WHERE mediaId = m.id) DESC, m.id DESC`).all(userId, userId, ...scopeParams);

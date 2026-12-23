@@ -14,7 +14,7 @@ const dayLabel = (d: string) => {
 };
 const rangeLabel = (it: TimelineItem) =>
   it.endDate ? `${Number(it.date.slice(5, 7))}월 ${Number(it.date.slice(8, 10))}일 – ${Number(it.endDate.slice(5, 7))}월 ${Number(it.endDate.slice(8, 10))}일` : dayLabel(it.date);
-const KIND: Record<TimelineItem['kind'], string> = { milestone: '기념일', event: '사건', story: '하루 이야기', busy: '많이 찍은 날' };
+const KIND: Record<TimelineItem['kind'], string> = { milestone: '기념일', trip: '여행', event: '사건', story: '하루 이야기', busy: '많이 찍은 날' };
 type Scope = 'shared' | 'private';
 const SCOPE_KEY = 'timelineScope';
 
@@ -101,12 +101,12 @@ export default function Timeline() {
                   {m.items.length > 0 && (
                     <div className="tl-items">
                       {m.items.map(it => (
-                        <button key={`${it.kind}-${it.date}`} type="button" className={`tl-item tl-item-${it.kind}`} onClick={() => open(it.endDate ?? it.date, it.scope)}>
+                        <button key={`${it.kind}-${it.tripId ?? it.date}`} type="button" className={`tl-item tl-item-${it.kind}`} onClick={() => (it.tripId ? navigate(`/travel/${it.tripId}`) : open(it.endDate ?? it.date, it.scope))}>
                           <span className="tl-cover">
                             {it.cover ? <img src={api.thumbUrl(it.cover.id, it.cover.v)} alt="" loading="lazy" draggable={false} /> : <span className="tl-coverEmpty" aria-hidden="true">{it.kind === 'milestone' ? '♥' : '✎'}</span>}
                           </span>
                           <span className="tl-text">
-                            <span className="tl-kind">{KIND[it.kind]}</span>
+                            <span className="tl-kind">{KIND[it.kind]}{it.place ? ` · ${it.place}` : ''}</span>
                             <span className="tl-name">{it.title ?? `사진 ${it.count.toLocaleString()}장 찍은 날`}</span>
                             <span className="tl-date">{it.kind === 'milestone' ? `${it.date.slice(0, 4)}년 ` : ''}{rangeLabel(it)}{it.title && it.count > 0 ? ` · ${it.count.toLocaleString()}장` : ''}</span>
                           </span>

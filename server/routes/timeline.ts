@@ -3,6 +3,7 @@ import { authenticate } from '../auth.js';
 import db from '../db.js';
 import { getNotesDb, isNotesAdminFamilyId } from '../notes-db.js';
 import { isAdminUserId } from '../admins.js';
+import { travelItemsWhere, type TravelLog } from '../travel-logs.js';
 
 // 타임라인: 처음부터 지금까지를 해·달로 훑고, 큰 일(사건 기록·하루 이야기·사진이 유난히 많은 날)을 짚어 준다.
 // ?scope=shared(기본, 가족 공유공간) | private(내가 올린 전부). 가족앱 전용.
@@ -12,13 +13,15 @@ const PICKS_PER_MONTH = 4;    // 한 달에 짚는 날 수(사건 기록은 따�
 const CACHE_MS = 5 * 60 * 1000;
 
 type Item = {
-  date: string; endDate?: string; kind: 'milestone' | 'event' | 'story' | 'busy'; title: string | null;
+  date: string; endDate?: string; kind: 'milestone' | 'trip' | 'event' | 'story' | 'busy'; tripId?: number; place?: string; title: string | null;
   count: number; scope: 'shared' | 'private'; cover: { id: number; v: string } | null;
 };
 type Month = { ym: string; total: number; scope: 'shared' | 'private'; items: Item[] };
 type Year = { year: string; total: number; months: Month[] };
 
 const cache = new Map<string, { at: number; data: { years: Year[]; total: number; first: string | null } }>();
+
+export const clearTimelineCache = () => cache.clear();
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -101,6 +104,17 @@ export function registerTimelineRoutes(app: FastifyInstance) {
       for (const mk of marks) { taken.add(mk.date); push({ date: mk.date, kind: 'milestone', title: mk.title, count: dayMap.get(mk.date)?.n ?? 0, scope, cover: cover(mk.date) }); }
     }
 
+    // 여행 기록: 공유 타임라인에는 함께 간 여행, 내 기록에는 내가 따로 간 여행 + 함께 간 여행. 그 기간의 날은 따로 짚지 않는다.
+    const trips = db.prepare(`SELECT * FROM travel_logs WHERE scope = 'shared' ${scope === 'private' ? 'OR ownerId = @me' : ''} ORDER BY startDate`).all(scope === 'private' ? { me } : {}) as TravelLog[];
+    for (const t of trips) {
+      const where = travelItemsWhere(t);
+      const count = (db.prepare(`SELECT COUNT(DISTINCT COALESCE(m.hash, 'id:' || m.id)) AS n FROM media m WHERE ${where}`).get() as { n: number }).n;
+      if (!count) continue;
+      const cv = db.prepare(`SELECT m.id, m.filename AS v FROM media m WHERE ${where} ORDER BY (m.id = ?) DESC, (m.type = 'image') DESC, m.createdAt LIMIT 1`).get(t.coverMediaId ?? 0) as { id: number; v: string } | undefined;
+      for (const r of days) if (r.d >= t.startDate && r.d <= t.endDate) taken.add(r.d);
+      push({ date: t.startDate, endDate: t.endDate !== t.startDate ? t.endDate : undefined, kind: 'trip', tripId: t.id, place: t.place, title: t.title, count, scope, cover: cv ?? null });
+    }
+
     // ① 사건 기록(갤러리에 만들어 둔 것)
     const events = scope === 'shared' ? db.prepare('SELECT startDate, endDate, title FROM gallery_events ORDER BY startDate, id').all() as { startDate: string; endDate: string; title: string }[] : [];
     // 같은 기간에 사건이 여러 건이면(오타를 고치며 새로 생긴 것 등) 나중에 만든 하나만 보여 준다
@@ -129,7 +143,7 @@ export function registerTimelineRoutes(app: FastifyInstance) {
     const monthDays = new Map<string, { d: string; n: number }[]>();
     for (const r of days) monthDays.set(r.d.slice(0, 7), [...(monthDays.get(r.d.slice(0, 7)) || []), r]);
     for (const [ym, list] of monthDays) {
-      const room = Math.max(0, PICKS_PER_MONTH - (byMonth.get(ym) || []).filter(i => i.kind !== 'milestone').length);
+      const room = Math.max(0, PICKS_PER_MONTH - (byMonth.get(ym) || []).filter(i => i.kind !== 'milestone' && i.kind !== 'trip').length);
       const picks = list
         .filter(r => !taken.has(r.d) && (storyTitle.has(r.d) || r.n >= BUSY_MIN))
         .sort((a, b) => b.n - a.n || Number(storyTitle.has(b.d)) - Number(storyTitle.has(a.d)))
@@ -142,6 +156,7 @@ export function registerTimelineRoutes(app: FastifyInstance) {
       }
     }
 
+    for (const ym of byMonth.keys()) if (!monthDays.has(ym)) monthDays.set(ym, []);
     for (const mk of marks) if (!monthDays.has(mk.date.slice(0, 7))) monthDays.set(mk.date.slice(0, 7), []);
     const years = new Map<string, Year>();
     for (const [ym, list] of [...monthDays].sort((a, b) => b[0].localeCompare(a[0]))) {
