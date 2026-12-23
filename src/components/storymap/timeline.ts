@@ -9,7 +9,7 @@ export interface Camera {
   span: number; // 화면 짧은 변에 담기는 메르카토르 도 폭
 }
 
-const STORY_MAX_TRIP_STOPS = 10;
+const STORY_MAX_TRIP_PHOTO_STOPS = 7;
 
 const MODE_PRIORITY: Record<StoryMode, number> = {
   car: 0,
@@ -18,47 +18,64 @@ const MODE_PRIORITY: Record<StoryMode, number> = {
   plane: 3,
 };
 
+const isHomeRole = (r?: StoryStop['role']): boolean =>
+  r === 'home' || r === 'pickup' || r === 'dropoff';
+
+const isRoleStop = (s?: StoryStop): boolean =>
+  !!s && (s.role === 'home' || s.role === 'pickup' || s.role === 'dropoff' || s.role === 'transit');
+
 /**
- * 전체 이야기 재생에서는 여행 장이 너무 길지 않게 대표 장소 최대 10곳만 남긴다.
- * 첫 곳·마지막 곳·비행기/기차/배 구간의 양끝은 반드시 유지하고, 나머지는 사진 많은 순으로 고른다.
+ * 전체 이야기 재생에서는 여행 장이 너무 길지 않게 대표 사진 장소 최대 7곳만 남긴다.
+ * 집·태우기·바래다주기·공항(role) 자리와 첫·끝·비행기/기차/배 구간의 양끝은 반드시 유지하고,
+ * 나머지 사진 자리는 사진 많은 순으로 고른다.
  */
 export function simplifyChapterForStory(chapter: StoryChapter): StoryChapter {
-  if (chapter.kind !== 'trip' || chapter.stops.length <= STORY_MAX_TRIP_STOPS) {
+  if (chapter.kind !== 'trip' || chapter.key.startsWith('movein:')) {
     return chapter;
   }
   const n = chapter.stops.length;
-  const must = new Set<number>([0, n - 1]);
+  const photoIndices: number[] = [];
+  const roleIndices: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (isRoleStop(chapter.stops[i])) roleIndices.push(i);
+    else photoIndices.push(i);
+  }
+  if (photoIndices.length <= STORY_MAX_TRIP_PHOTO_STOPS) {
+    return chapter;
+  }
+
+  const mustPhoto = new Set<number>([photoIndices[0], photoIndices[photoIndices.length - 1]]);
   for (const leg of chapter.legs) {
     if (leg.mode !== 'car') {
-      must.add(leg.from);
-      must.add(leg.to);
+      if (!isRoleStop(chapter.stops[leg.from])) mustPhoto.add(leg.from);
+      if (!isRoleStop(chapter.stops[leg.to])) mustPhoto.add(leg.to);
     }
   }
 
-  let kept: number[];
-  if (must.size >= STORY_MAX_TRIP_STOPS) {
-    // 필수 지점이 10곳을 넘으면 첫·끝을 포함해 고르게 고른다.
-    const sortedMust = [...must].sort((a, b) => a - b);
+  let keptPhoto: number[];
+  if (mustPhoto.size >= STORY_MAX_TRIP_PHOTO_STOPS) {
+    const sortedMust = [...mustPhoto].sort((a, b) => a - b);
     const pick = new Set<number>([sortedMust[0], sortedMust[sortedMust.length - 1]]);
     const rest = sortedMust.slice(1, -1).sort(
       (a, b) => chapter.stops[b].count - chapter.stops[a].count || a - b,
     );
     for (const idx of rest) {
-      if (pick.size >= STORY_MAX_TRIP_STOPS) break;
+      if (pick.size >= STORY_MAX_TRIP_PHOTO_STOPS) break;
       pick.add(idx);
     }
-    kept = [...pick].sort((a, b) => a - b);
+    keptPhoto = [...pick];
   } else {
-    const others = Array.from({ length: n }, (_, i) => i)
-      .filter(i => !must.has(i))
+    const others = photoIndices
+      .filter(i => !mustPhoto.has(i))
       .sort((a, b) => chapter.stops[b].count - chapter.stops[a].count || a - b);
     for (const idx of others) {
-      if (must.size >= STORY_MAX_TRIP_STOPS) break;
-      must.add(idx);
+      if (mustPhoto.size >= STORY_MAX_TRIP_PHOTO_STOPS) break;
+      mustPhoto.add(idx);
     }
-    kept = [...must].sort((a, b) => a - b);
+    keptPhoto = [...mustPhoto];
   }
 
+  const kept = [...new Set([...roleIndices, ...keptPhoto])].sort((a, b) => a - b);
   const stops: StoryStop[] = kept.map(i => chapter.stops[i]);
   const legs: StoryLeg[] = [];
   for (let i = 0; i < kept.length - 1; i++) {
@@ -86,6 +103,8 @@ export interface TimelineSegment {
   toStopIdx?: number;    // move: 도착 곳
   legIdx?: number;       // move: legs 색인
   fromChapterIdx?: number;
+  /** 4번째 장 이후 빠른 출·귀가 연속 카메라 구간 여부 */
+  fastCommute?: boolean;
   startSec: number;
   endSec: number;
   durSec: number;
@@ -105,88 +124,222 @@ export interface StoryTimeline {
   totalSec: number;
 }
 
-/** 이동 시간: 거리 로그 비례 1.2 ~ 3.2초. */
-export function legDurationSec(a: StoryStop, b: StoryStop): number {
+/** 이동 시간: 짧은 이동 1.6~2.6초, 긴 비행 4.6~6.4초. */
+export function legDurationSec(a: StoryStop, b: StoryStop, mode: StoryMode = 'car'): number {
   const distKm = haversineKm(a.lat, a.lng, b.lat, b.lng);
-  const sec = 1.2 + Math.log10(Math.max(1, distKm) + 1) * 0.52;
-  return Math.max(1.2, Math.min(3.2, sec));
+  if (mode === 'plane') {
+    if (distKm >= 1000) {
+      const sec = 4.6 + Math.log10(distKm / 900 + 1) * 1.6;
+      return Math.max(4.6, Math.min(6.4, sec));
+    }
+    const sec = 3.0 + (distKm / 1000) * 1.6;
+    return Math.max(3.0, Math.min(4.6, sec));
+  }
+  const sec = 1.55 + Math.log10(Math.max(1, distKm) + 1) * 0.38;
+  return Math.max(1.55, Math.min(2.5, sec));
 }
 
-/** 머묾 시간: 일반 1.6초, 사진 적은 경유지는 짧게. */
+/** 머묾 시간: 사진 없는 자리는 짧게, 사진 있는 자리는 카드가 넘어갈 여유. */
 export function dwellDurationSec(stop: StoryStop, onlyStop: boolean): number {
-  if (onlyStop) return 2.0;
-  if (stop.count === 0) return 0.55;
-  if (stop.count <= 2) return 0.95;
-  return 1.6;
+  if (stop.role === 'transit' && stop.count === 0) return 0.42;
+  if (isHomeRole(stop.role) && stop.count === 0) {
+    if (stop.role === 'pickup') return 0.92;
+    if (stop.role === 'dropoff') return 0.85;
+    return 0.42;
+  }
+  if (onlyStop) return 2.3;
+  if (stop.count === 0) return 0.65;
+  if (stop.count <= 2) return 1.45;
+  return Math.min(2.5, 1.85 + Math.min(4, stop.items.length) * 0.16);
 }
 
 export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 'trip'): StoryTimeline {
   const chapters = (mode === 'story' ? rawChapters.map(simplifyChapterForStory) : rawChapters).filter(
     c => c.stops.length > 0,
   );
-  const segments: TimelineSegment[] = [];
-  const chapterSpans: ChapterSpanInfo[] = [];
-  let cursor = 0;
+  const rawSegs: Omit<TimelineSegment, 'startSec' | 'endSec'>[] = [];
 
   for (let ci = 0; ci < chapters.length; ci++) {
     const ch = chapters[ci];
-    const chStart = cursor;
+    const isMoveIn = ch.key.startsWith('movein:');
 
     if (ci > 0) {
       const prevCh = chapters[ci - 1];
       const prevEnd = prevCh.stops[prevCh.stops.length - 1];
       const nextStart = ch.stops[0];
-      const d = haversineKm(prevEnd.lat, prevEnd.lng, nextStart.lat, nextStart.lng);
-      const transDur = Math.max(0.65, Math.min(1.25, 0.65 + Math.log10(Math.max(1, d) + 1) * 0.16));
-      segments.push({
-        kind: 'transition',
-        chapterIdx: ci,
-        fromChapterIdx: ci - 1,
-        stopIdx: 0,
-        startSec: cursor,
-        endSec: cursor + transDur,
-        durSec: transDur,
-      });
-      cursor += transDur;
+      // 다음 장이 같은 집(반경 0.7km 이내)에서 시작하면 장 사이 전환을 없애고 그 집에서 바로 출발!
+      const sameHome =
+        prevEnd.role === 'home' &&
+        nextStart.role === 'home' &&
+        haversineKm(prevEnd.lat, prevEnd.lng, nextStart.lat, nextStart.lng) <= 0.7;
+      if (!sameHome) {
+        const d = haversineKm(prevEnd.lat, prevEnd.lng, nextStart.lat, nextStart.lng);
+        const transDur = Math.max(0.85, Math.min(1.15, 0.85 + Math.log10(Math.max(1, d) + 1) * 0.08));
+        rawSegs.push({
+          kind: 'transition',
+          chapterIdx: ci,
+          fromChapterIdx: ci - 1,
+          stopIdx: 0,
+          durSec: transDur,
+        });
+      }
     }
 
-    const firstStopSec = cursor;
-    const solo = ch.stops.length === 1;
+    const n = ch.stops.length;
+    const solo = n === 1;
 
-    for (let si = 0; si < ch.stops.length; si++) {
-      const dDur = dwellDurationSec(ch.stops[si], solo);
-      segments.push({
+    // 출가 구간(앞쪽 home/pickup → 첫 목적지)과 귀가 구간(마지막 목적지 → dropoff/home) 경계 파악
+    let outEndIdx = 0;
+    if (!isMoveIn) {
+      while (outEndIdx < n - 1 && isHomeRole(ch.stops[outEndIdx].role) && ch.stops[outEndIdx].count === 0) {
+        outEndIdx++;
+      }
+    }
+    let retStartIdx = n - 1;
+    if (!isMoveIn) {
+      while (retStartIdx > outEndIdx && isHomeRole(ch.stops[retStartIdx].role) && ch.stops[retStartIdx].count === 0) {
+        retStartIdx--;
+      }
+    }
+
+    // 처음 세 장(ci < 3)은 집→태우기→첫 장소를 여유 있게(각 1.6초), 4번째 장부터는 출가 전체 2.0초 · 귀가 전체 1.8초
+    const fastOutbound = !isMoveIn && mode === 'story' && ci >= 3 && outEndIdx > 0;
+    const fastReturn = !isMoveIn && mode === 'story' && ci >= 3 && retStartIdx < n - 1;
+
+    // 4번째 장 이후 출가/귀가 세부 시간 배분(합계 정확히 2.0초 / 1.8초)
+    const outLegCount = outEndIdx;
+    const retLegCount = n - 1 - retStartIdx;
+
+    for (let si = 0; si < n; si++) {
+      const st = ch.stops[si];
+      let dDur: number;
+      let isFastDwell = false;
+
+      if (isMoveIn) {
+        // 'movein:' 특별 장: 새 집 도착 시 4.0초 축하 머묾
+        if (si === n - 1) dDur = 4.0;
+        else if (st.role === 'pickup') dDur = 0.95;
+        else dDur = 0.55;
+      } else if (fastOutbound && si < outEndIdx) {
+        isFastDwell = true;
+        if (outLegCount >= 2) {
+          dDur = st.role === 'pickup' ? 0.42 : 0.14;
+        } else {
+          dDur = 0.28;
+        }
+      } else if (fastReturn && si > retStartIdx) {
+        isFastDwell = true;
+        if (retLegCount >= 2) {
+          dDur = st.role === 'dropoff' ? 0.40 : 0.12;
+        } else {
+          dDur = 0.16;
+        }
+      } else {
+        dDur = dwellDurationSec(st, solo);
+      }
+
+      rawSegs.push({
         kind: 'dwell',
         chapterIdx: ci,
         stopIdx: si,
-        startSec: cursor,
-        endSec: cursor + dDur,
+        fastCommute: isFastDwell || undefined,
         durSec: dDur,
       });
-      cursor += dDur;
 
-      if (si < ch.stops.length - 1) {
-        const mDur = legDurationSec(ch.stops[si], ch.stops[si + 1]);
-        segments.push({
+      if (si < n - 1) {
+        const legMode = ch.legs[si]?.mode ?? 'car';
+        let mDur: number;
+        let isFastMove = false;
+
+        if (isMoveIn) {
+          mDur = 1.85;
+        } else if (si < outEndIdx) {
+          if (fastOutbound) {
+            isFastMove = true;
+            // 출가 전체 합계 = 2.0초 (2구간: 0.14+0.72+0.42+0.72 = 2.00, 1구간: 0.28+1.72 = 2.00)
+            mDur = outLegCount >= 2 ? 0.72 : 1.72;
+          } else {
+            // 처음 세 장: 집→태우기→첫 장소 각 1.6초
+            mDur = 1.6;
+          }
+        } else if (si >= retStartIdx) {
+          if (fastReturn) {
+            isFastMove = true;
+            // 귀가 전체 합계 = 1.8초 (2구간: 0.66+0.40+0.62+0.12 = 1.80, 1구간: 1.64+0.16 = 1.80)
+            mDur = retLegCount >= 2 ? (si === retStartIdx ? 0.66 : 0.62) : 1.64;
+          } else {
+            mDur = 1.45;
+          }
+        } else {
+          mDur = legDurationSec(st, ch.stops[si + 1], legMode);
+        }
+
+        rawSegs.push({
           kind: 'move',
           chapterIdx: ci,
           stopIdx: si,
           toStopIdx: si + 1,
           legIdx: si,
-          startSec: cursor,
-          endSec: cursor + mDur,
+          fastCommute: isFastMove || undefined,
           durSec: mDur,
         });
-        cursor += mDur;
       }
     }
+  }
 
-    chapterSpans.push({
-      chapterIdx: ci,
-      startSec: chStart,
-      endSec: cursor,
-      firstStopSec,
-    });
+  // 전체 이야기 재생이 대규모(예: 61장)일 때도 14분(840초, 2배속 7분) 이내로 쾌적하게 끝나도록 자동 호흡 조정
+  if (mode === 'story') {
+    const rawTotal = rawSegs.reduce((s, seg) => s + seg.durSec, 0);
+    const MAX_STORY_SEC = 815; // 13분 35초 목표(14분 상한 아래 안전 여유)
+    if (rawTotal > MAX_STORY_SEC) {
+      let fixedSec = 0;
+      let flexSec = 0;
+      for (const seg of rawSegs) {
+        const ch = chapters[seg.chapterIdx];
+        const locked = ch.key.startsWith('movein:') || seg.chapterIdx < 3;
+        if (locked) fixedSec += seg.durSec;
+        else flexSec += seg.durSec;
+      }
+      if (flexSec > 1) {
+        const targetFlex = Math.max(120, MAX_STORY_SEC - fixedSec);
+        const ratio = Math.min(1, targetFlex / flexSec);
+        for (const seg of rawSegs) {
+          const ch = chapters[seg.chapterIdx];
+          if (ch.key.startsWith('movein:') || seg.chapterIdx < 3) continue;
+          seg.durSec = Math.max(0.10, Number((seg.durSec * ratio).toFixed(3)));
+        }
+      }
+    }
+  }
+
+  // 누적 시간 및 장 경계 확정
+  const segments: TimelineSegment[] = [];
+  const chapterSpans: ChapterSpanInfo[] = [];
+  let cursor = 0;
+  const spanMap = new Map<number, ChapterSpanInfo>();
+
+  for (const rs of rawSegs) {
+    const startSec = cursor;
+    const endSec = cursor + rs.durSec;
+    segments.push({ ...rs, startSec, endSec });
+
+    let sp = spanMap.get(rs.chapterIdx);
+    if (!sp) {
+      sp = {
+        chapterIdx: rs.chapterIdx,
+        startSec,
+        endSec,
+        firstStopSec: rs.kind === 'transition' ? endSec : startSec,
+      };
+      spanMap.set(rs.chapterIdx, sp);
+      chapterSpans.push(sp);
+    } else {
+      sp.endSec = endSec;
+      if (rs.kind === 'dwell' && rs.stopIdx === 0 && sp.firstStopSec === sp.startSec) {
+        sp.firstStopSec = startSec;
+      }
+    }
+    cursor = endSec;
   }
 
   return { chapters, segments, chapterSpans, totalSec: Math.max(0.01, cursor) };
@@ -266,7 +419,8 @@ export interface PlaybackSample {
   legIdx: number | null;
   rawProgress: number;
   easedProgress: number;
-  activeStopIdx: number | null; // 폴라로이드 카드를 띄울 머문 곳
+  activeStopIdx: number | null; // 폴라로이드·안내 카드를 띄울 머문 곳
+  fastCommute?: boolean;
   targetCam: Camera;
 }
 
@@ -304,6 +458,7 @@ export function sampleTimeline(
       rawProgress: raw,
       easedProgress: eased,
       activeStopIdx: seg.stopIdx,
+      fastCommute: seg.fastCommute,
       targetCam: { mx: stop.lng, my: latToMercY(stop.lat), span },
     };
   }
@@ -351,6 +506,7 @@ export function sampleTimeline(
       rawProgress: raw,
       easedProgress: eased,
       activeStopIdx: null,
+      fastCommute: seg.fastCommute,
       targetCam: { mx, my, span },
     };
   }

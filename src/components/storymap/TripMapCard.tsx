@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, type StoryChapter } from '../../api';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { api, type StoryChapter, type StoryRouteResponse } from '../../api';
 import { useBackClose } from '../../hooks/useBackClose';
 import { loadWorldGeo } from './geoLoader';
 import { drawStoryMap } from './renderer';
 import { fitStopsCamera } from './timeline';
-import StoryMap from './StoryMap';
 import './StoryMap.css';
+
+// 전체 화면 3D 지도는 사용자가 '재생'을 눌렀을 때만 동적 import
+const StoryMap = lazy(() => import('./StoryMap'));
 
 // 여행 기록 표지 아래에 놓이는 삽입 지도 카드.
 // 페이지 스크롤을 방해하지 않게 미리보기는 정적 전체 경로로만 그리고, 큰 '재생' 버튼을 누르면 전체화면 지도를 연다.
@@ -19,6 +21,7 @@ const MODE_KO = {
 
 export default function TripMapCard({ tripId }: { tripId: number }) {
   const [chapters, setChapters] = useState<StoryChapter[] | null>(null);
+  const [people, setPeople] = useState<NonNullable<StoryRouteResponse['people']>>([]);
   const [open, setOpen] = useState(false);
   const [worldReady, setWorldReady] = useState(false);
   const [dark, setDark] = useState(
@@ -38,7 +41,10 @@ export default function TripMapCard({ tripId }: { tripId: number }) {
     api
       .getStoryRoute(tripId)
       .then(res => {
-        if (alive) setChapters(res.chapters);
+        if (alive) {
+          setChapters(res.chapters);
+          setPeople(res.people ?? []);
+        }
       })
       .catch(() => {
         if (alive) setChapters([]);
@@ -141,13 +147,16 @@ export default function TripMapCard({ tripId }: { tripId: number }) {
       </div>
 
       {open && (
-        <StoryMap
-          mode="trip"
-          tripId={tripId}
-          initialChapters={chapters}
-          fullscreen
-          onClose={close}
-        />
+        <Suspense fallback={null}>
+          <StoryMap
+            mode="trip"
+            tripId={tripId}
+            initialChapters={chapters}
+            initialPeople={people}
+            fullscreen
+            onClose={close}
+          />
+        </Suspense>
       )}
     </>
   );

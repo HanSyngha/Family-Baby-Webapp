@@ -55,37 +55,41 @@ export default function Timeline() {
   const jumpYear = (y: string) => bodyRef.current?.querySelector(`[data-year="${y}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
   return (
-    <div className="tl-page">
-      <header className="tl-head">
-        <button type="button" className="tl-iconBtn" onClick={back} aria-label="뒤로">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
-        </button>
-        <div className="tl-title">
-          <strong>타임라인</strong>
-          <span>{data ? (data.first ? `${data.first.slice(0, 4)}년부터 지금까지 · ${data.total.toLocaleString()}장` : '아직 사진이 없어요') : error ? '불러오지 못했어요' : '불러오는 중…'}</span>
-        </div>
-      </header>
-
-      <div className="tl-topControls">
-        <div className="tl-scope" role="tablist" aria-label="어느 공간의 타임라인을 볼지">
-          <button type="button" role="tab" aria-selected={scope === 'shared'} className={`tl-scopeBtn ${scope === 'shared' ? 'tl-scopeOn' : ''}`} onClick={() => setScope('shared')}>우리 이야기</button>
-          <button type="button" role="tab" aria-selected={scope === 'private'} className={`tl-scopeBtn ${scope === 'private' ? 'tl-scopeOn' : ''}`} onClick={() => setScope('private')}>내 기록</button>
-        </div>
-
-        {scope === 'shared' && (
-          <div className="tl-viewSwitch" role="tablist" aria-label="우리 이야기 보기 방식">
-            <button type="button" role="tab" aria-selected={view === 'list'} className={`tl-viewBtn ${view === 'list' ? 'tl-viewOn' : ''}`} onClick={() => setView('list')}>
-              목록
+    <div className={`tl-page ${showMap ? 'tl-page-map' : ''}`}>
+      {!showMap && (
+        <>
+          <header className="tl-head">
+            <button type="button" className="tl-iconBtn" onClick={back} aria-label="뒤로">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
             </button>
-            <button type="button" role="tab" aria-selected={view === 'map'} className={`tl-viewBtn ${view === 'map' ? 'tl-viewOn' : ''}`} onClick={() => setView('map')}>
-              지도
-            </button>
+            <div className="tl-title">
+              <strong>타임라인</strong>
+              <span>{data ? (data.first ? `${data.first.slice(0, 4)}년부터 지금까지 · ${data.total.toLocaleString()}장` : '아직 사진이 없어요') : error ? '불러오지 못했어요' : '불러오는 중…'}</span>
+            </div>
+          </header>
+
+          <div className="tl-topControls">
+            <div className="tl-scope" role="tablist" aria-label="어느 공간의 타임라인을 볼지">
+              <button type="button" role="tab" aria-selected={scope === 'shared'} className={`tl-scopeBtn ${scope === 'shared' ? 'tl-scopeOn' : ''}`} onClick={() => setScope('shared')}>우리 이야기</button>
+              <button type="button" role="tab" aria-selected={scope === 'private'} className={`tl-scopeBtn ${scope === 'private' ? 'tl-scopeOn' : ''}`} onClick={() => setScope('private')}>내 기록</button>
+            </div>
+
+            {scope === 'shared' && (
+              <div className="tl-viewSwitch" role="tablist" aria-label="우리 이야기 보기 방식">
+                <button type="button" role="tab" aria-selected={view === 'list'} className={`tl-viewBtn ${view === 'list' ? 'tl-viewOn' : ''}`} onClick={() => setView('list')}>
+                  목록
+                </button>
+                <button type="button" role="tab" aria-selected={view === 'map'} className={`tl-viewBtn ${view === 'map' ? 'tl-viewOn' : ''}`} onClick={() => setView('map')}>
+                  지도
+                </button>
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </>
+      )}
 
       {showMap ? (
-        <div className="tl-mapPane">
+        <div className="tl-mapPane tl-mapPane-full">
           <Suspense
             fallback={(
               <div className="tl-mapLoading" role="status">
@@ -93,7 +97,7 @@ export default function Timeline() {
               </div>
             )}
           >
-            <StoryMap mode="story" />
+            <StoryMap mode="story" onBack={back} onSwitchToList={() => setView('list')} />
           </Suspense>
         </div>
       ) : (
