@@ -267,10 +267,14 @@ export default function StoryMap({ mode, tripId, initialChapters, fullscreen = f
           if (Math.abs(dMx) < 1e-4 && Math.abs(dMy) < 1e-4 && Math.abs(dLogSpan) < 1e-3) {
             camRef.current = clampCam(targetCam);
           } else {
+            const span = Math.exp(Math.log(cur.span) + dLogSpan * alpha);
+            // 이동 중에는 확대되는 동안에도 탈것을 놓치지 않게, 뒤처지는 거리를 화면 폭의 12%로 묶는다.
+            const maxLag = sample?.phase === 'move' && !overviewRef.current ? span * 0.12 : Infinity;
+            const lag = (v: number) => Math.max(-maxLag, Math.min(maxLag, v * (1 - alpha)));
             camRef.current = clampCam({
-              mx: cur.mx + dMx * alpha,
-              my: cur.my + dMy * alpha,
-              span: Math.exp(Math.log(cur.span) + dLogSpan * alpha),
+              mx: targetCam.mx - lag(dMx),
+              my: targetCam.my - lag(dMy),
+              span,
             });
             cameraSettled = false;
           }

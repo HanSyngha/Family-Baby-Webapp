@@ -334,10 +334,13 @@ export function sampleTimeline(
     const midX = a.lng + dLng * 0.5;
     const midY = (aY + bY) * 0.5;
     const midBlend = distKm > 150 ? pullOut * 0.55 : pullOut * 0.2;
-    let mx = vehX + (midX - vehX) * midBlend;
+    // 다가갈수록(span이 작을수록) 덜 비켜서, 탈것이 화면 밖으로 나가지 않게 한다.
+    const maxOff = span * 0.22;
+    const clampOff = (v: number) => Math.max(-maxOff, Math.min(maxOff, v));
+    let mx = vehX + clampOff((midX - vehX) * midBlend);
     while (mx > 180) mx -= 360;
     while (mx < -180) mx += 360;
-    const my = vehY + (midY - vehY) * midBlend;
+    const my = vehY + clampOff((midY - vehY) * midBlend);
 
     return {
       chapterIdx: seg.chapterIdx,
