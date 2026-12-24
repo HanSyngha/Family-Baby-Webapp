@@ -300,6 +300,10 @@ export function registerAlbumRoutes(app: FastifyInstance) {
     return { ok: true, changed: res.changes, skipped: 0 };
   });
 
+  // 땅콩땅콩에 직접 올라가 원본이 그쪽에만 있는 사진 수(내려도 남는 것)
+  const countPeanutOriginals = (hashes: string[]) =>
+    (peanutDb!.prepare(`SELECT COUNT(*) AS c FROM media WHERE source IS NOT 'family' AND hash IN (${placeholders(hashes.length)})`).get(...hashes) as { c: number }).c;
+
   // 땅콩땅콩(구앱)에서 내리기.
   //
   // copy-to-peanut의 짝. 지금까지 '올리기'만 있고 '내리기'는 공유 자체를 취소해야만
@@ -318,8 +322,9 @@ export function registerAlbumRoutes(app: FastifyInstance) {
 
     const hph = placeholders(hashes.length);
     try {
-      const res = peanutDb.prepare(`DELETE FROM media WHERE hash IN (${hph})`).run(...hashes);
-      return { ok: true, removed: res.changes };
+      // ⚠️ source='family'(여기서 보낸 참조)만 지운다. 땅콩땅콩에 직접 올린 행을 지우면 그 앱의 고아 정리가 하나뿐인 원본 파일까지 지운다.
+      const res = peanutDb.prepare(`DELETE FROM media WHERE source = 'family' AND hash IN (${hph})`).run(...hashes);
+      return { ok: true, removed: res.changes, kept: countPeanutOriginals(hashes) };
     } catch (e) {
       request.log.error(e, 'remove-from-peanut failed');
       return reply.code(500).send({ error: '땅콩땅콩에서 내리지 못했습니다' });
@@ -351,15 +356,19 @@ export function registerAlbumRoutes(app: FastifyInstance) {
     })();
     for (const aid of affectedAlbums) recomputeAlbum(aid);
 
-    // 땅콩땅콩(구앱)에서도 제거(해시 기준, DB 레코드만 — 파일은 가족 볼륨이라 보존)
+    // 땅콩땅콩(구앱)에서도 제거 — 여기서 보낸 참조만(직접 올린 원본은 지우지 않는다, remove-from-peanut과 같은 이유)
+    let kept = 0;
     if (peanutDb) {
       const hashes = own.map(m => m.hash).filter(Boolean) as string[];
       if (hashes.length) {
         const hph = placeholders(hashes.length);
-        try { peanutDb.prepare(`DELETE FROM media WHERE hash IN (${hph})`).run(...hashes); } catch (e) { console.error('[unshare] peanut delete failed:', e); }
+        try {
+          peanutDb.prepare(`DELETE FROM media WHERE source = 'family' AND hash IN (${hph})`).run(...hashes);
+          kept = countPeanutOriginals(hashes);
+        } catch (e) { console.error('[unshare] peanut delete failed:', e); }
       }
     }
-    return { ok: true, unshared: own.length };
+    return { ok: true, unshared: own.length, kept };
   });
 
   // GPS 시공간 클러스터링 → 장소 제안 (사용자가 이름만 입력하면 됨)

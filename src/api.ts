@@ -1168,7 +1168,7 @@ export const api = {
   deletePlace: (id: number) => request<{ ok: boolean }>(`/places/${id}`, { method: 'DELETE' }),
   suggestPlaces: (mediaIds: number[]) => request<{ clusters: PlaceSuggestion[]; noGpsMediaIds: number[] }>('/albums/suggest-places', { method: 'POST', body: JSON.stringify({ mediaIds }) }),
   promoteToShared: (mediaIds: number[], albumId?: number | null) => request<{ ok: boolean; promoted: number; addedToAlbum: number }>('/media/promote-to-shared', { method: 'POST', body: JSON.stringify({ mediaIds, albumId }) }),
-  unshare: (mediaIds: number[]) => request<{ ok: boolean; unshared: number }>('/media/unshare', { method: 'POST', body: JSON.stringify({ mediaIds }) }),
+  unshare: (mediaIds: number[]) => request<{ ok: boolean; unshared: number; kept?: number }>('/media/unshare', { method: 'POST', body: JSON.stringify({ mediaIds }) }),
   // Peanut World(외부 공개) 토글. 땅땅&콩콩에 이미 올라간 사진만 공개할 수 있다(서버가 강제).
   // 폰 백업 진행률(안드로이드 앱이 보고한 값). 앱이 한 번도 안 돌았으면 reported:false.
   getBackupProgress: () => request<{
@@ -1185,7 +1185,7 @@ export const api = {
     ),
   // copy-to-peanut의 짝. 땅콩땅콩에서만 내린다(가족 공유는 그대로 유지).
   removeFromPeanut: (mediaIds: number[]) =>
-    request<{ ok: boolean; removed: number }>('/media/remove-from-peanut', { method: 'POST', body: JSON.stringify({ mediaIds }) }),
+    request<{ ok: boolean; removed: number; kept?: number }>('/media/remove-from-peanut', { method: 'POST', body: JSON.stringify({ mediaIds }) }),
   recordView: (id: number) => request<{ ok: boolean }>(`/media/${id}/view`, { method: 'POST' }),
   toggleLike: (id: number) => request<{ liked: boolean }>(`/media/${id}/like`, { method: 'POST' }),
   recordShare: (id: number) => request<{ ok: boolean }>(`/media/${id}/share`, { method: 'POST' }),

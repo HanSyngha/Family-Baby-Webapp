@@ -94,6 +94,7 @@ export default function ShareSheet({ items, onClose, onDone }: Props) {
     setBusy(true);
     setErr(null);
     const problems: string[] = [];
+    let kept = 0; // 땅콩땅콩에 직접 올린 원본이라 거기 남은 수
 
     try {
       // 1) 넓히기 먼저: 땅땅&콩콩 → 여행 → 땅콩땅콩 → Peanut World
@@ -123,7 +124,7 @@ export default function ShareSheet({ items, onClose, onDone }: Props) {
       if (changed('peanut')) {
         try {
           if (state.peanut === 'on') await api.copyToPeanut(mediaIds);
-          else await api.removeFromPeanut(mediaIds);
+          else kept = (await api.removeFromPeanut(mediaIds)).kept ?? 0;
         } catch (e: any) { problems.push('땅콩땅콩: ' + (e.message || '실패')); }
       }
 
@@ -136,8 +137,9 @@ export default function ShareSheet({ items, onClose, onDone }: Props) {
       // 2) 좁히기는 마지막. unshare는 여행·땅콩땅콩·Peanut World에서 한 번에 내리므로
       //    위 작업들보다 먼저 돌면 방금 한 일을 되돌려버린다.
       if (willUnshare) {
-        await api.unshare(mediaIds);
+        kept = Math.max(kept, (await api.unshare(mediaIds)).kept ?? 0);
       }
+      if (kept) problems.push(`땅콩땅콩에 직접 올린 ${kept}장은 원본이 거기 있어서 그대로 남겨 두었어요. 지우려면 땅콩땅콩 앱에서 삭제해 주세요.`);
 
       if (problems.length) {
         setErr(problems.join('\n'));
