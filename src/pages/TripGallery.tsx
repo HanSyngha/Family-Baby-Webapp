@@ -142,7 +142,6 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [editPlaceId, setEditPlaceId] = useState<number | null>(null);
   const [renameVal, setRenameVal] = useState('');
-  const [shuffledItems, setShuffledItems] = useState<MediaItem[] | null>(null);
   const [editTitle, setEditTitle] = useState(false);
   const [titleVal, setTitleVal] = useState('');
   const { columns } = usePinchColumns();
@@ -167,7 +166,6 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
   const applyToItem = (id: number, fn: (it: MediaItem) => MediaItem) => {
     setPlaces(ps => ps.map(p => ({ ...p, items: (p.items || []).map(it => it.id === id ? fn(it) : it) })));
     setUnplaced(u => u.map(it => it.id === id ? fn(it) : it));
-    setShuffledItems(prev => prev ? prev.map(it => it.id === id ? fn(it) : it) : prev);
   };
   const handleLikeToggle = useCallback((id: number, liked: boolean) => {
     applyToItem(id, it => (it.liked === liked ? it : { ...it, liked, likeCount: Math.max(0, it.likeCount + (liked ? 1 : -1)) }));
@@ -180,31 +178,22 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
   }, []);
   const handleDelete = useCallback(async (id: number) => {
     await api.deleteMedia(id);
-    const activeList = shuffledItems ?? ordered;
-    const nextLen = activeList.filter(it => it.id !== id).length;
+    const nextLen = ordered.filter(it => it.id !== id).length;
     setPlaces(ps => ps.map(p => ({ ...p, items: (p.items || []).filter(it => it.id !== id) })));
     setUnplaced(u => u.filter(it => it.id !== id));
-    if (shuffledItems) {
-      setShuffledItems(prev => {
-        if (!prev) return null;
-        const filtered = prev.filter(it => it.id !== id);
-        return filtered.length > 0 ? filtered : null;
-      });
-    }
     if (nextLen === 0) {
       setLightboxIndex(null);
-      setShuffledItems(null);
     } else {
       setLightboxIndex(prev => (prev === null ? null : Math.min(prev, nextLen - 1)));
     }
-  }, [ordered, shuffledItems]);
+  }, [ordered]);
   const handleShareDone = useCallback(async (changedIds: number[]) => {
     try {
       const d = await api.getAlbum(tripId);
       setAlbum(d.album);
       setPlaces(d.places);
       setUnplaced(d.unplaced);
-      if (!shuffledItems && lightboxIndex !== null) {
+      if (lightboxIndex !== null) {
         const nextOrdered = [...d.places.flatMap(p => p.items || []), ...d.unplaced];
         if (nextOrdered.length === 0) {
           setLightboxIndex(null);
@@ -216,28 +205,25 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
     } catch {
       showToast('여행 목록을 새로고침하지 못했어요');
     }
-  }, [tripId, shuffledItems, lightboxIndex]);
+  }, [tripId, lightboxIndex]);
   const handleDateChange = useCallback(async (id: number, createdAt: string) => {
     try {
       const d = await api.getAlbum(tripId);
       setAlbum(d.album);
       setPlaces(d.places);
       setUnplaced(d.unplaced);
-      setShuffledItems(prev => prev ? prev.map(i => i.id === id ? { ...i, createdAt } : i) : prev);
-      if (!shuffledItems) {
-        const nextOrdered = [...d.places.flatMap(p => p.items || []), ...d.unplaced];
-        const idx = nextOrdered.findIndex(it => it.id === id);
-        if (idx >= 0) setLightboxIndex(idx);
-        else setLightboxIndex(null);
-      }
+      const nextOrdered = [...d.places.flatMap(p => p.items || []), ...d.unplaced];
+      const idx = nextOrdered.findIndex(it => it.id === id);
+      if (idx >= 0) setLightboxIndex(idx);
+      else setLightboxIndex(null);
     } catch {
       applyToItem(id, it => ({ ...it, createdAt }));
     }
-  }, [tripId, shuffledItems]);
+  }, [tripId]);
 
-  const closeLightbox = useCallback(() => { setLightboxIndex(null); setShuffledItems(null); }, []);
+  const closeLightbox = useCallback(() => { setLightboxIndex(null); }, []);
   const closeUpload = useCallback(() => setShowUpload(false), []);
-  const lightboxOpen = lightboxIndex !== null && !!(shuffledItems ?? ordered)[lightboxIndex];
+  const lightboxOpen = lightboxIndex !== null && !!ordered[lightboxIndex];
   useBackClose(lightboxOpen, closeLightbox, 'viewer');
   useBackClose(showUpload, closeUpload, 'upload');
 
@@ -276,14 +262,6 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
     } catch {
       showToast('장소를 삭제하지 못했어요');
     }
-  };
-  // 랜덤 슬라이드쇼: 여행 사진 전체를 섞어서 라이트박스 자동재생
-  const startSlideshow = () => {
-    if (ordered.length === 0) return;
-    const arr = ordered.slice();
-    for (let r = 0; r < 3; r++) for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; }
-    setShuffledItems(arr);
-    setLightboxIndex(0);
   };
   // 여행 이름 수정
   const saveTitle = async () => {
@@ -335,11 +313,6 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
           )}
           {album && <span className={styles.detailMeta}>{formatPeriod(album)} · {ordered.length}장</span>}
         </div>
-        {ordered.length > 0 && (
-          <button className={styles.delBtn} onClick={startSlideshow} aria-label="랜덤 자동재생">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polygon points="6 4 20 12 6 20 6 4" /></svg>
-          </button>
-        )}
         {isMaster && (
           <button className={styles.delBtn} onClick={() => setShowUpload(true)} aria-label="이 여행에 사진 올리기">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V6M5 12l7-7 7 7" /></svg>
@@ -427,10 +400,10 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
         </>
       )}
 
-      {lightboxIndex !== null && (shuffledItems ?? ordered)[lightboxIndex] && (
+      {lightboxIndex !== null && ordered[lightboxIndex] && (
         <Suspense fallback={null}>
           <MediaViewer
-            items={shuffledItems ?? ordered}
+            items={ordered}
             index={lightboxIndex}
             user={user}
             onClose={closeLightbox}
@@ -441,7 +414,6 @@ function TripDetail({ tripId, user, onBack, onDeleted }: { tripId: number; user:
             onCommentCountChange={handleCommentCountChange}
             onShareDone={handleShareDone}
             onNoteChange={handleNoteChange}
-            initialSlideshow={!!shuffledItems}
           />
         </Suspense>
       )}

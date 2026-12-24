@@ -1243,7 +1243,7 @@ export default function MediaViewer({
     syncTrackScrollTo(activeIndexRef.current, windowStartRef.current);
   }, [viewerActive, syncTrackScrollTo]);
 
-  // 랜덤 슬라이드쇼·여행 앨범·하루 이야기 등 메타가 빠진 항목은 현재 보고 있는 1장만 상세 API로 보강
+  // 여행 앨범·하루 이야기 등 메타가 빠진 항목은 현재 보고 있는 1장만 상세 API로 보강
   useEffect(() => {
     if (!rawItem || !viewerActive) return;
     const needsScope = isMaster && !hasScopeMeta(rawItem);

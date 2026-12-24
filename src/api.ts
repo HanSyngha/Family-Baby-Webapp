@@ -875,17 +875,6 @@ export const api = {
   getMediaDetail: (id: number) => request<MediaItem>(`/media/${id}`),
   getMediaDates: (scope?: string) => request<{ days: string[]; version: string }>(`/media/dates${scope ? `?scope=${scope}` : ''}`),
   getMediaVersion: (scope?: string) => request<{ version: string }>(`/media/version${scope ? `?scope=${scope}` : ''}`),
-  getMediaRandom: (opts?: { seed?: string | null; cursor?: string | null; scope?: string; limit?: number }) => {
-    const params = new URLSearchParams();
-    if (opts?.seed) params.set('seed', opts.seed);
-    if (opts?.cursor) params.set('cursor', opts.cursor);
-    if (opts?.scope) params.set('scope', opts.scope);
-    if (opts?.limit) params.set('limit', String(opts.limit));
-    const qs = params.toString();
-    return request<{ seed: string; items: MediaItem[]; nextCursor: string | null; total: number }>(
-      `/media/random${qs ? `?${qs}` : ''}`,
-    );
-  },
   uploadFile: async (
     file: File,
     onProgress?: (pct: number) => void,
