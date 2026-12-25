@@ -36,6 +36,7 @@ export function registerMovesRoutes(app: FastifyInstance) {
   const auth = { preHandler: [authenticate] };
   // 내가 볼 수 있는 것만: 공유 사진 + 내가 올린 사진(개인공간 포함)
   const VISIBLE = `(m.visibility = 'shared' OR m.uploaderId = @me)`;
+  // INDEXED BY: 그냥 두면 SQLite가 '공유 OR 내가 올린'을 먼저 훑어(수만 행) 하루치 조회가 수십 ms씩 걸린다(실측) → 날짜 색인을 타게 한다.
 
   app.get('/api/moves/:date', auth, async (request, reply) => {
     const { date } = request.params as { date: string };
@@ -46,7 +47,7 @@ export function registerMovesRoutes(app: FastifyInstance) {
 
     const rows = db.prepare(
       `SELECT m.id, m.type, m.filename, m.hash, m.createdAt, m.visibility, m.uploaderId, p.lat, p.lng, p.label
-       FROM media m JOIN media_places p ON p.mediaId = m.id
+       FROM media m INDEXED BY idx_media_created JOIN media_places p ON p.mediaId = m.id
        WHERE m.createdAt >= @from AND m.createdAt < @to AND ${VISIBLE}
        ORDER BY m.createdAt, m.id`,
     ).all({ from, to, me }) as Row[];
@@ -110,12 +111,12 @@ export function registerMovesRoutes(app: FastifyInstance) {
     }));
 
     const day = (cmp: string, order: string) => (db.prepare(
-      `SELECT substr(m.createdAt, 1, 10) AS d FROM media m JOIN media_places p ON p.mediaId = m.id
+      `SELECT substr(m.createdAt, 1, 10) AS d FROM media m INDEXED BY idx_media_created JOIN media_places p ON p.mediaId = m.id
        WHERE m.createdAt ${cmp} @edge AND ${VISIBLE} ORDER BY m.createdAt ${order} LIMIT 1`,
     ).get({ edge: cmp === '<' ? from : to, me }) as { d: string } | undefined)?.d ?? null;
 
     const total = (db.prepare(
-      `SELECT COUNT(*) AS c FROM media m WHERE m.createdAt >= @from AND m.createdAt < @to AND ${VISIBLE}`,
+      `SELECT COUNT(*) AS c FROM media m INDEXED BY idx_media_created WHERE m.createdAt >= @from AND m.createdAt < @to AND ${VISIBLE}`,
     ).get({ from, to, me }) as { c: number }).c;
 
     return {
