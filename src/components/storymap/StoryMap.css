@@ -177,6 +177,11 @@
   min-width: 0;
 }
 
+.sm-partRow {
+  display: flex;
+  gap: 5px;
+}
+
 .sm-glassBtn {
   pointer-events: auto;
   min-width: 44px;
@@ -1005,11 +1010,12 @@
   display: flex;
   align-items: baseline;
   justify-content: center;
-  gap: 6px;
+  gap: 0 6px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
+  flex-wrap: wrap; /* 장 번호가 세 자리면 좁은 폰에서 날짜 아래로 내려간다 */
 }
 
 .sm-scrubDate {

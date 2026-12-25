@@ -24,6 +24,9 @@ const isHomeRole = (r?: StoryStop['role']): boolean =>
 const isRoleStop = (s?: StoryStop): boolean =>
   !!s && (s.role === 'home' || s.role === 'pickup' || s.role === 'dropoff' || s.role === 'transit');
 
+/** 설이가 태어난 뒤의 하루 장(birth: 태어난 날, family: 그 뒤). 수가 많아 짧게 지나간다. */
+const isAfterBirthDay = (ch: StoryChapter): boolean => ch.key.startsWith('family:') || ch.key.startsWith('birth:');
+
 /**
  * 전체 이야기 재생에서는 여행 장이 너무 길지 않게 대표 사진 장소 최대 7곳만 남긴다.
  * 집·태우기·바래다주기·공항(role) 자리와 첫·끝·비행기/기차/배 구간의 양끝은 반드시 유지하고,
@@ -149,6 +152,11 @@ function zoomSec(a: StoryStop, b: StoryStop): number {
   return Math.min(1.5, 0.5 + Math.log2(Math.max(1, distKm / 3)) * 0.22);
 }
 
+/** 태어난 뒤 하루 장의 땅 위 이동: 걸어갈 만한 거리(1.5km 안)는 더 짧게. */
+function familyMoveSec(a: StoryStop, b: StoryStop): number {
+  return haversineKm(a.lat, a.lng, b.lat, b.lng) < 1.5 ? 1.3 : 2;
+}
+
 /** 머묾 시간: 사진 없는 자리는 짧게, 사진 있는 자리는 카드가 넘어갈 여유. */
 export function dwellDurationSec(stop: StoryStop, onlyStop: boolean): number {
   if (stop.activity) return 9; // 떠오르고, 날고, 내려오는 연출
@@ -173,6 +181,7 @@ export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 
   for (let ci = 0; ci < chapters.length; ci++) {
     const ch = chapters[ci];
     const isMoveIn = ch.key.startsWith('movein:');
+    const isFamily = isAfterBirthDay(ch);
 
     if (ci > 0) {
       const prevCh = chapters[ci - 1];
@@ -247,6 +256,7 @@ export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 
         }
       } else {
         dDur = dwellDurationSec(st, solo);
+        if (isFamily && st.count > 0) dDur = ch.key.startsWith('birth:') ? 4 : Math.min(1.2, dDur);
       }
 
       rawSegs.push({
@@ -264,6 +274,9 @@ export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 
 
         if (isMoveIn) {
           mDur = 3;
+        } else if (isFamily && legMode !== 'plane') {
+          isFastMove = si < outEndIdx ? fastOutbound : si >= retStartIdx && fastReturn;
+          mDur = familyMoveSec(st, ch.stops[si + 1]);
         } else if (si < outEndIdx) {
           if (fastOutbound) {
             isFastMove = true;
@@ -286,7 +299,7 @@ export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 
 
         // 멀어지기 → 출발 → 도착 → 확대 순서. 멀어진 채 이어 가는 집 앞 길은 생략하고, 비행기는 자체 상승·하강 연출을 쓴다.
         const next = ch.stops[si + 1];
-        const zoom = legMode === 'plane' ? 0 : zoomSec(st, next);
+        const zoom = legMode === 'plane' ? 0 : isFamily ? Math.min(0.6, zoomSec(st, next)) : zoomSec(st, next);
         const leadSec = isFastMove && isHomeRole(st.role) ? 0 : zoom;
         const tailSec = isFastMove && isHomeRole(next.role) ? 0 : zoom;
 
@@ -305,14 +318,16 @@ export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 
     }
   }
 
-  // 전체 이야기 재생이 대규모(예: 61장)일 때도 35분(2배속 17분 반) 이내로 쾌적하게 끝나도록 자동 호흡 조정(머무는 시간만 줄이고 이동 속도는 그대로)
+  // 전체 이야기 재생이 대규모(예: 61장)일 때도 35분(2배속 17분 반) 이내로 쾌적하게 끝나도록 자동 호흡 조정(머무는 시간만 줄이고 이동 속도는 그대로).
+  // 태어난 뒤 하루 장은 처음부터 짧게 잡았으니 빼고 잰다 — 날이 늘어도 앞 이야기가 빨라지지 않는다.
   if (mode === 'story') {
-    const rawTotal = rawSegs.reduce((s, seg) => s + seg.durSec, 0);
+    const pacedSegs = rawSegs.filter(seg => !isAfterBirthDay(chapters[seg.chapterIdx]));
+    const rawTotal = pacedSegs.reduce((s, seg) => s + seg.durSec, 0);
     const MAX_STORY_SEC = 2100;
     if (rawTotal > MAX_STORY_SEC) {
       let fixedSec = 0;
       let flexSec = 0;
-      for (const seg of rawSegs) {
+      for (const seg of pacedSegs) {
         const ch = chapters[seg.chapterIdx];
         const locked = seg.kind === 'move' || ch.key.startsWith('movein:') || seg.chapterIdx < 3;
         if (locked) fixedSec += seg.durSec;
@@ -321,7 +336,7 @@ export function buildStoryTimeline(rawChapters: StoryChapter[], mode: 'story' | 
       if (flexSec > 1) {
         const targetFlex = Math.max(120, MAX_STORY_SEC - fixedSec);
         const ratio = Math.min(1, targetFlex / flexSec);
-        for (const seg of rawSegs) {
+        for (const seg of pacedSegs) {
           const ch = chapters[seg.chapterIdx];
           if (seg.kind === 'move' || ch.key.startsWith('movein:') || seg.chapterIdx < 3) continue;
           seg.durSec = Math.max(0.10, Number((seg.durSec * ratio).toFixed(3)));

@@ -170,7 +170,7 @@ export class PinsAndLandmarksSystem {
       this.secondaryPins.push(p);
     }
 
-    // 전체 경로용 모든 장·정류장 점 마커(최대 360개, 1드로콜)
+    // 전체 경로용 모든 장·정류장 점 마커(최대 600개, 1드로콜)
     const dotGeo = new THREE.SphereGeometry(1, 10, 8);
     const dotMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -179,7 +179,7 @@ export class PinsAndLandmarksSystem {
       roughness: 0.25,
       metalness: 0.1,
     });
-    this.overviewDots = new THREE.InstancedMesh(dotGeo, dotMat, 360);
+    this.overviewDots = new THREE.InstancedMesh(dotGeo, dotMat, 600);
     this.overviewDots.count = 0;
     this.overviewDots.visible = false;
     this.overviewDots.frustumCulled = false;
@@ -313,12 +313,18 @@ export class PinsAndLandmarksSystem {
 
       // 전체 경로 모드: 60장 모든 머문 곳을 단정한 빛나는 점으로 표시하고 대표 이름표는 겹치지 않게 최대 6개만
       let dotIdx = 0;
+      const homeDots = new Set<string>(); // 날마다 되풀이되는 집은 점 하나만
       const dotR = Math.max(1.4, Math.min(28, camAltKm * 0.0055));
       for (let ci = 0; ci < chapters.length; ci++) {
         const ch = chapters[ci];
         const col = ci === chapterIdx ? this.dotColorActive : ch.kind === 'trip' ? this.dotColorTrip : this.dotColorDay;
-        for (let si = 0; si < ch.stops.length && dotIdx < 360; si++) {
+        for (let si = 0; si < ch.stops.length && dotIdx < 600; si++) {
           const st = ch.stops[si];
+          if (isHomeRole(st.role)) {
+            const at = `${st.lat},${st.lng}`;
+            if (homeDots.has(at)) continue;
+            homeDots.add(at);
+          }
           const mp = lngLatToMercKm(st.lng, st.lat);
           const lx = wrapMercKm(mp.x - originX);
           const lz = mp.z - originZ;

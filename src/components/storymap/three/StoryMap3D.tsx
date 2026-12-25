@@ -812,6 +812,7 @@ export default function StoryMap3D({
         !pr.overview &&
         phase === 'dwell' &&
         curStop != null &&
+        (curCh?.legs[stopIdx] ?? curCh?.legs[stopIdx - 1])?.mode === 'car' && // 기차로 다니는 싱가포르 집 앞에는 우리 차가 없다
         (curStop.role === 'home' || curStop.role === 'pickup' || curStop.role === 'dropoff');
       let vehBadgeAnchor: THREE.Vector3 | null = null;
 

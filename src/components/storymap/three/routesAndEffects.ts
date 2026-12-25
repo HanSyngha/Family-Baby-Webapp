@@ -820,7 +820,7 @@ export class RoutesAndEffectsSystem {
     if (overview) {
       // 전체 경로 모드: 집으로 오가는 통근 길은 아주 옅게(homeCommuteRibbon), 실제 여행·데이트 길은 또렷하게!
       const totalLegs = this.compiledByChapter.reduce((sum, l) => sum + l.length, 0);
-      const ovStride = totalLegs > 40 ? 4 : totalLegs > 16 ? 3 : 2;
+      const ovStride = totalLegs > 400 ? 6 : totalLegs > 40 ? 4 : totalLegs > 16 ? 3 : 2;
       for (let ci = 0; ci < this.compiledByChapter.length; ci++) {
         const legs = this.compiledByChapter[ci];
         for (const leg of legs) {
