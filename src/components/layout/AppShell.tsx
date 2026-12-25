@@ -261,7 +261,8 @@ export default function AppShell({ user, onLogout }: Props) {
   // 세로 고정: Screen Orientation API (Android PWA)
   useEffect(() => {
     try {
-      screen.orientation?.lock?.('portrait').catch(() => {});
+      // lock은 TS 기본 타입(lib.dom)에 없어 타입만 덧붙인다. 동작은 그대로.
+      (screen.orientation as (ScreenOrientation & { lock?: (o: 'portrait') => Promise<void> }) | undefined)?.lock?.('portrait').catch(() => {});
     } catch { /* 미지원 브라우저 */ }
   }, []);
 
