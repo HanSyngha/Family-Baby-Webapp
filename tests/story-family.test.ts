@@ -162,3 +162,17 @@ test('태어나기 전 장은 태어난 뒤 사진이 늘어도 내용도 재생
   assert.deepEqual(all.segments.slice(0, tl.segments.length), tl.segments);
   assert.ok(all.totalSec > tl.totalSec);
 });
+
+test('같은 이름이 이어지면 한 곳으로, 이름 안 적은 사진은 바로 옆 장소에 합친다', async () => {
+  shoot(MOM, '2020-09-01 10:00', SG_B, '넓은 공원', 3);
+  shoot(MOM, '2020-09-01 11:00', [1.36, 103.9], '넓은 공원', 5);
+  shoot(MOM, '2020-09-01 12:00', [1.4, 103.8], '식물원', 3);
+  shoot(MOM, '2020-09-01 13:00', [1.407, 103.8], null, 4);
+  shoot(MOM, '2020-09-03 10:00', SG_B, '넓은 공원', 3);
+  shoot(MOM, '2020-09-03 13:00', SG_A, null, 2);
+  const spots = (c: Chapter) => c.stops.filter((s: { role?: string }) => !s.role);
+  const merged = await chapter('2020-09-01');
+  assert.deepEqual(spots(merged).map((s: { label: string; count: number }) => [s.label, s.count]), [['넓은 공원', 8], ['식물원', 7]]);
+  assert.equal(merged.legs.length, merged.stops.length - 1);
+  assert.equal(spots(await chapter('2020-09-03')).length, 2); // 멀리 떨어진 곳은 이름을 안 적었어도 남는다
+});

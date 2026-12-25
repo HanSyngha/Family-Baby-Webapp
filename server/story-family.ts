@@ -10,6 +10,7 @@ export type FamilyPoint = MediaPoint & { uploaderId: number; people: string | nu
 const MIN_OUT_PHOTOS = 3;
 const MAX_STOPS = 4;
 const STOP_RADIUS_KM = 0.5;
+const SAME_PLACE_KM = 1.5;
 const TOGETHER_KM = 0.3;
 const TOGETHER_MS = 45 * 60_000;
 const FAR_KM = 500; // 하룻밤 사이 이보다 멀리 가 있으면 비행기를 탄 것이다
@@ -32,6 +33,26 @@ export function familyPath(day: FamilyPoint[], dad: number, mom: number): { pts:
   return { pts, who: dadElsewhere ? [mom] : [dad, mom] };
 }
 
+/**
+ * 넓은 공원처럼 같은 이름이 이어지면 사진이 많은 쪽 한 곳으로 합친다.
+ * 이름을 적지 않은 사진(자동 동네 이름)이 바로 옆 장소에 붙어 있으면 그곳에 넣는다(공항 활주로의 비행기 자리 등).
+ */
+function tidyStops(stops: StoryStop[], modes: StoryMode[], labels: Set<string | null>): { stops: StoryStop[]; modes: StoryMode[] } {
+  const out: StoryStop[] = [], outModes: StoryMode[] = [];
+  stops.forEach((s, i) => {
+    const prev = out[out.length - 1];
+    const joins = prev && (prev.label === s.label || (labels.has(prev.label) !== labels.has(s.label) && near(prev, s, SAME_PLACE_KM)));
+    if (!joins) {
+      if (prev) outModes.push(modes[i - 1]);
+      out.push(s);
+      return;
+    }
+    const big = labels.has(prev.label) === labels.has(s.label) ? s.count > prev.count : labels.has(s.label);
+    out[out.length - 1] = { ...(big ? s : prev), from: prev.from, to: s.to, count: prev.count + s.count };
+  });
+  return { stops: out, modes: outModes };
+}
+
 export function buildFamilyChapters(rows: FamilyPoint[], birthDate: string, homes: StoryHome[], dad: number, mom: number, inTrip: (date: string) => boolean): StoryChapter[] {
   const byDate = new Map<string, FamilyPoint[]>();
   for (const p of dedupePoints(rows)) {
@@ -48,9 +69,10 @@ export function buildFamilyChapters(rows: FamilyPoint[], birthDate: string, home
     const home = homeOf(homes, mom, date);
     const out = home ? pts.filter(p => !near(home, p)) : pts;
     if (out.length < (birth ? 1 : MIN_OUT_PHOTOS)) return;
-    const { stops, legs, overseas } = buildStopsAndLegs(out, 'day', [], { radiusKm: STOP_RADIUS_KM, maxStops: MAX_STOPS });
+    const built = buildStopsAndLegs(out, 'day', [], { radiusKm: STOP_RADIUS_KM, maxStops: MAX_STOPS });
+    const { stops, modes: dayModes } = tidyStops(built.stops, built.legs.map(l => l.mode), new Set(out.map(p => p.label)));
     // 가 → 나 → 가 → 나처럼 같은 두 곳을 또 오가면 마지막 되돌아간 곳은 뺀다
-    if (stops.length === 4 && near(stops[0], stops[2]) && near(stops[1], stops[3])) { stops.pop(); legs.pop(); }
+    if (stops.length === 4 && near(stops[0], stops[2]) && near(stops[1], stops[3])) { stops.pop(); dayModes.pop(); }
     const first = stops[0], last = stops[stops.length - 1];
 
     // 병원·조리원·친척 집에서 잔 밤: 어제 마지막 사진과 오늘 첫 사진이 집 아닌 같은 곳이면 집에 다녀온 것으로 그리지 않는다
@@ -76,11 +98,11 @@ export function buildFamilyChapters(rows: FamilyPoint[], birthDate: string, home
     }
 
     const all = [...before.map(b => b.stop), ...stops.map(s => ({ ...s, who })), ...after.map(a => a.stop)];
-    const modes = [...before.map(b => b.mode), ...legs.map(l => l.mode === 'car' ? groundMode(stops[l.from], stops[l.to]) : l.mode), ...after.map(a => a.mode)];
+    const modes = [...before.map(b => b.mode), ...dayModes.map((m, n) => m === 'car' ? groundMode(stops[n], stops[n + 1]) : m), ...after.map(a => a.mode)];
     const place = mostFrequentLabel(out) ?? first.label;
     chapters.push({
       key: `${birth ? 'birth' : 'family'}:${date}`, kind: 'day', date, endDate: date,
-      title: birth ? '설이가 태어난 날' : place, place, count: stops.reduce((n, s) => n + s.count, 0), overseas, stops: all,
+      title: birth ? '설이가 태어난 날' : place, place, count: stops.reduce((n, s) => n + s.count, 0), overseas: built.overseas, stops: all,
       legs: modes.map((mode, n) => ({ from: n, to: n + 1, mode })),
     });
   });
