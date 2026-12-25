@@ -1978,6 +1978,7 @@ export interface StoryChapter {
 
 export interface StoryRouteResponse {
   chapters: StoryChapter[];
+  birthDate?: string; // 설이가 태어난 날(전체 이야기만)
   people?: { id: number; name: string; image: string | null }[]; // 타고 내리는 두 사람
   car?: { plate: string }; // 우리 차 번호판(NAS 자료에만 있다)
 }

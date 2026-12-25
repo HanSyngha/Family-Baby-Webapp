@@ -65,12 +65,12 @@ export function saveStoryNights(input: unknown): boolean {
   return true;
 }
 
-const dayBefore = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
-const homeOf = (homes: StoryHome[], userId: number, date: string) =>
+export const dayBefore = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+export const homeOf = (homes: StoryHome[], userId: number, date: string) =>
   homes.find(h => h.userId === userId && h.fromDate <= date && (h.toDate == null || h.toDate >= date)) ?? null;
-const near = (a: { lat: number; lng: number }, b: { lat: number; lng: number }, km = NEAR_HOME_KM) => haversineKm(a.lat, a.lng, b.lat, b.lng) <= km;
+export const near = (a: { lat: number; lng: number }, b: { lat: number; lng: number }, km = NEAR_HOME_KM) => haversineKm(a.lat, a.lng, b.lat, b.lng) <= km;
 
-function point(p: { label: string; lat: number; lng: number }, at: string, role: StoryStop['role'], who: number[]): StoryStop {
+export function point(p: { label: string; lat: number; lng: number }, at: string, role: StoryStop['role'], who: number[]): StoryStop {
   return { lat: p.lat, lng: p.lng, label: p.label, from: at, to: at, count: 0, items: [], role, who };
 }
 
@@ -84,25 +84,28 @@ export function attachHomes(ch: StoryChapter, homes: StoryHome[], driver: number
   startD = sleptAt(dayBefore(ch.date)) ?? startD; startR = sleptAt(dayBefore(ch.date)) ?? startR;
   endD = sleptAt(ch.endDate) ?? endD; endR = sleptAt(ch.endDate) ?? endR;
   const first = ch.stops[0], last = ch.stops[ch.stops.length - 1];
-  const airport = (s: StoryStop) => !inKorea(s.lat, s.lng) ? AIRPORT.overseas : s.lat < 33.7 ? AIRPORT.jeju : null;
+  // 한국 집에서만 우리 차로 공항에 간다. 해외 집에서는 멀면 바로 비행기, 가까우면 기차.
+  const abroad = (h: StoryHome) => !inKorea(h.lat, h.lng);
+  const ride = (h: StoryHome, s: StoryStop): StoryMode => !abroad(h) ? 'car' : near(h, s, 300) ? 'train' : 'plane';
+  const airport = (h: StoryHome, s: StoryStop) => abroad(h) ? null : !inKorea(s.lat, s.lng) ? AIRPORT.overseas : s.lat < 33.7 ? AIRPORT.jeju : null;
 
   const before: { stop: StoryStop; mode: StoryMode }[] = [];
   if (startD && startR) {
     if (near(startD, startR)) {
-      if (!near(startD, first)) before.push({ stop: point(startD, first.from, 'home', both), mode: 'car' });
+      if (!near(startD, first)) before.push({ stop: point(startD, first.from, 'home', both), mode: ride(startD, first) });
     } else {
       before.push({ stop: point(startD, first.from, 'home', [driver]), mode: 'car' });
       if (!near(startR, first)) before.push({ stop: point(startR, first.from, 'pickup', both), mode: 'car' });
     }
-    const ap = airport(first);
+    const ap = airport(startD, first);
     if (ap) before.push({ stop: point(ap, first.from, 'transit', both), mode: 'plane' });
   }
   const after: { stop: StoryStop; mode: StoryMode }[] = [];
   if (endD && endR) {
-    const ap = airport(last);
+    const ap = airport(endD, last);
     if (ap) after.push({ stop: point(ap, last.to, 'transit', both), mode: 'plane' });
     if (near(endD, endR)) {
-      if (!near(endD, last)) after.push({ stop: point(endD, last.to, 'home', both), mode: 'car' });
+      if (!near(endD, last)) after.push({ stop: point(endD, last.to, 'home', both), mode: ride(endD, last) });
     } else {
       if (!near(endR, last)) after.push({ stop: point(endR, last.to, 'dropoff', [driver]), mode: 'car' });
       after.push({ stop: point(endD, last.to, 'home', [driver]), mode: 'car' });

@@ -5,6 +5,7 @@ import { authenticate } from '../auth.js';
 import db from '../db.js';
 import { ADMIN_USER_IDS, isAdminUserId } from '../admins.js';
 import { getTravelLog, travelItemsWhere, type TravelLog } from '../travel-logs.js';
+import { buildFamilyChapters, type FamilyPoint } from '../story-family.js';
 import { attachHomes, listStoryHomes, listStoryNights, moveInDays, saveStoryHomes, saveStoryNights } from '../story-homes.js';
 import { haversineKm, resolveAutoName, resolveCountryCode } from '../geo-places.js';
 
@@ -33,7 +34,7 @@ export interface StoryStop {
 }
 
 export type StoryPerson = { id: number; name: string; image: string | null };
-type StoryData = { chapters: StoryChapter[]; people?: StoryPerson[]; car?: { plate: string } };
+type StoryData = { chapters: StoryChapter[]; birthDate?: string; people?: StoryPerson[]; car?: { plate: string } };
 
 export interface StoryLeg {
   from: number;
@@ -387,7 +388,7 @@ function pickStopItems(pts: MediaPoint[]): StoryStopItem[] {
   return chosen.map(p => ({ id: p.id, type: p.type, v: p.filename }));
 }
 
-function mostFrequentLabel(pts: MediaPoint[]): string | null {
+export function mostFrequentLabel(pts: MediaPoint[]): string | null {
   const counts = new Map<string, number>();
   for (const p of pts) {
     const lbl = p.label?.trim();
@@ -405,9 +406,9 @@ function mostFrequentLabel(pts: MediaPoint[]): string | null {
   return best;
 }
 
-export function dedupePoints(rows: MediaPoint[]): MediaPoint[] {
+export function dedupePoints<T extends MediaPoint>(rows: T[]): T[] {
   const seen = new Set<string>();
-  const out: MediaPoint[] = [];
+  const out: T[] = [];
   for (const r of rows) {
     if (!Number.isFinite(r.lat) || !Number.isFinite(r.lng)) continue;
     if (r.lat < -90 || r.lat > 90 || r.lng < -180 || r.lng > 180) continue;
@@ -429,6 +430,8 @@ export function buildStopsAndLegs(
     resolveName?: (lat: number, lng: number) => string | null;
     resolveCountry?: (lat: number, lng: number) => string | null;
     activities?: ActivityInput[];
+    radiusKm?: number;
+    maxStops?: number;
   },
 ): { stops: StoryStop[]; legs: StoryLeg[]; overseas: boolean; keptCount: number } {
   const points = dedupePoints(rawPoints);
@@ -436,7 +439,7 @@ export function buildStopsAndLegs(
 
   const nameFn = options?.resolveName ?? resolveAutoName;
   const allDomestic = points.every(p => isInKorea(p.lat, p.lng));
-  let radiusKm = kind === 'day' && allDomestic ? 0.5 : 3.0;
+  let radiusKm = options?.radiusKm ?? (kind === 'day' && allDomestic ? 0.5 : 3.0);
 
   let rawStops = collapseFlights(filterOutlierStops(clusterPoints(points, radiusKm), radiusKm));
 
@@ -450,13 +453,15 @@ export function buildStopsAndLegs(
   }
 
   // 하루 장은 최대 8곳(장수 많은 순으로 남기고 시간순 유지).
-  if (kind === 'day' && rawStops.length > DAY_MAX_STOPS) {
+  const maxStops = options?.maxStops ?? DAY_MAX_STOPS;
+  if (kind === 'day' && rawStops.length > maxStops) {
     const indexed = rawStops.map((s, idx) => ({ s, idx }));
     indexed.sort((a, b) => b.s.pts.length - a.s.pts.length || a.idx - b.idx);
     rawStops = indexed
-      .slice(0, DAY_MAX_STOPS)
+      .slice(0, maxStops)
       .sort((a, b) => a.idx - b.idx)
       .map(x => x.s);
+    if (options?.maxStops) rawStops = mergeAdjacentStops(rawStops, radiusKm); // 사이가 빠져 같은 곳이 이어지면 하나로
   }
 
   rawStops = splitActivities(rawStops, points, options?.activities ?? []);
@@ -716,8 +721,24 @@ function buildSharedStory(): StoryData {
     });
   }
 
+  // 5) 태어난 날부터 오늘까지: 두 사람이 올린 공유 사진으로 가족이 함께 나간 날
+  if (birthDate) {
+    const rows = db
+      .prepare(
+        `SELECT m.id, m.type, m.filename, m.hash, m.createdAt, p.lat, p.lng, p.label, m.uploaderId,
+                (SELECT group_concat(userId) FROM media_people WHERE mediaId = m.id) AS people
+         FROM media m INDEXED BY idx_media_created
+         JOIN media_places p ON p.mediaId = m.id
+         WHERE m.createdAt >= ? AND m.visibility = 'shared' AND m.uploaderId IN (?, ?)
+           AND p.lat IS NOT NULL AND p.lng IS NOT NULL
+         ORDER BY m.createdAt, m.id`,
+      )
+      .all(`${birthDate} 00:00:00`, driver, rider) as FamilyPoint[];
+    withHomes.push(...buildFamilyChapters(rows, birthDate, homes, driver, rider, d => tripRanges.some(tr => d >= tr.start && d <= tr.end)));
+  }
+
   withHomes.sort((a, b) => a.date.localeCompare(b.date) || (a.kind === 'trip' ? -1 : 1) || a.key.localeCompare(b.key));
-  return { chapters: withHomes, ...storyPeople() };
+  return { chapters: withHomes, ...(birthDate ? { birthDate } : {}), ...storyPeople() };
 }
 
 function buildSingleTrip(log: TravelLog): StoryData {

@@ -67,6 +67,12 @@ function roleStopCaption(stop: StoryStop, stopIdx: number, totalStops: number): 
   return stop.label;
 }
 
+const PARTS = [
+  { key: 'before', label: '태어나기 전' },
+  { key: 'after', label: '태어난 뒤' },
+  { key: 'all', label: '전체' },
+] as const;
+
 interface Props {
   mode: 'story' | 'trip';
   tripId?: number;
@@ -163,6 +169,8 @@ export default function StoryMap({
 
   const [use3D, setUse3D] = useState<boolean>(() => detectWebGL2());
   const [chapters, setChapters] = useState<StoryChapter[] | null>(initialChapters ?? null);
+  const [birthDate, setBirthDate] = useState<string | null>(null);
+  const [part, setPart] = useState<(typeof PARTS)[number]['key']>('all');
   const [people, setPeople] = useState<StoryPerson[]>(initialPeople ?? []);
   const [carPlate, setCarPlate] = useState<string | null>(initialCarPlate ?? null);
   const [failedPersonImgs, setFailedPersonImgs] = useState<Record<number, boolean>>({});
@@ -207,6 +215,7 @@ export default function StoryMap({
       .then(res => {
         if (alive) {
           setChapters(res.chapters);
+          setBirthDate(res.birthDate ?? null);
           setPeople(res.people ?? []);
           setCarPlate(res.car?.plate ?? null);
         }
@@ -269,10 +278,12 @@ export default function StoryMap({
     return () => ro.disconnect();
   }, []);
 
-  const timeline = useMemo(
-    () => (chapters ? buildStoryTimeline(chapters, mode) : null),
-    [chapters, mode],
-  );
+  const canPickPart = !!birthDate && !!chapters?.some(c => c.date < birthDate) && chapters.some(c => c.date >= birthDate);
+  const timeline = useMemo(() => {
+    if (!chapters) return null;
+    const shown = birthDate && part !== 'all' ? chapters.filter(c => (c.date < birthDate) === (part === 'before')) : chapters;
+    return buildStoryTimeline(shown, mode);
+  }, [chapters, birthDate, part, mode]);
 
   // 2D 폴백용 고주파 refs
   const timeRef = useRef(0);
@@ -1230,6 +1241,22 @@ export default function StoryMap({
             </div>
           </div>
 
+          {canPickPart && (
+            <div className="sm-partRow" role="group" aria-label="볼 때 고르기">
+              {PARTS.map(p => (
+                <button
+                  key={p.key}
+                  type="button"
+                  className={`sm-glassBtn ${part === p.key ? 'sm-glassBtnOn' : ''}`}
+                  aria-pressed={part === p.key}
+                  onClick={() => setPart(p.key)}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="sm-chapterRibbon">
             <span className={`sm-chapterDot ${activeChapter.kind === 'trip' ? 'sm-chapterDot-trip' : ''}`} aria-hidden="true" />
             <strong className="sm-chapterTitle">{activeChapter.title}</strong>
@@ -1480,7 +1507,8 @@ export default function StoryMap({
             >
               <div className="sm-track">
                 <div className="sm-trackFill" style={{ width: `${progressPct}%` }} />
-                {timeline.chapterSpans.slice(1).map(cs => (
+                {/* 장이 많으면 눈금이 줄무늬가 되니 달이 바뀌는 곳에만 */}
+                {timeline.chapterSpans.slice(1).filter(({ chapterIdx: i }) => timeline.chapters.length <= 100 || timeline.chapters[i].date.slice(0, 7) !== timeline.chapters[i - 1].date.slice(0, 7)).map(cs => (
                   <span
                     key={cs.chapterIdx}
                     className="sm-tick"
