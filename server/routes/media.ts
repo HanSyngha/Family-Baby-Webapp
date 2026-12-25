@@ -159,6 +159,25 @@ function versionedPlaylist(playlistPath: string): string {
     .join('\n');
 }
 
+// 좋아요순·조회순은 상위 SORT_TOP장만 준다. 전에는 범위 안의 전부(수만 장)를 한 번에 돌려줘서
+// 응답이 수십 MB였고, 만드는 몇 초 동안 서버가 다른 요청을 받지 못했다.
+// ① 가벼운 쿼리로 순위(개수 내림차순, 같으면 id 내림차순 — 0건인 사진도 포함)의 id만 뽑고
+// ② 그 id들만 상세 쿼리(baseQuery)로 읽어 순위 순서대로 돌려준다.
+// scopeWhere는 두 쿼리에 모두 넣는다 — ②에서 빠지면 볼 수 없는 사진이 섞일 수 있다.
+const SORT_TOP = 200;
+function topSortedRows(table: 'likes' | 'views', baseQuery: string, scopeWhere: string, scopeParams: any[], userId: number): any[] {
+  const ids = (db.prepare(`
+    SELECT m.id FROM media m
+    LEFT JOIN (SELECT mediaId, COUNT(*) c FROM ${table} GROUP BY mediaId) x ON x.mediaId = m.id
+    WHERE ${scopeWhere}
+    ORDER BY COALESCE(x.c, 0) DESC, m.id DESC LIMIT ${SORT_TOP}
+  `).all(...scopeParams) as { id: number }[]).map(r => r.id);
+  if (!ids.length) return [];
+  const rows = db.prepare(baseQuery + ` WHERE m.id IN (${ids.map(() => '?').join(',')}) AND ${scopeWhere}`).all(userId, userId, ...ids, ...scopeParams) as any[];
+  const rank = new Map(ids.map((id, i) => [id, i]));
+  return rows.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+}
+
 export function registerMediaRoutes(app: FastifyInstance) {
   // 미디어 목록 (커서 기반 페이지네이션, sort 지원)
   app.get('/api/media', { preHandler: authenticate }, async (request) => {
@@ -210,9 +229,9 @@ export function registerMediaRoutes(app: FastifyInstance) {
       const c = cursor ? parseVideoCursor(cursor) : null;
       rows = db.prepare(baseQuery + ` WHERE ${scopeWhere} ${c ? 'AND (m.createdAt > ? OR (m.createdAt = ? AND m.id > ?))' : ''} ORDER BY m.createdAt ASC, m.id ASC LIMIT ?`).all(userId, userId, ...(c ? [c.createdAt, c.createdAt, c.id ?? 0] : []), lim);
     } else if (sort === 'likes') {
-      rows = db.prepare(baseQuery + ` WHERE ${scopeWhere} ORDER BY likeCount DESC, m.id DESC`).all(userId, userId, ...scopeParams);
+      rows = topSortedRows('likes', baseQuery, scopeWhere, scopeParams, userId);
     } else if (sort === 'views') {
-      rows = db.prepare(baseQuery + ` WHERE ${scopeWhere} ORDER BY (SELECT COUNT(*) FROM views WHERE mediaId = m.id) DESC, m.id DESC`).all(userId, userId, ...scopeParams);
+      rows = topSortedRows('views', baseQuery, scopeWhere, scopeParams, userId);
     } else if (sort === 'favorites') {
       rows = db.prepare(baseQuery + ` WHERE ${scopeWhere} AND EXISTS(SELECT 1 FROM favorites WHERE mediaId = m.id AND userId = ?) ORDER BY m.createdAt DESC`).all(userId, userId, ...scopeParams, userId);
     } else if (after) {
