@@ -37,7 +37,7 @@ import { registerStoryTileRoutes } from './routes/story-tiles.js';
 import { startHealthCheck } from './llm-health.js';
 import { startCalendarNotifyScheduler } from './calendar-notify.js';
 import { startNoteNudgeScheduler } from './notes-notify.js';
-import { discardPendingUploadPushes } from './upload-queue.js';
+import { discardPendingUploadPushes, getQueueStatus } from './upload-queue.js';
 import db from './db.js';
 
 // Node 20 기본 requestTimeout(5분)은 국제망 대용량 영상 업로드를 강제 종료시키므로 해제한다.
@@ -168,11 +168,16 @@ function cleanupOrphanFiles() {
     (db.prepare('SELECT filename FROM media').all() as { filename: string }[]).map(r => r.filename)
   );
 
+  // DB 등록은 처리 큐가 변환을 끝낸 뒤에 한다 → 대기·처리 중인 원본은 30분이 넘어도 고아가 아니다
+  const { current, queue } = getQueueStatus();
+  const pendingFiles = new Set(queue.map(q => q.filename));
+  if (current) pendingFiles.add(current.filename);
+
   const now = Date.now();
   const THIRTY_MIN = 30 * 60 * 1000;
 
   for (const file of fs.readdirSync(originalsDir)) {
-    if (dbFiles.has(file)) continue;
+    if (dbFiles.has(file) || pendingFiles.has(file)) continue;
 
     const filePath = path.join(originalsDir, file);
     const stat = fs.statSync(filePath);
