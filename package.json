@@ -10,6 +10,7 @@
     "build:client": "vite build",
     "build:server": "tsx scripts/build-server.ts",
     "start": "node dist/server/index.js",
+    "test": "node --import tsx --test tests/*.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {
