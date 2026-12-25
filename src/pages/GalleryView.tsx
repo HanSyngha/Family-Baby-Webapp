@@ -561,13 +561,16 @@ export default function GalleryView({ user, scope, embedded, babyBirth, active =
     });
   }, []);
 
+  const selectModeRef = useRef(selectMode);
+  selectModeRef.current = selectMode;
   const handleItemClick = useCallback((index: number) => {
-    if (selectMode) {
-      toggleSelect(items[index].id);
+    if (selectModeRef.current) {
+      const it = itemsRef.current[index];
+      if (it) toggleSelect(it.id);
     } else {
-      openLightbox(index);
+      setLightboxIndex(index);
     }
-  }, [selectMode, items]);
+  }, [toggleSelect]);
 
   const canShare = typeof navigator !== 'undefined' && 'share' in navigator;
 

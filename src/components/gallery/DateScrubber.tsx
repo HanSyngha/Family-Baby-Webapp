@@ -1,4 +1,4 @@
-import { useRef, useState, useCallback, useEffect, useMemo } from 'react';
+import { useRef, useState, useCallback, useEffect, useMemo, memo } from 'react';
 import { useMilestones, coupleLabel } from '../../lib/milestones';
 import type { MediaItem, GalleryEvent } from '../../api';
 import { useBackClose } from '../../hooks/useBackClose';
@@ -21,7 +21,7 @@ const WD = ['일', '월', '화', '수', '목', '금', '토'];
 function ymLabel(dateKey: string) { return dateKey.slice(2, 7).replace('-', '.'); } // 24.08
 function ymdLabel(dateKey: string) { return dateKey.slice(2).replace(/-/g, '.'); }  // 24.08.15
 
-export default function DateScrubber({ items, events, babyBirth, getScrollEl, sectionPrefix = 'month-', hasMore, allMonths, onJumpToMonth, allDays, onJumpToDay }: Props) {
+function DateScrubber({ items, events, babyBirth, getScrollEl, sectionPrefix = 'month-', hasMore, allMonths, onJumpToMonth, allDays, onJumpToDay }: Props) {
   const milestones = useMilestones(babyBirth !== undefined);
   const [dragging, setDragging] = useState(false);
   const [bubble, setBubble] = useState<{ y: number; text: string } | null>(null);
@@ -185,6 +185,8 @@ export default function DateScrubber({ items, events, babyBirth, getScrollEl, se
     </>
   );
 }
+
+export default memo(DateScrubber);
 
 // 월 그리드 → 월 선택 시 일(day) 목록으로 드릴다운. 미디어 있는 월/일만 활성.
 function MonthCalendar({ months, allDays, labelParts, onPickMonth, onPickDay, onClose }: {
