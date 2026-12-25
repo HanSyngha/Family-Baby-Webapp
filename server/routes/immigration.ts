@@ -168,11 +168,12 @@ export function registerImmigrationRoutes(app: FastifyInstance) {
     `).get(userId) as { n: number }).n;
     // 하람이 갤러리에서 하트(좋아요) 누른 공유 사진 중 설이가 태어난 뒤의 것. 적으면 클라가 고른 기본 사진을 쓴다.
     // 공유(visibility='shared')만 — 개인공간 사진은 상대 계정에서 404가 난다.
+    // CROSS JOIN: 좋아요(적음)부터 읽게 조인 순서를 고정한다 — 그냥 JOIN이면 SQLite가 공유 사진 수만 행부터 훑는다.
     const cheerPhotoIds = (db.prepare(`
-      SELECT m.id FROM likes l JOIN media m ON m.id = l.mediaId
+      SELECT m.id FROM likes l CROSS JOIN media m ON m.id = l.mediaId
       WHERE l.userId = ? AND m.type = 'image' AND m.visibility = 'shared'
         AND COALESCE(m.takenAt, m.createdAt) >= '2026-02-19'
-      ORDER BY l.createdAt DESC
+      ORDER BY l.createdAt DESC, l.mediaId DESC
       LIMIT 40
     `).all(HARAM_ID) as { id: number }[]).map(r => r.id);
     return { people, pendingVotes, cheerPhotoIds };
