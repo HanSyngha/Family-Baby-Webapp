@@ -186,6 +186,12 @@ export function registerMediaRoutes(app: FastifyInstance) {
       scopeWhere = "m.visibility = 'shared'";
     }
 
+    // 공유 목록(최신순)은 날짜 색인을 따라 읽게 한다. 안 그러면 SQLite가 공유 사진 수만 행을 전부 읽어
+    // 정렬한 뒤 한 쪽을 고른다. 아래 커서 조건(createdAt <= ? AND …)도 이 색인이 범위로 쓸 수 있는 꼴이다.
+    // 여행·개인 탭·좋아요순·조회순·즐겨찾기에는 걸지 않는다(오히려 느려진다).
+    const dateIndexHint = !log && scope !== 'private' && sort !== 'likes' && sort !== 'views' && sort !== 'favorites'
+      ? 'INDEXED BY idx_media_created' : '';
+
     const baseQuery = `
       SELECT m.*,
         u.name as uploaderName, u.profileImage as uploaderImage,
@@ -200,7 +206,7 @@ export function registerMediaRoutes(app: FastifyInstance) {
         (SELECT json_group_array(json_object('userId', du.id, 'name', du.name, 'profileImage', du.profileImage))
          FROM downloads dl JOIN users du ON du.id = dl.userId WHERE dl.mediaId = m.id) as downloadersJson,
         EXISTS(SELECT 1 FROM album_items ai JOIN albums al ON al.id = ai.albumId WHERE ai.mediaId = m.id AND al.kind = 'trip') as inTrip
-      FROM media m
+      FROM media m ${dateIndexHint}
       JOIN users u ON u.id = m.uploaderId
     `;
 
@@ -218,12 +224,12 @@ export function registerMediaRoutes(app: FastifyInstance) {
     } else if (after) {
       // 날짜 점프 후 위로 스크롤: 'createdAt|id'보다 최근 것을 가까운 순(오름차순)으로 읽어 최신순으로 뒤집는다.
       const c = parseVideoCursor(after)!;
-      rows = (db.prepare(baseQuery + ` WHERE ${scopeWhere} AND (m.createdAt > ? OR (m.createdAt = ? AND m.id > ?)) ORDER BY m.createdAt ASC, m.id ASC LIMIT ?`).all(userId, userId, ...scopeParams, c.createdAt, c.createdAt, c.id ?? 0, lim) as any[]).reverse();
+      rows = (db.prepare(baseQuery + ` WHERE ${scopeWhere} AND m.createdAt >= ? AND (m.createdAt > ? OR m.id > ?) ORDER BY m.createdAt ASC, m.id ASC LIMIT ?`).all(userId, userId, ...scopeParams, c.createdAt, c.createdAt, c.id ?? 0, lim) as any[]).reverse();
     } else if (cursor) {
       // 커서는 'createdAt|id' 복합키. id 없는 옛 커서(날짜 점프 등)는 createdAt만으로 비교.
       const c = parseVideoCursor(cursor)!;
       rows = c.id !== null && !Number.isNaN(c.id)
-        ? db.prepare(baseQuery + ` WHERE ${scopeWhere} AND (m.createdAt < ? OR (m.createdAt = ? AND m.id < ?)) ORDER BY m.createdAt DESC, m.id DESC LIMIT ?`).all(userId, userId, ...scopeParams, c.createdAt, c.createdAt, c.id, lim)
+        ? db.prepare(baseQuery + ` WHERE ${scopeWhere} AND m.createdAt <= ? AND (m.createdAt < ? OR m.id < ?) ORDER BY m.createdAt DESC, m.id DESC LIMIT ?`).all(userId, userId, ...scopeParams, c.createdAt, c.createdAt, c.id, lim)
         : db.prepare(baseQuery + ` WHERE ${scopeWhere} AND m.createdAt < ? ORDER BY m.createdAt DESC, m.id DESC LIMIT ?`).all(userId, userId, ...scopeParams, c.createdAt, lim);
     } else {
       rows = db.prepare(baseQuery + ` WHERE ${scopeWhere} ORDER BY m.createdAt DESC, m.id DESC LIMIT ?`).all(userId, userId, ...scopeParams, lim);
@@ -273,6 +279,8 @@ export function registerMediaRoutes(app: FastifyInstance) {
     } else {
       scopeWhere = "m.visibility = 'shared'";
     }
+    // 공유 영상 목록도 날짜 색인을 따라 읽는다(위 /api/media와 같은 이유).
+    const dateIndexHint = scope === 'private' ? '' : 'INDEXED BY idx_media_created';
 
     const baseQuery = `
       SELECT m.*,
@@ -288,7 +296,7 @@ export function registerMediaRoutes(app: FastifyInstance) {
         (SELECT json_group_array(json_object('userId', du.id, 'name', du.name, 'profileImage', du.profileImage))
          FROM downloads dl JOIN users du ON du.id = dl.userId WHERE dl.mediaId = m.id) as downloadersJson,
         EXISTS(SELECT 1 FROM album_items ai JOIN albums al ON al.id = ai.albumId WHERE ai.mediaId = m.id AND al.kind = 'trip') as inTrip
-      FROM media m
+      FROM media m ${dateIndexHint}
       JOIN users u ON u.id = m.uploaderId
       WHERE ${scopeWhere} AND m.type = 'video'
     `;
@@ -296,7 +304,7 @@ export function registerMediaRoutes(app: FastifyInstance) {
     const parsedCursor = parseVideoCursor(cursor);
     let rows: any[];
     if (parsedCursor?.id) {
-      rows = db.prepare(baseQuery + ' AND (m.createdAt < ? OR (m.createdAt = ? AND m.id < ?)) ORDER BY m.createdAt DESC, m.id DESC LIMIT ?')
+      rows = db.prepare(baseQuery + ' AND m.createdAt <= ? AND (m.createdAt < ? OR m.id < ?) ORDER BY m.createdAt DESC, m.id DESC LIMIT ?')
         .all(userId, userId, ...scopeParams, parsedCursor.createdAt, parsedCursor.createdAt, parsedCursor.id, lim);
     } else if (parsedCursor) {
       rows = db.prepare(baseQuery + ' AND m.createdAt < ? ORDER BY m.createdAt DESC, m.id DESC LIMIT ?')
