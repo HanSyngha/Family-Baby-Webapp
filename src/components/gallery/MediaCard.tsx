@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, memo } from 'react';
 import type { MediaItem } from '../../api';
 import { api } from '../../api';
 import { rememberLoadedThumb, prefetchMediaOnIntent } from '../../lib/viewerPreload';
@@ -26,11 +26,13 @@ function formatDuration(sec: number | null): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-export default function MediaCard({ item, index = 0, priority, onClick, selectMode, selected, onLongPress, markShared, sizes }: Props) {
+function MediaCard({ item, index = 0, priority, onClick, selectMode, selected, onLongPress, markShared, sizes }: Props) {
   const [loaded, setLoaded] = useState(false);
-  const [avatarErr, setAvatarErr] = useState(false);
+  // 프사를 못 받은 주소를 기억한다(주소가 바뀌면 저절로 다시 시도). 마운트할 때 상태를 건드리지 않아야
+  // 카드가 처음 다시 그려질 때 한 번 더 그려지는 일이 없다.
+  const [avatarErrSrc, setAvatarErrSrc] = useState<string | null>(null);
+  const avatarErr = !!item.uploaderImage && avatarErrSrc === item.uploaderImage;
   const imgRef = useRef<HTMLImageElement>(null);
-  useEffect(() => { setAvatarErr(false); }, [item.uploaderImage]);
   // 썸네일 src를 바로 세팅하고 브라우저 네이티브 loading="lazy"에 지연로딩을 맡긴다.
   // (예전 IntersectionObserver 방식은 초기 마운트에서 안 깨어나 '첫 스크롤 전까지 안 뜨는' 문제 발생)
   // 300px 단일 썸네일은 DPR 2~3 폰에서 2배 업스케일이라 뿌옇다.
@@ -148,7 +150,7 @@ export default function MediaCard({ item, index = 0, priority, onClick, selectMo
                 alt=""
                 loading="lazy"
                 decoding="async"
-                onError={() => setAvatarErr(true)}
+                onError={() => setAvatarErrSrc(item.uploaderImage ?? null)}
               />
             ) : (
               <span aria-hidden="true">{avatarInitial(item.uploaderName)}</span>
@@ -193,3 +195,5 @@ export default function MediaCard({ item, index = 0, priority, onClick, selectMo
     </div>
   );
 }
+
+export default memo(MediaCard);

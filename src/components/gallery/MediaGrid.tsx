@@ -1,4 +1,4 @@
-import { useMemo, useRef, useEffect, useState, useCallback } from 'react';
+import { useMemo, useRef, useEffect, useState, useCallback, memo } from 'react';
 import { useMilestones, coupleLabel } from '../../lib/milestones';
 import { markGalleryReturn } from '../../lib/galleryReturn';
 import { useNavigate } from 'react-router-dom';
@@ -58,7 +58,20 @@ interface DateGroup {
   items: { item: MediaItem; globalIndex: number }[];
 }
 
-export default function MediaGrid({ dayCounts, items, onItemClick, onLoadMore, hasMore, loadMoreError, onRetryLoadMore, onLoadNewer, hasNewer, sort, columns, selectMode, selectedIds, onSelectDay, onLongPress, isAdmin, canNote, babyBirth, enableEvents, events: externalEvents, onEventsChange, sectionPrefix = 'month-', markShared, active = true }: Props) {
+// 카드 한 장: 부모가 다시 그려져도 이 장의 값이 그대로면 건너뛴다(콜백은 번호·id만 받아 안정적으로 만든다)
+const GridCard = memo(function GridCard({ item, globalIndex, animIndex, onItemClick, onLongPress, selectMode, selected, sizes, markShared }: {
+  item: MediaItem; globalIndex: number; animIndex: number; onItemClick: (index: number) => void; onLongPress?: (firstId: number) => void;
+  selectMode?: boolean; selected?: boolean; sizes: string; markShared?: boolean;
+}) {
+  const onClick = useCallback(() => onItemClick(globalIndex), [onItemClick, globalIndex]);
+  const id = item.id;
+  const onLP = useMemo(() => (onLongPress ? () => onLongPress(id) : undefined), [onLongPress, id]);
+  return (
+    <MediaCard item={item} index={animIndex} priority={globalIndex < 8} onClick={onClick} selectMode={selectMode} selected={selected} onLongPress={onLP} sizes={sizes} markShared={markShared} />
+  );
+});
+
+function MediaGrid({ dayCounts, items, onItemClick, onLoadMore, hasMore, loadMoreError, onRetryLoadMore, onLoadNewer, hasNewer, sort, columns, selectMode, selectedIds, onSelectDay, onLongPress, isAdmin, canNote, babyBirth, enableEvents, events: externalEvents, onEventsChange, sectionPrefix = 'month-', markShared, active = true }: Props) {
   // 설이가 태어나기 전 날짜에는 '만난 지 N일'·'결혼 N일'을 붙인다(공유 갤러리 = babyBirth를 넘겨받는 쪽만)
   const milestones = useMilestones(babyBirth !== undefined);
   const navigate = useNavigate();
@@ -189,15 +202,15 @@ export default function MediaGrid({ dayCounts, items, onItemClick, onLoadMore, h
   const cellSizes = `(min-width:1400px) 20vw, (min-width:1024px) 25vw, (min-width:640px) 33vw, ${Math.round(100 / (columns || 2))}vw`;
 
   const renderCard = (item: MediaItem, globalIndex: number, animIndex: number) => (
-    <MediaCard
+    <GridCard
       key={item.id}
       item={item}
-      index={animIndex}
-      priority={globalIndex < 8}
-      onClick={() => onItemClick(globalIndex)}
+      globalIndex={globalIndex}
+      animIndex={animIndex}
+      onItemClick={onItemClick}
+      onLongPress={onLongPress}
       selectMode={selectMode}
       selected={selectedIds?.has(item.id)}
-      onLongPress={onLongPress ? () => onLongPress(item.id) : undefined}
       sizes={cellSizes}
       markShared={markShared}
     />
@@ -344,3 +357,5 @@ export default function MediaGrid({ dayCounts, items, onItemClick, onLoadMore, h
     </div>
   );
 }
+
+export default memo(MediaGrid);
