@@ -1173,10 +1173,26 @@ function syncFromPeanut() {
 // 구앱 DB에도 없고 파일도 없으면 같은 해시의 남은 원본으로 먼저 연결을 바꾼다.
 // 대체 원본까지 없는 것만 지운다.
 // 한꺼번에 많이 사라졌다면 삭제가 아니라 마운트 문제일 수 있으니 지우지 않고 로그만 남긴다.
+//
+// 구앱 DB가 지난 대조 뒤로 그대로면 건너뛴다(전에는 30초마다 두 DB의 media를 통째로 읽었다).
+// PRAGMA data_version은 다른 연결이 커밋하면 바뀌므로 구앱이 사진을 지우면 다음 tick에 바로 돈다.
+// family가 이 핸들로 구앱 DB에서 지우는 것은 source='family' 행뿐이라(이 연결의 커밋은 값을 안 바꾼다)
+// 여기서 보는 것(source='peanut' 행이 가리키는 구앱 원본)과 무관하다.
+// DB는 그대로인데 파일만 사라지는 드문 경우를 위해 10분에 한 번은 그냥 돈다.
+let lastPruneDataVersion: number | null = null; // 지난번 대조가 끝까지 됐을 때의 구앱 DB data_version
+let lastPruneAt = 0; // 그때의 performance.now()
+
 function pruneDeletedFromPeanut() {
   if (!peanutDb) return;
   try {
+    // 값은 대조의 SELECT보다 먼저 읽고, 대조가 예외 없이 끝난 뒤에만 기억한다(그 사이의 커밋을 놓치지 않게).
+    // 연결마다 다른 값이라 크기는 비교하지 않고 같은지만 본다.
+    const dataVersion = peanutDb.pragma('data_version', { simple: true }) as number;
+    const now = performance.now();
+    if (dataVersion === lastPruneDataVersion && now - lastPruneAt < 10 * 60 * 1000) return;
     reconcilePeanutReferences(db, peanutDb, PEANUT_DATA_DIR);
+    lastPruneDataVersion = dataVersion;
+    lastPruneAt = now;
   } catch (err) {
     console.error('[Sync] Prune error:', err);
   }
