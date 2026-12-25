@@ -375,13 +375,14 @@ export function registerMediaRoutes(app: FastifyInstance) {
   });
 
   // 날짜 이동 달력용: 고유 날짜(YYYY-MM-DD) 목록 + 가벼운 변경 버전
+  // sumTs는 unixepoch()로 구한다 — CAST(strftime('%s', …))와 같은 값인데 행마다 드는 계산이 적다(범위 안 수만 행을 다 훑는 조회라 차이가 난다).
   const getMediaVersionSig = (scope: string, userId: number, role: string): string => {
     if (scope === 'private') {
       if (role !== 'master') return '0:0:0::0';
       const r = db.prepare(`
         SELECT COUNT(*) as cnt, COALESCE(MAX(id), 0) as maxId, COALESCE(SUM(id), 0) as sumId,
           COALESCE(MAX(createdAt), '') as maxCreatedAt,
-          COALESCE(SUM(COALESCE(CAST(strftime('%s', createdAt) AS INTEGER), 0)), 0) as sumTs
+          COALESCE(SUM(COALESCE(unixepoch(createdAt), 0)), 0) as sumTs
         FROM media WHERE uploaderId = ?
       `).get(userId) as any;
       return `${r.cnt}:${r.maxId}:${r.sumId}:${r.maxCreatedAt}:${r.sumTs}`;
@@ -389,7 +390,7 @@ export function registerMediaRoutes(app: FastifyInstance) {
     const r = db.prepare(`
       SELECT COUNT(*) as cnt, COALESCE(MAX(id), 0) as maxId, COALESCE(SUM(id), 0) as sumId,
         COALESCE(MAX(createdAt), '') as maxCreatedAt,
-        COALESCE(SUM(COALESCE(CAST(strftime('%s', createdAt) AS INTEGER), 0)), 0) as sumTs
+        COALESCE(SUM(COALESCE(unixepoch(createdAt), 0)), 0) as sumTs
       FROM media WHERE visibility = 'shared'
     `).get() as any;
     return `${r.cnt}:${r.maxId}:${r.sumId}:${r.maxCreatedAt}:${r.sumTs}`;
