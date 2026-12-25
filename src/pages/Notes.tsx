@@ -261,7 +261,7 @@ export default function Notes({ user, embedded }: Props) {
       console.error('Failed to save topic', e);
       showToast('주제를 저장하지 못했어요');
     }
-  }, [topicModal, topicModalName, topicModalIcon, loadTopics]);
+  }, [topicModal, topicModalName, topicModalIcon, topicModalPrivate, loadTopics]);
 
   const deleteTopic = useCallback((topic: NoteTopic) => {
     setContextMenuTopicId(null);
