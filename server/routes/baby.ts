@@ -6,6 +6,9 @@ import { sendPushToOthers, getUserName } from '../push.js';
 import { triggerPrediction } from '../baby-predictor.js';
 import { chatCompletion, nowKSTString } from '../llm-client.js';
 
+// 걱정 채팅에서 LLM에 보내는 최근 메시지 수 (주고받은 20번 + 방금 질문)
+const CHAT_HISTORY_LIMIT = 41;
+
 interface FeedingRow {
   id: number;
   babyId: number;
@@ -831,10 +834,10 @@ export function registerBabyRoutes(app: FastifyInstance) {
 
     console.log(`[Baby] Chat user message: babyId=${bid} "${content.slice(0, 50)}" by ${userName}`);
 
-    // Get all history
-    const history = db.prepare(
-      'SELECT role, content FROM baby_chat_messages WHERE babyId = ? ORDER BY createdAt ASC, id ASC'
-    ).all(bid) as { role: string; content: string }[];
+    // 최근 것만 보낸다(문맥 넘침 방지) — 기록은 지우지 않는다
+    const history = (db.prepare(
+      'SELECT role, content FROM baby_chat_messages WHERE babyId = ? ORDER BY createdAt DESC, id DESC LIMIT ?'
+    ).all(bid, CHAT_HISTORY_LIMIT) as { role: string; content: string }[]).reverse();
 
     const babyContext = getBabyContext(bid);
     const systemPrompt = `당신은 아기를 키우는 부모의 걱정을 들어주고 도와주는 따뜻한 육아 상담사입니다.
@@ -862,31 +865,7 @@ ${babyContext}
     }
 
     // Try LLM call (30s timeout for chat with long history)
-    let llmResponse = await chatCompletion(messages, 120000);
-
-    // If failed and history is long, try trimming oldest pair once (possible context overflow)
-    if (!llmResponse && history.length > 4) {
-      const oldestPair = db.prepare(
-        'SELECT id FROM baby_chat_messages WHERE babyId = ? ORDER BY createdAt ASC, id ASC LIMIT 2'
-      ).all(bid) as { id: number }[];
-
-      if (oldestPair.length >= 2) {
-        for (const row of oldestPair) {
-          db.prepare('DELETE FROM baby_chat_messages WHERE id = ?').run(row.id);
-        }
-        console.log(`[Baby] Chat trimmed oldest pair for babyId=${bid}, retrying`);
-
-        const trimmedHistory = db.prepare(
-          'SELECT role, content FROM baby_chat_messages WHERE babyId = ? ORDER BY createdAt ASC, id ASC'
-        ).all(bid) as { role: string; content: string }[];
-        messages.length = 1; // Keep system prompt
-        for (const msg of trimmedHistory) {
-          messages.push({ role: msg.role as 'user' | 'assistant', content: msg.content });
-        }
-
-        llmResponse = await chatCompletion(messages, 120000);
-      }
-    }
+    const llmResponse = await chatCompletion(messages, 120000);
 
     const reply = llmResponse || '죄송해요, 지금은 답변을 드리기 어려워요. 잠시 후 다시 시도해주세요.';
 
