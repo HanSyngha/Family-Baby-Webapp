@@ -6,7 +6,6 @@ import { useInstallPrompt } from '../../hooks/useInstallPrompt';
 import { isNativeApp } from '../../lib/backup';
 import { wantsCookCup } from '../../lib/cookAutoOpen';
 import { attachFcmNavigator, initNativeFcm, refreshNativeFcmStatus } from '../../lib/fcm';
-import { useXmasTheme, XmasGarland, XmasSnow } from '../xmas/XmasTheme';
 import styles from './AppShell.module.css';
 import Gallery from '../../pages/Gallery';
 const Home = lazy(() => import('../../pages/Home'));
@@ -286,7 +285,6 @@ export default function AppShell({ user, onLogout }: Props) {
   const scrollMemory = useRef(new Map<string, number>());
   const tabKey = '/' + (location.pathname.split('/')[1] || '');
   const isGallery = tabKey === '/gallery';
-  const xmas = useXmasTheme() && ['/home', '/gallery', '/all'].includes(tabKey);
   const [galleryMounted, setGalleryMounted] = useState(isGallery);
   const galleryWrapRef = useRef<HTMLDivElement>(null);
   const routeWrapRef = useRef<HTMLDivElement>(null);
@@ -467,8 +465,7 @@ export default function AppShell({ user, onLogout }: Props) {
   }, [handleSwipe]);
 
   return (
-    <div className={`${styles.shell} ${location.pathname.startsWith('/immigration') && immAccess ? styles.shellImm : ''}`} data-xmas={xmas || undefined}>
-      {xmas && <><XmasSnow /><XmasGarland /></>}
+    <div className={`${styles.shell} ${location.pathname.startsWith('/immigration') && immAccess ? styles.shellImm : ''}`}>
       {/* Desktop Sidebar */}
       <aside className={styles.sidebar}>
         <div className={styles.sidebarHeader}>
