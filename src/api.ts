@@ -1,3 +1,5 @@
+import type { CookState } from './lib/cookRank';
+
 const BASE = '/api';
 
 // 올리기 중계(Cloudflare 터널): 서버 init이 relay를 주면 중계 주소에 '한국 밖에서 올리는 중인지'를 묻고, 맞을 때만 조각을 그쪽으로 보낸다.
@@ -1465,6 +1467,15 @@ export const api = {
   // v = 자료의 updatedAt. 사진을 갈아 끼우면 주소가 바뀌어 1년 캐시를 새로 받는다.
   housingPhotoUrl: (file: string, v: string | null) =>
     `${BASE}/housing/photos/${encodeURIComponent(file)}${v ? `?v=${encodeURIComponent(v)}` : ''}`,
+  // 집밥 월드컵 (승하·하람 전용)
+  getCooking: () => request<CookingData>('/cooking'),
+  saveCookingState: (rev: number, state: CookState | null) =>
+    request<{ rev: number }>('/cooking/state', { method: 'PUT', body: JSON.stringify({ rev, state }) }),
+  addCookingItems: (mediaIds: number[]) =>
+    request<{ added: number; skipped: { id: number; reason: 'not_found' | 'not_image' | 'already' }[] }>('/cooking/items', { method: 'POST', body: JSON.stringify({ mediaIds }) }),
+  removeCookingItem: (id: number) => request<{ ok: true }>(`/cooking/items/${id}`, { method: 'DELETE' }),
+  /** 후보 사진 — 상대의 개인공간 사진도 후보면 보인다. w가 없으면 300px. */
+  cookingPhotoUrl: (id: number, w?: 640 | 1280) => `${BASE}/cooking/photo/${id}?cv=${MEDIA_CV}${w ? `&w=${w}` : ''}`,
 
   // 파일(옛 문서) (승하·하람 전용 — 다른 계정은 404). space를 빼고 q를 주면 두 공간을 함께 찾는다.
   // folder를 주면 정확히 그 폴더('' = 맨 위)만 이름순, 안 주면 날짜순.
@@ -1725,6 +1736,20 @@ export interface LedgerEntryInput {
   original?: string | null;
   memo?: string;
   country?: string;
+}
+
+// ============================================================
+// 집밥 월드컵 (승하·하람 전용)
+// ============================================================
+
+export interface CookingItem { id: number; /** 찍은 날 YYYY-MM-DD */ date: string; addedBy: number }
+
+export interface CookingData {
+  items: CookingItem[];
+  me: { state: CookState | null; rev: number };
+  other: { name: string; order: number[] } | null;
+  /** 두 사람 순위의 평균 순 */
+  combined: number[];
 }
 
 // ============================================================

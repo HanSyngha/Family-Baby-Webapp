@@ -140,6 +140,11 @@
   color: #5C408C;
 }
 
+.toneCooking {
+  background: rgba(194, 101, 58, 0.13);
+  color: var(--color-primary-soft);
+}
+
 .toneOutings {
   background: rgba(62, 142, 90, 0.12);
   color: #2E7A48;

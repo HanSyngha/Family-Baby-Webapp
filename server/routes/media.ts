@@ -1,5 +1,5 @@
 import { getTravelLog, travelItemsWhere } from '../travel-logs.js';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { authenticate } from '../auth.js';
 import { enqueue, getQueueStatus } from '../upload-queue.js';
 import db, { peanutDb } from '../db.js';
@@ -134,6 +134,44 @@ function shareExisting(hash: string, userId: number, albumId: number | null, ver
 
 // 사진·영상 파일은 파일명이 UUID라 내용이 바뀌지 않는다 → 브라우저에 1년 캐시(private: 본인 기기에만).
 const MEDIA_CACHE = 'private, max-age=31536000, immutable';
+
+/** 썸네일(300px) 또는 ?w= 파생본을 내려준다. 볼 수 있는 사람인지는 부르는 라우트가 먼저 확인한다(갤러리·집밥 월드컵). */
+export async function sendThumb(reply: FastifyReply, media: { filename: string; type: 'image' | 'video'; source: string | null }, rawWidth: unknown) {
+  // ?w=640|1280 → 고해상도 파생본. 없으면 원본에서 만들어 캐시한다.
+  // (실패하면 아래 300px 썸네일로 조용히 폴백)
+  const width = parseDerivativeWidth(rawWidth);
+  if (width) {
+    const deriv = await ensureDerivative(resolveDataDir(media.source), media.filename, media.type, width);
+    if (deriv) {
+      reply.headers({
+        'Content-Type': 'image/webp',
+        'Cache-Control': MEDIA_CACHE,
+      });
+      return reply.send(fs.createReadStream(deriv));
+    }
+  }
+
+  // 파생본(?w=)을 못 만들어 300px로 대신 줄 때는 그 주소에 오래 남지 않게 한다(다음에 다시 시도).
+  const thumbCache = width ? 'private, no-cache' : MEDIA_CACHE;
+  const thumbPath = path.join(resolveDataDir(media.source), 'thumbnails', media.filename + '.webp');
+  if (!fs.existsSync(thumbPath)) {
+    // 썸네일이 애초에 안 만들어진 항목(전체의 0.02% 수준)은 갤러리에 빈 칸으로 남는다.
+    // 원본에서 한 번 만들어 캐시하고 그걸 내려준다.
+    const rescued = await ensureDerivative(resolveDataDir(media.source), media.filename, media.type, 640);
+    if (!rescued) return reply.code(404).send({ error: 'Thumbnail not found' });
+    reply.headers({
+      'Content-Type': 'image/webp',
+      'Cache-Control': thumbCache,
+    });
+    return reply.send(fs.createReadStream(rescued));
+  }
+
+  reply.headers({
+    'Content-Type': 'image/webp',
+    'Cache-Control': thumbCache,
+  });
+  return reply.send(fs.createReadStream(thumbPath));
+}
 
 // 앞부분을 잘게 나눈 재생목록(playlist.fast.m3u8)이 있으면 그것을 준다 — 첫 장면이 빨리 뜬다.
 // data/hls-fast-off 파일을 만들면 재시작 없이 원래 재생목록으로 돌아간다.
@@ -890,40 +928,7 @@ export function registerMediaRoutes(app: FastifyInstance) {
     if (!media) return reply.code(404).send({ error: 'Not found' });
     if (!assertMediaAccess(media, { userId, role }, reply)) return;
 
-    // ?w=640|1280 → 고해상도 파생본. 없으면 원본에서 만들어 캐시한다.
-    // (실패하면 아래 300px 썸네일로 조용히 폴백)
-    const width = parseDerivativeWidth((request.query as any)?.w);
-    if (width) {
-      const deriv = await ensureDerivative(resolveDataDir(media.source), media.filename, media.type, width);
-      if (deriv) {
-        reply.headers({
-          'Content-Type': 'image/webp',
-          'Cache-Control': MEDIA_CACHE,
-        });
-        return reply.send(fs.createReadStream(deriv));
-      }
-    }
-
-    // 파생본(?w=)을 못 만들어 300px로 대신 줄 때는 그 주소에 오래 남지 않게 한다(다음에 다시 시도).
-    const thumbCache = width ? 'private, no-cache' : MEDIA_CACHE;
-    const thumbPath = path.join(resolveDataDir(media.source), 'thumbnails', media.filename + '.webp');
-    if (!fs.existsSync(thumbPath)) {
-      // 썸네일이 애초에 안 만들어진 항목(전체의 0.02% 수준)은 갤러리에 빈 칸으로 남는다.
-      // 원본에서 한 번 만들어 캐시하고 그걸 내려준다.
-      const rescued = await ensureDerivative(resolveDataDir(media.source), media.filename, media.type, 640);
-      if (!rescued) return reply.code(404).send({ error: 'Thumbnail not found' });
-      reply.headers({
-        'Content-Type': 'image/webp',
-        'Cache-Control': thumbCache,
-      });
-      return reply.send(fs.createReadStream(rescued));
-    }
-
-    reply.headers({
-      'Content-Type': 'image/webp',
-      'Cache-Control': thumbCache,
-    });
-    return reply.send(fs.createReadStream(thumbPath));
+    return sendThumb(reply, media, (request.query as any)?.w);
   });
 
   // HLS playlist 서빙

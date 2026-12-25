@@ -4,6 +4,7 @@ import { Routes, Route, NavLink, Navigate, useLocation, useNavigate } from 'reac
 import { api, ApiError, type User, type ImmSummary } from '../../api';
 import { useInstallPrompt } from '../../hooks/useInstallPrompt';
 import { isNativeApp } from '../../lib/backup';
+import { wantsCookCup } from '../../lib/cookAutoOpen';
 import { attachFcmNavigator, initNativeFcm, refreshNativeFcmStatus } from '../../lib/fcm';
 import styles from './AppShell.module.css';
 import Gallery from '../../pages/Gallery';
@@ -24,6 +25,10 @@ const Housing = lazy(() => import('../../pages/Housing'));
 const Docs = lazy(() => import('../../pages/Docs'));
 // 나들이 이용권 지도(가든스 바이 더 베이·만다이) — 별도 청크.
 const Outings = lazy(() => import('../../pages/Outings'));
+// 집밥 월드컵은 승하·하람만 쓰므로 별도 청크. 자동으로 뜨는 창은 아직 1등을 안 정한 동안에만 받는다.
+const Cooking = lazy(() => import('../../pages/Cooking'));
+// 청크를 못 받아도 앱은 그대로 떠야 하므로 실패하면 조용히 넘어간다.
+const CookCupAutoOpen = lazy(() => import('../cooking/CookCupAutoOpen').catch(() => ({ default: () => null })));
 
 interface Props {
   user: User;
@@ -45,6 +50,7 @@ export interface NavItem {
   ledgerOnly?: boolean;
   housingOnly?: boolean;
   docsOnly?: boolean;
+  cookingOnly?: boolean;
   archived?: boolean;
 }
 
@@ -53,6 +59,7 @@ export interface NavItem {
 // ledgerOnly: 승하(id=1)만 (클라 user.id === 1일 때만 /api/ledger/summary를 불러 200이면 보인다).
 // housingOnly: 승하·하람만 (HOUSING_USER_IDS). 진짜 게이트는 서버(/api/housing/* 404).
 // docsOnly: 승하·하람만 (DOCS_USER_IDS). 진짜 게이트는 서버(/api/docs/* 404).
+// cookingOnly: 승하·하람만 (COOKING_USER_IDS). 진짜 게이트는 서버(/api/cooking/* 404).
 // archived: true로 두면 하단 탭·사이드바 대신 '전체' 화면(/all) 안에 보관된다.
 //           하단 탭·사이드바로 되돌리려면 해당 항목의 archived: true 를 지우거나 false로 바꾸면
 //           아래에 적힌 원래 자리로 그대로 돌아온다. 보관 항목이 하나도 없으면 '전체' 탭도 스스로 숨는다.
@@ -64,6 +71,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/ledger', label: '가계부', description: '싱가포르 생활비 지출 (SGD)', icon: LedgerIcon, ledgerOnly: true, archived: true },
   { path: '/housing', label: '집 구하기', description: '싱가포르 월세집 후보', icon: HousingIcon, housingOnly: true, archived: true },
   { path: '/docs', label: '파일', description: '문서·백업 파일 보관함', icon: DocsIcon, docsOnly: true, archived: true },
+  { path: '/cooking', label: '집밥 월드컵', description: '집에서 해 먹은 요리 순위', icon: CookingIcon, cookingOnly: true, archived: true },
   { path: '/outings', label: '싱가폴 지도', description: '관광지마다 이용권별로 갈 수 있는 곳', icon: OutingsIcon, archived: true },
   { path: '/trip', label: '여행', icon: TripIcon, hidden: !SHOW_TRIP_TAB },
   { path: '/parenting', label: '육아', description: '수유·수면·기저귀·성장 기록', icon: ParentingIcon, archived: true },
@@ -78,6 +86,8 @@ const EXTERNAL_URL = 'https://syngha.synology.me:2280?from=family';
 const HOUSING_USER_IDS: readonly number[] = [1, 3];
 // 문서를 쓰는 두 사람 — 위와 같다.
 const DOCS_USER_IDS: readonly number[] = [1, 3];
+// 집밥 월드컵을 하는 두 사람 — 위와 같다.
+const COOKING_USER_IDS: readonly number[] = [1, 3];
 
 export default function AppShell({ user, onLogout }: Props) {
   const location = useLocation();
@@ -176,12 +186,16 @@ export default function AppShell({ user, onLogout }: Props) {
   }, [user]);
   const canHousing = HOUSING_USER_IDS.includes(user.id);
   const canDocs = DOCS_USER_IDS.includes(user.id);
+  const canCooking = COOKING_USER_IDS.includes(user.id);
+  // 주소에 ?가 있으면 알림을 눌러 특정 화면을 보러 온 것이다(그 화면이 곧 ?를 지우므로 켤 때 본다)
+  const [cookCupWanted] = useState(() => canCooking && !window.location.search && wantsCookCup(user.id));
   const accessibleItems = NAV_ITEMS.filter(
     item => !item.hidden
       && (!item.immigrationOnly || immAccess)
       && (!item.ledgerOnly || (user.id === 1 && ledgerAccess === 'granted'))
       && (!item.housingOnly || canHousing)
-      && (!item.docsOnly || canDocs),
+      && (!item.docsOnly || canDocs)
+      && (!item.cookingOnly || canCooking),
   );
   const archivedItems = accessibleItems.filter(item => item.archived);
   const hasArchived = archivedItems.length > 0;
@@ -585,6 +599,10 @@ export default function AppShell({ user, onLogout }: Props) {
               path="docs/*"
               element={canDocs ? <Suspense fallback={null}><Docs user={user} /></Suspense> : <Navigate to="/all" replace />}
             />
+            <Route
+              path="cooking/*"
+              element={canCooking ? <Suspense fallback={null}><Cooking user={user} /></Suspense> : <Navigate to="/all" replace />}
+            />
             <Route path="outings/*" element={<Suspense fallback={null}><Outings /></Suspense>} />
             <Route path="parenting/*" element={<Parenting user={user} />} />
             <Route path="life/*" element={<Life user={user} />} />
@@ -636,6 +654,8 @@ export default function AppShell({ user, onLogout }: Props) {
           <span>콩땅</span>
         </a>
       </nav>
+
+      {cookCupWanted && <Suspense fallback={null}><CookCupAutoOpen userId={user.id} /></Suspense>}
     </div>
   );
 }
@@ -716,6 +736,15 @@ function OutingsIcon({ active }: IconProps) {
       <path d="M3.5 8.5V6.5a1.5 1.5 0 0 1 1.5-1.5h14a1.5 1.5 0 0 1 1.5 1.5v2a2.5 2.5 0 0 0 0 5v2a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5v-2a2.5 2.5 0 0 0 0-5z" {...fillIf(active)} />
       <path d="M14.5 5v3M14.5 11v2M14.5 16v3" />
       <path d="M7.5 9.5c1.6 0 2.5 1 2.5 2.2 0 1.6-2.5 3.3-2.5 3.3S5 13.3 5 11.7c0-1.2.9-2.2 2.5-2.2z" />
+    </svg>
+  );
+}
+
+function CookingIcon({ active }: IconProps) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 12h18a9 9 0 0 1-5.2 8.2V21H8.2v-.8A9 9 0 0 1 3 12z" {...fillIf(active)} />
+      <path d="M8.5 8.5c-1.2-1.6 1.2-2.6 0-4.5M12.5 8.5c-1.2-1.6 1.2-2.6 0-4.5M16.5 8.5c-1.2-1.6 1.2-2.6 0-4.5" />
     </svg>
   );
 }

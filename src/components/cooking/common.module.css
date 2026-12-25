@@ -1,0 +1,16 @@
+.photo { position: absolute; inset: 0; overflow: hidden; background: #1a0f08; }
+.photo img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.back { object-fit: cover; filter: blur(22px) brightness(0.5); transform: scale(1.15); }
+.fit { object-fit: contain; transition: opacity var(--dur-fast) var(--ease-out); }
+.fit[data-loading] { opacity: 0; }
+
+.viewer { position: fixed; inset: 0; z-index: 1400; display: flex; flex-direction: column; background: #120a05; color: #fff; animation: appear var(--dur-fast) var(--ease-out); }
+.viewerPhoto { position: relative; flex: 1; min-height: 0; width: 100%; cursor: zoom-out; }
+.viewerClose { position: absolute; top: max(12px, env(safe-area-inset-top)); right: 12px; width: 48px; height: 48px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.35); background: rgba(0, 0, 0, 0.45); color: #fff; display: flex; align-items: center; justify-content: center; }
+.viewerInfo { flex-shrink: 0; width: 100%; max-width: 720px; margin: 0 auto; padding: 14px 16px max(16px, env(safe-area-inset-bottom)); }
+
+@keyframes appear { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .fit { transition: none; }
+  .viewer { animation: none; }
+}
