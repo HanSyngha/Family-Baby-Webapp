@@ -53,7 +53,12 @@ export function getTravelLog(id: number, userId: number): TravelLog | null {
   return row && (row.scope === 'shared' || row.ownerId === userId) ? row : null;
 }
 
-/** 이 여행에서 볼 수 있는 사진 조건. 공유 여행은 공유된 사진만(공유를 내리면 여행에서도 빠진다), 개인 여행은 내 것만. */
+/**
+ * 이 여행에서 볼 수 있는 사진 조건. 공유 여행은 공유된 사진만(공유를 내리면 여행에서도 빠진다), 개인 여행은 내 것만.
+ * 뒤쪽 항의 단항 +는 그 항으로 색인을 고르지 못하게만 한다(결과는 같다) — 없으면 SQLite가 여행 사진을 id로 찾지 않고
+ * 공유 사진 전체(개인 여행은 그 사람이 올린 전부)를 훑는다. +가 붙으면 열의 형 맞춤(affinity)이 빠지므로
+ * uploaderId에는 지금처럼 숫자 리터럴을 넣어야 한다('3' 같은 글자 리터럴이면 0행).
+ */
 export function travelItemsWhere(log: TravelLog): string {
-  return `m.id IN (SELECT mediaId FROM travel_log_items WHERE logId = ${log.id}) AND ${log.scope === 'shared' ? "m.visibility = 'shared'" : `m.uploaderId = ${Number(log.ownerId)}`}`;
+  return `m.id IN (SELECT mediaId FROM travel_log_items WHERE logId = ${log.id}) AND ${log.scope === 'shared' ? "+m.visibility = 'shared'" : `+m.uploaderId = ${Number(log.ownerId)}`}`;
 }
