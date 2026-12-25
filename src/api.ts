@@ -303,8 +303,8 @@ export interface MediaPlacePresent {
 
 export interface MediaPlaceNone {
   none: true;
-  suggestions: PlaceSuggestions;
-  sameDayWithoutPlaceCount: number;
+  suggestions?: PlaceSuggestions;
+  sameDayWithoutPlaceCount?: number;
 }
 
 export type MediaPlaceInfo = MediaPlacePresent | MediaPlaceNone;
@@ -1578,7 +1578,8 @@ export const api = {
     request<{ items: DayNotePhoto[] }>(`/notes/day/${encodeURIComponent(date)}/photos`),
 
   // 사진·영상 위치(장소) — 가족앱 전용
-  getMediaPlace: (mediaId: number) => request<MediaPlaceInfo>(`/media/${mediaId}/place`),
+  // lite: 위치만 받는다(추천·같은 날 개수 없음). 뷰어가 사진을 넘길 때마다 부르는 쪽은 lite로 — 서버가 넓게 훑는 조회 3개를 건너뛴다.
+  getMediaPlace: (mediaId: number, lite = false) => request<MediaPlaceInfo>(`/media/${mediaId}/place${lite ? '?lite=1' : ''}`),
   saveMediaPlace: (
     mediaId: number,
     data: { lat?: number | null; lng?: number | null; label?: string | null; applyToSameDay?: boolean },

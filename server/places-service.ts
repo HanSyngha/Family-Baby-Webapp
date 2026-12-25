@@ -391,12 +391,29 @@ export function countSameDayUnplacedForUser(
   return row?.cnt ?? 0;
 }
 
+// 위치만(추천·같은 날 개수 없이). 뷰어가 사진을 넘길 때마다 부르는 조회는 이것만 쓴다 —
+// 추천(근처·최근 장소)과 같은 날 개수는 media·media_places를 넓게 훑는 조회 3개라, 장소 시트를 열 때만 계산한다.
+export type MediaPlaceLiteResponse =
+  | Omit<MediaPlacePresentResponse, 'suggestions' | 'sameDayWithoutPlaceCount'>
+  | { none: true };
+
 export async function getOrResolveMediaPlace(
   db: InstanceType<typeof Database>,
   media: MediaRowForPlace,
   userId: number,
   deps: PlaceServiceDeps,
 ): Promise<MediaPlaceResponse> {
+  const place = await getOrResolveMediaPlaceLite(db, media, deps);
+  const suggestions = getPlaceSuggestions(db, media, userId, deps.resolveAutoName ?? resolveAutoName);
+  const sameDayWithoutPlaceCount = countSameDayUnplacedForUser(db, media, userId);
+  return { ...place, suggestions, sameDayWithoutPlaceCount };
+}
+
+export async function getOrResolveMediaPlaceLite(
+  db: InstanceType<typeof Database>,
+  media: MediaRowForPlace,
+  deps: PlaceServiceDeps,
+): Promise<MediaPlaceLiteResponse> {
   const autoNameFn = deps.resolveAutoName ?? resolveAutoName;
 
   let row = db
@@ -416,15 +433,8 @@ export async function getOrResolveMediaPlace(
     row = (await tryBorrowFromSibling(db, media, deps)) ?? undefined;
   }
 
-  const suggestions = getPlaceSuggestions(db, media, userId, autoNameFn);
-  const sameDayWithoutPlaceCount = countSameDayUnplacedForUser(db, media, userId);
-
   if (!row) {
-    return {
-      none: true,
-      suggestions,
-      sameDayWithoutPlaceCount,
-    };
+    return { none: true };
   }
 
   const autoName = row.lat != null && row.lng != null ? autoNameFn(row.lat, row.lng) : null;
@@ -434,8 +444,6 @@ export async function getOrResolveMediaPlace(
     label: row.label,
     autoName,
     source: row.source,
-    suggestions,
-    sameDayWithoutPlaceCount,
   };
 }
 
