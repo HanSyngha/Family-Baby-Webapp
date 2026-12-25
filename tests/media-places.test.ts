@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
 import sharp from 'sharp';
@@ -329,11 +329,11 @@ test('PUT supports label-only, EXIF label overlay, applyToSameDay without overwr
   assert.equal(db.prepare('SELECT * FROM media_places WHERE mediaId = 30').get(), undefined);
 });
 
-test('extractImageGps reads real EXIF GPS via exifr and extractVideoGps reads real MP4 location tag via ffprobe', async t => {
+test('extractImageGps reads real EXIF GPS via exifr', async t => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-places-extract-'));
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
 
-  // 1) EXIF GPS 태그가 들어있는 JPEG 생성 (Seongnam 공개 좌표 37°26'18.96"N, 127°8'16.08"E)
+  // EXIF GPS 태그가 들어있는 JPEG 생성 (Seongnam 공개 좌표 37°26'18.96"N, 127°8'16.08"E)
   const jpgPath = path.join(tmpDir, 'gps-sample.jpg');
   await sharp({
     create: { width: 16, height: 16, channels: 3, background: { r: 200, g: 180, b: 150 } },
@@ -363,8 +363,18 @@ test('extractImageGps reads real EXIF GPS via exifr and extractVideoGps reads re
     .jpeg()
     .toFile(plainJpg);
   assert.equal(await extractImageGps(plainJpg), null);
+});
 
-  // 2) ISO 6709 location 태그가 들어있는 MP4 생성 (Holland Village 공개 좌표)
+// 영상 쪽은 ffmpeg(시험 영상 만들기)·ffprobe(읽기)가 있어야 한다. 없는 PC(윈도우 등)에서는 실패 대신 건너뜀으로 보인다.
+const ffmpegMissing = ['ffmpeg', 'ffprobe'].some(bin => spawnSync(bin, ['-version']).error)
+  ? 'ffmpeg·ffprobe가 PATH에 없음'
+  : false;
+
+test('extractVideoGps reads real MP4 location tag via ffprobe', { skip: ffmpegMissing }, async t => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-places-extract-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  // ISO 6709 location 태그가 들어있는 MP4 생성 (Holland Village 공개 좌표)
   const mp4Path = path.join(tmpDir, 'gps-sample.mp4');
   await execFileAsync('ffmpeg', [
     '-loglevel', 'error',
