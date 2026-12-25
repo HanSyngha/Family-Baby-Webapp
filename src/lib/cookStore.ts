@@ -137,6 +137,7 @@ export async function removeCookingPhoto(id: number) {
   emit({
     ...snap,
     data: {
+      ...data,
       items,
       me: { ...data.me, state: reconcile(data.me.state, items.map(i => i.id)) },
       other: data.other && { ...data.other, order: data.other.order.filter(x => x !== id) },

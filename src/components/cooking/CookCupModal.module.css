@@ -14,7 +14,7 @@
 .primary:active, .secondary:active:not(:disabled) { transform: scale(0.98); }
 
 .center { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 14px; text-align: center; }
-.center h3 { font-size: clamp(21px, 6vw, 30px); font-weight: 800; letter-spacing: -0.03em; word-break: keep-all; }
+.center h3 { font-size: clamp(21px, 6vw, 30px); font-weight: 800; letter-spacing: -0.03em; word-break: keep-all; text-wrap: balance; }
 .center p, .note { text-wrap: balance; font-size: 16.5px; line-height: 1.6; color: #F0E0CF; word-break: keep-all; }
 .overlay b { color: #F3C26B; }
 .art { width: 104px; height: 104px; flex-shrink: 0; }

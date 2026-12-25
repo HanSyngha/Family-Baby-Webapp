@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../../api';
-import { markCookCupDone } from '../../lib/cookAutoOpen';
-import { canUndo, confirmWinner, pick, picksLeft, question, startCup, undo } from '../../lib/cookRank';
+import { canUndo, confirmWinner, onlyNewLeft, pick, picksLeft, question, startCup, undo } from '../../lib/cookRank';
 import { cookState, updateCookState, useCookSnapshot } from '../../lib/cookStore';
+import { withSubject } from '../../lib/josa';
 import { BowlArt, CloseIcon, CookPhoto, CookViewer, dateLabel, useOverlay } from './common';
 import styles from './CookCupModal.module.css';
 
 interface Props {
-  userId: number;
-  /** 시작 안내부터 보일지. 이미 하던 것을 '이어서 하기'로 열면 바로 대결로 간다 */
+  /** 안내부터 보일지(처음이면 시작, 하던 중이면 남은 것). '이어서 하기'로 열면 바로 대결로 간다 */
   intro: boolean;
   onClose: () => void;
   onShowRanking: () => void;
@@ -22,11 +21,14 @@ const CHOSEN_MS = 420;
 /** 한 번 고르는 데 걸리는 시간 어림(안내 문구용) */
 const SEC_PER_PICK = 5;
 
-export default function CookCupModal({ userId, intro, onClose, onShowRanking }: Props) {
+export default function CookCupModal({ intro, onClose, onShowRanking }: Props) {
   const { data } = useCookSnapshot();
   const items = data?.items ?? [];
   const state = data?.me.state ?? null;
+  /** 매길 사람에게는 누구 요리인지 드러낸다 */
+  const cook = data?.judge ? data.cook : '';
   const [playing, setPlaying] = useState(!intro);
+  const [justWon, setJustWon] = useState(false);
   const [chosen, setChosen] = useState<0 | 1 | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -62,7 +64,7 @@ export default function CookCupModal({ userId, intro, onClose, onShowRanking }: 
   const confirm = () => {
     if (!state) return;
     updateCookState(confirmWinner(state, items.map(i => i.id)));
-    markCookCupDone(userId);
+    setJustWon(true);
     setPlaying(false);
   };
 
@@ -90,8 +92,10 @@ export default function CookCupModal({ userId, intro, onClose, onShowRanking }: 
       <>
         <div className={styles.center}>
           <BowlArt className={styles.art} />
-          <h3>우리 집 최고의 집밥은?</h3>
-          <p>사진 두 장 중 더 맛있었던 쪽을 눌러 주세요.<br />집에서 해 먹은 요리 <b>{items.length}장</b> 중에서 1등을 뽑아요.</p>
+          <h3>{cook ? `${cook}표 집밥, 최고는?` : '우리 집 최고의 집밥은?'}</h3>
+          {cook
+            ? <p>{withSubject(cook)} 해 준 요리 <b>{items.length}장</b> 중에서 1등을 뽑아요.<br />사진 두 장 중 더 맛있었던 쪽을 눌러 주세요.</p>
+            : <p>사진 두 장 중 더 맛있었던 쪽을 눌러 주세요.<br />집에서 해 먹은 요리 <b>{items.length}장</b> 중에서 1등을 뽑아요.</p>}
           <ul className={styles.guide}>
             <li>{fresh ? <>모두 <b>{left}번</b> 골라요. {Math.ceil((left * SEC_PER_PICK) / 60)}분쯤 걸려요.</> : <>이제 <b>{left}번</b>만 더 고르면 돼요.</>}</li>
             <li>중간에 닫아도 <b>이어서</b> 할 수 있어요.</li>
@@ -118,17 +122,25 @@ export default function CookCupModal({ userId, intro, onClose, onShowRanking }: 
       </>
     );
   } else if (screen === 'ask' && state) {
+    const n = state.queue.length;
     const left = picksLeft(state);
+    const about = <>약 <b>{left}번</b>이에요. {Math.ceil((left * SEC_PER_PICK) / 60)}분쯤 걸려요.</>;
+    const isNew = !justWon && onlyNewLeft(state);
     body = (
       <>
         <div className={styles.center}>
           <BowlArt className={styles.art} />
-          <h3>나머지 순위도 정할까요?</h3>
-          <p>남은 <b>{state.queue.length}장</b>이 몇 등인지 하나씩 자리를 찾아요.<br />약 <b>{left}번</b>이에요. {Math.ceil((left * SEC_PER_PICK) / 60)}분쯤 걸려요.</p>
+          {justWon ? (
+            <><h3>나머지 순위도 정할까요?</h3><p>남은 <b>{n}장</b>이 몇 등인지 하나씩 자리를 찾아요.<br />{about}</p></>
+          ) : isNew ? (
+            <><h3>새 요리 {n}장이 들어왔어요</h3><p>정해 둔 순위에서 몇 등인지 골라 주세요.<br />{about}</p></>
+          ) : (
+            <><h3>아직 순위를 못 정한 요리가 {n}장 있어요</h3><p>하나씩 자리를 찾아요.<br />{about}</p></>
+          )}
           <ul className={styles.guide}><li>하다가 닫아도 정한 데까지 남고, <b>이어서</b> 할 수 있어요.</li></ul>
         </div>
-        <button type="button" className={styles.primary} onClick={settled(() => setPlaying(true))}>이어서 정하기</button>
-        <button type="button" className={styles.secondary} onClick={onClose}>나중에</button>
+        <button type="button" className={styles.primary} onClick={settled(() => setPlaying(true))}>{isNew ? '순위 정하기' : '이어서 정하기'}</button>
+        <button type="button" className={styles.secondary} onClick={onClose}>{justWon ? '나중에' : '나중에 할게요'}</button>
       </>
     );
   } else if (screen === 'done') {

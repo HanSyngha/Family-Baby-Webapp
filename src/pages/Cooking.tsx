@@ -1,23 +1,27 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { api, type CookingItem, type User } from '../api';
+import { api, type CookingData, type CookingItem, type User } from '../api';
 import CookAddSheet from '../components/cooking/CookAddSheet';
 import CookCupModal from '../components/cooking/CookCupModal';
 import { BowlArt, CookViewer, dateLabel } from '../components/cooking/common';
 import { showToast } from '../components/ui/Toast';
-import { combineOrders, picksLeft, question, type CookState } from '../lib/cookRank';
+import { COOK_AUTO_MIN } from '../lib/cookAutoOpen';
+import { combineOrders, onlyNewLeft, picksLeft, question, type CookState } from '../lib/cookRank';
 import { loadCooking, removeCookingPhoto, useCooking } from '../lib/cookStore';
+import { withSubject } from '../lib/josa';
 import styles from './Cooking.module.css';
 
 type Tab = 'me' | 'other' | 'both';
 
-/** 지금 할 일: 제목·설명과 큰 버튼 문구(없으면 버튼 없음) */
-function nextStep(count: number, state: CookState | null): { title: string; desc: string; button: string | null } {
+interface Step { title: string; desc: string; button: string | null }
+
+/** 지금 할 일: 제목·설명과 큰 버튼 문구(없으면 버튼 없음). cook = 매길 사람에게 드러낼 요리한 사람 이름 */
+function nextStep(count: number, state: CookState | null, cook: string): Step {
   const q = state && question(state);
   if (!state || !q || (q.kind === 'cup' && q.done === 0)) {
     return count < 2
       ? { title: '한 장만 더 있으면 시작할 수 있어요', desc: '요리 사진이 두 장부터 월드컵을 할 수 있어요.', button: null }
-      : { title: `집밥 ${count}장 중 최고는?`, desc: `둘씩 보고 더 맛있었던 쪽을 골라요. ${count - 1}번이면 1등이 나와요.`, button: '월드컵 시작하기' };
+      : { title: `${cook ? `${cook}표 ` : ''}집밥 ${count}장 중 최고는?`, desc: `둘씩 보고 더 맛있었던 쪽을 골라요. ${count - 1}번이면 1등이 나와요.`, button: '월드컵 시작하기' };
   }
   if (q.kind === 'cup') {
     return {
@@ -29,14 +33,33 @@ function nextStep(count: number, state: CookState | null): { title: string; desc
   if (q.kind === 'done') return { title: '순위를 모두 정했어요', desc: '새 요리 사진을 넣으면 그 사진 자리만 찾아 끼워요.', button: null };
   const n = state.queue.length;
   const about = `약 ${picksLeft(state)}번`;
-  return state.queue.every(id => !state.slots.includes(id))
+  return onlyNewLeft(state)
     ? { title: `새 요리가 ${n}장 있어요`, desc: `${about}만 고르면 순위에 끼워 넣어요.`, button: `새 요리 ${n}장 순위 정하기` }
     : { title: '1등은 정했어요', desc: '나머지는 하나씩 자리를 찾아요. 하다가 멈춰도 돼요.', button: `남은 순위 정하기 (${n}장, ${about})` };
 }
 
+/** 요리한 사람에게는 상대가 어디까지 정했는지가 먼저다. 버튼은 자기 순위를 매기는 것. */
+function cookStep(count: number, other: CookingData['other'], name: string, mine: Step, myStarted: boolean): Step {
+  const button = mine.button && (myStarted ? '내 순위 이어서 정하기' : '내 순위도 정하기');
+  const who = withSubject(name);
+  if (!other?.started) {
+    return {
+      title: `${name} 순위를 기다리고 있어요`,
+      desc: `${count < COOK_AUTO_MIN ? `요리 사진이 ${COOK_AUTO_MIN}장 모이면 ` : ''}${who} 앱에 들어올 때 월드컵이 떠요.`,
+      button,
+    };
+  }
+  const n = other.order.length;
+  if (n === 0) return { title: `${who} 1등을 뽑고 있어요`, desc: `요리 ${count}장으로 월드컵을 하는 중이에요.`, button };
+  if (n < count) return { title: `${who} 순위를 정하고 있어요`, desc: `${count}장 중 ${n}장까지 정했어요.`, button };
+  return { title: `${who} 순위를 모두 정했어요`, desc: '새 요리 사진을 넣으면 그 사진 자리만 찾아 끼워요.', button };
+}
+
 export default function Cooking({ user }: { user: User }) {
   const { status, data } = useCooking(user.id);
-  const [tab, setTab] = useState<Tab>('me');
+  const [picked, setTab] = useState<Tab | null>(null);
+  // 요리한 사람은 상대가 매긴 순위를 보러 온다
+  const tab = picked ?? (data?.judge === false ? 'other' : 'me');
   const [cup, setCup] = useState(false);
   const [adding, setAdding] = useState(false);
   const [viewing, setViewing] = useState<number | null>(null);
@@ -53,8 +76,9 @@ export default function Cooking({ user }: { user: User }) {
   const byId = useMemo(() => new Map(items.map(i => [i.id, i])), [items]);
   const ranked = order.map(id => byId.get(id)).filter((i): i is CookingItem => !!i);
   const rest = items.filter(i => !order.includes(i.id));
-  const step = nextStep(items.length, data?.me.state ?? null);
   const started = !!data?.me.state && (data.me.state.phase === 'rank' || data.me.state.results.length > 0);
+  const mineStep = nextStep(items.length, data?.me.state ?? null, data?.judge ? data.cook : '');
+  const step = data?.judge === false ? cookStep(items.length, data.other, otherName, mineStep, started) : mineStep;
 
   const tile = (item: CookingItem, rank: number | null) => {
     const top = rank !== null && rank <= 3;
@@ -129,10 +153,10 @@ export default function Cooking({ user }: { user: User }) {
         )}
         {ranked.length === 0 && (
           <p className={styles.none}>
-            {tab === 'other' ? `${otherName}님은 아직 안 했어요` : tab === 'both' ? '아직 정한 순위가 없어요' : '월드컵에서 1등을 뽑으면 여기에 순위가 생겨요'}
+            {tab === 'other' ? (data.other?.started ? '아직 1등을 뽑는 중이에요' : '아직 순위를 정하지 않았어요') : tab === 'both' ? '아직 정한 순위가 없어요' : '월드컵에서 1등을 뽑으면 여기에 순위가 생겨요'}
           </p>
         )}
-        {rest.length > 0 && tab !== 'other' && (
+        {rest.length > 0 && (
           <section className={styles.rest}>
             <h3>순위 미정 {rest.length}장</h3>
             <div className={styles.grid}>{rest.map(item => tile(item, null))}</div>
@@ -174,7 +198,7 @@ export default function Cooking({ user }: { user: User }) {
         </CookViewer>
       )}
       {adding && <CookAddSheet existing={new Set(items.map(i => i.id))} onClose={() => setAdding(false)} />}
-      {cup && <CookCupModal userId={user.id} intro={!started} onClose={() => setCup(false)} onShowRanking={() => { setCup(false); setTab('me'); }} />}
+      {cup && <CookCupModal intro={!started} onClose={() => setCup(false)} onShowRanking={() => { setCup(false); setTab('me'); }} />}
     </div>
   );
 }

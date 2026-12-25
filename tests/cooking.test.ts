@@ -157,9 +157,9 @@ test('두 사람 순위와 합친 순위, 빠진 후보·없어진 사진은 두
   const live = [1, 2, 3, 4, 12];
   await call('PUT', '/api/cooking/state', 1, { rev: 0, state: finished(live) });
   let body = (await call('GET', '/api/cooking', 3)).body;
-  assert.deepEqual(body.other, { name: '길동', order: live });
+  assert.deepEqual(body.other, { name: '길동', order: live, started: true });
   assert.deepEqual(body.combined, live, '한 사람만 정했으면 그 순위');
-  assert.deepEqual((await call('GET', '/api/cooking', 1)).body.other, { name: '영희', order: [] });
+  assert.deepEqual((await call('GET', '/api/cooking', 1)).body.other, { name: '영희', order: [], started: false });
 
   // 3번은 거꾸로 매긴다
   const s3 = finished(live);
@@ -179,6 +179,17 @@ test('두 사람 순위와 합친 순위, 빠진 후보·없어진 사진은 두
   assert.ok(db.prepare('SELECT 1 FROM media WHERE id = 2').get());
   assert.equal((await add(3, 2)).body.added, 1);
   assert.equal((await call('GET', '/api/cooking', 1)).body.items.length, 4);
+});
+
+test('매길 사람은 3번이고, 요리한 사람 이름은 두 사람에게 같다', async t => {
+  const { call, add } = await fixture(t);
+  await add(3, 1, 2, 3, 4);
+  const pickJudge = ({ body }: { body: any }) => [body.judge, body.cook, body.other.name];
+  assert.deepEqual(pickJudge(await call('GET', '/api/cooking', 3)), [true, '길동', '길동']);
+  assert.deepEqual(pickJudge(await call('GET', '/api/cooking', 1)), [false, '길동', '영희']);
+  // 매길 사람이 1등을 뽑는 중이면 순위는 비어 있어도 시작한 것이다
+  await call('PUT', '/api/cooking/state', 3, { rev: 0, state: pick(startCup([1, 2, 3, 4]), 0) });
+  assert.deepEqual((await call('GET', '/api/cooking', 1)).body.other, { name: '영희', order: [], started: true });
 });
 
 test('살아 있는 후보가 아닌 id는 저장할 때 버린다', async t => {

@@ -212,6 +212,11 @@ export function picksLeft(state: CookState): number {
   return Math.round(picks * 1.07);
 }
 
+/** 순위를 못 정한 요리가 모두 월드컵 뒤에 새로 들어온 것인가 */
+export function onlyNewLeft(state: CookState): boolean {
+  return state.queue.length > 0 && state.queue.every(id => !state.slots.includes(id));
+}
+
 /**
  * 지금 후보(liveIds)에 상태를 맞춘다. 빠진 사진은 대진표·순위·대기 목록에서 빼고, 새 사진은 대기 목록 끝에 붙인다.
  * 월드컵 도중에 들어온 새 사진은 1등을 정할 때 대기 목록으로 간다. 아직 하나도 안 골랐으면 null(처음부터 새 대진표).

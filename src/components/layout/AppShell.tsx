@@ -26,7 +26,7 @@ const Housing = lazy(() => import('../../pages/Housing'));
 const Docs = lazy(() => import('../../pages/Docs'));
 // 나들이 이용권 지도(가든스 바이 더 베이·만다이) — 별도 청크.
 const Outings = lazy(() => import('../../pages/Outings'));
-// 집밥 월드컵은 승하·하람만 쓰므로 별도 청크. 자동으로 뜨는 창은 아직 1등을 안 정한 동안에만 받는다.
+// 집밥 월드컵은 승하·하람만 쓰므로 별도 청크. 앱에 들어올 때 뜨는 창은 세션당 한 번만 물어본다.
 const Cooking = lazy(() => import('../../pages/Cooking'));
 // 청크를 못 받아도 앱은 그대로 떠야 하므로 실패하면 조용히 넘어간다.
 const CookCupAutoOpen = lazy(() => import('../cooking/CookCupAutoOpen').catch(() => ({ default: () => null })));

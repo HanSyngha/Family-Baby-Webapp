@@ -30,6 +30,9 @@ export const COOK_SCHEMA = `
   );
 `;
 
+/** 순위를 매길 사람. 요리한 사람은 나머지 관리자다 — 앱에 들어올 때 뜨는 창은 매길 사람에게만 나온다. */
+export const COOK_JUDGE_USER_IDS: readonly number[] = [3];
+
 /** 한 번에 넣을 수 있는 사진 수 */
 const ADD_MAX = 500;
 
@@ -76,16 +79,25 @@ export function createCookStore(db: Db) {
     return { state: reconcile(parseState(JSON.parse(row.json)), live), rev: row.rev };
   }
 
+  function shortName(userId: number): string | null {
+    const row = db.prepare('SELECT name FROM users WHERE id = ?').get(userId) as { name: string } | undefined;
+    return row ? formatShortName(row.name, userId) : null;
+  }
+
   function overview(userId: number) {
     const list = items();
     const live = list.map(i => i.id);
     const me = state(userId, live);
     const otherId = ADMIN_USER_IDS.find(id => id !== userId)!;
-    const otherRow = db.prepare('SELECT name FROM users WHERE id = ?').get(otherId) as { name: string } | undefined;
-    const other = otherRow
-      ? { name: formatShortName(otherRow.name, otherId), order: state(otherId, live).state?.order ?? [] }
-      : null;
-    return { items: list, me, other, combined: combineOrders(me.state?.order ?? [], other?.order ?? []) };
+    const otherName = shortName(otherId);
+    const theirs = state(otherId, live).state;
+    const other = otherName ? { name: otherName, order: theirs?.order ?? [], started: theirs !== null } : null;
+    const cookId = ADMIN_USER_IDS.find(id => !COOK_JUDGE_USER_IDS.includes(id));
+    return {
+      items: list, me, other, combined: combineOrders(me.state?.order ?? [], other?.order ?? []),
+      judge: COOK_JUDGE_USER_IDS.includes(userId),
+      cook: (cookId && shortName(cookId)) || '',
+    };
   }
 
   /** 저장했으면 새 rev, 그사이 다른 기기에서 저장했으면 null. */

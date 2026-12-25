@@ -1747,9 +1747,14 @@ export interface CookingItem { id: number; /** 찍은 날 YYYY-MM-DD */ date: st
 export interface CookingData {
   items: CookingItem[];
   me: { state: CookState | null; rev: number };
-  other: { name: string; order: number[] } | null;
+  /** started: 월드컵을 하는 중이거나 끝냈다(1등을 뽑기 전에는 order가 비어 있다) */
+  other: { name: string; order: number[]; started: boolean } | null;
   /** 두 사람 순위의 평균 순 */
   combined: number[];
+  /** 내가 순위를 매길 사람인가. 아니면 요리한 사람이다 */
+  judge: boolean;
+  /** 요리한 사람 이름 */
+  cook: string;
 }
 
 // ============================================================
