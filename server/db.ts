@@ -5,6 +5,7 @@ import { reconcilePeanutReferences } from './peanut-sync.js';
 import { ADMIN_USER_IDS } from './admins.js';
 import { HOUSING_SCHEMA } from './housing.js';
 import { DOCS_SCHEMA, migrateDocsSchema } from './docs.js';
+import { COOK_SCHEMA } from './cooking.js';
 
 const DATA_DIR = path.resolve('data');
 const DB_PATH = path.join(DATA_DIR, 'peanut-family.db');
@@ -966,6 +967,13 @@ try {
   db.exec(DOCS_SCHEMA);
   migrateDocsSchema(db);
 } catch (e) { console.error('[DB] docs schema error:', e); }
+
+// ============================================================
+// 집밥 월드컵 (관리자 2명 전용) — 요리 사진 후보와 사람별 순위. 사진은 media를 가리키기만 한다.
+// ============================================================
+try {
+  db.exec(COOK_SCHEMA);
+} catch (e) { console.error('[DB] cooking schema error:', e); }
 
 // 기존 파일들의 해시를 채워넣기 (quick hash: head+tail+size)
 import crypto from 'crypto';
