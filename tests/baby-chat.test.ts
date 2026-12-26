@@ -40,7 +40,8 @@ test.after(async () => {
   llm.close();
   db.close();
   process.chdir(repo);
-  fs.rmSync(dir, { recursive: true, force: true });
+  // 윈도우는 열려 있는 DB 파일을 못 지운다(EBUSY). 임시 폴더라 남아도 된다.
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 무시 */ }
 });
 
 function babyWithHistory(count: number): number {

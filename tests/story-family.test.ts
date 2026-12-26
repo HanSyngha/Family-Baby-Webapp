@@ -29,7 +29,8 @@ test.after(async () => {
   await app.close();
   db.close();
   process.chdir(repo);
-  fs.rmSync(dir, { recursive: true, force: true });
+  // 윈도우는 열려 있는 DB 파일을 못 지운다(EBUSY). 임시 폴더라 남아도 된다.
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 무시 */ }
 });
 
 const HOME = [36.0, 128.0], HOSPITAL = [36.03, 128.0], PARK = [36.1, 128.1], CAFE = [36.2, 128.1], OFFICE = [36.5, 128.5];
