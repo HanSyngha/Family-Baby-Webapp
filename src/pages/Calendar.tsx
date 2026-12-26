@@ -756,7 +756,13 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
       };
 
       if (editingEvent) {
-        await api.updateCalendarEvent(editingEvent.id, payload);
+        // 반복 종류를 안 바꿨으면 규칙은 보내지 않는다(끝나는 날·간격이 지워지지 않게).
+        const sameRule = editingEvent.recurrence?.type === form.recurrence;
+        await api.updateCalendarEvent(editingEvent.id, {
+          ...payload,
+          recurrence: sameRule ? undefined : payload.recurrence,
+          occurrenceStartAt: editingEvent.startAt,
+        });
       } else {
         await api.createCalendarEvent(payload);
       }
@@ -1571,6 +1577,12 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
                     </svg>
                   </span>
                 </div>
+                {editingEvent?.recurrence && form.recurrence !== 'none' && (
+                  <p className={styles.repeatHint}>반복되는 모든 날짜에 똑같이 적용돼요. 날짜를 옮기면 모두 같은 만큼 옮겨져요.</p>
+                )}
+                {editingEvent?.recurrence && form.recurrence === 'none' && (
+                  <p className={styles.repeatHint}>지금 연 {parseInt(form.startDate.slice(5, 7))}월 {parseInt(form.startDate.slice(8, 10))}일 하나만 남고 나머지 날짜는 사라져요.</p>
+                )}
               </div>
 
               {/* Reminders */}
@@ -1669,7 +1681,7 @@ export default function Calendar({ user, embedded, title = '일정' }: Props) {
           <div className={styles.confirmDialog} role="alertdialog" aria-modal="true" aria-label="일정 삭제">
             <div className={styles.confirmTitle}>일정을 삭제할까요?</div>
             <div className={styles.confirmMessage}>
-              '{confirmDelete.title}' 일정이 삭제됩니다.{'\n'}이 작업은 되돌릴 수 없습니다.
+              '{confirmDelete.title}' {confirmDelete.recurrence ? '반복 일정이 모든 날짜에서' : '일정이'} 삭제됩니다.{'\n'}이 작업은 되돌릴 수 없습니다.
             </div>
             {deleteError && (
               <div className={styles.confirmError} role="alert">{deleteError}</div>

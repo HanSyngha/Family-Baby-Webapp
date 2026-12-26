@@ -93,6 +93,10 @@ async function generateCompletionNote(todoId: number, userId: number) {
   const todo = db.prepare('SELECT * FROM todos WHERE id = ?').get(todoId) as any;
   if (!todo) return;
 
+  // 비공개 할일의 노트는 비공개로 만든다. 공개 할일의 노트는 비공개 토픽·노트를 재료로도 자리로도 쓰지 않는다.
+  const isPrivate = todo.isPrivate ? 1 : 0;
+  const usable = `(isPrivate = 0 OR (${isPrivate} = 1 AND creatorId = ${Number(userId)}))`;
+
   // ── 가족 정보 ──
   const familyMembers = db.prepare('SELECT id, name, role, birthDate, profileImage FROM users').all() as { id: number; name: string; role: string; birthDate: string | null; profileImage: string | null }[];
   const babies = db.prepare('SELECT id, name, birthDate FROM babies').all() as { id: number; name: string; birthDate: string | null }[];
@@ -110,13 +114,13 @@ async function generateCompletionNote(todoId: number, userId: number) {
   // ── 캘린더 일정 (과거 10 + 미래 10) ──
   const pastEvents = db.prepare(`
     SELECT title, startAt, endAt, allDay FROM calendar_events
-    WHERE startAt <= datetime('now', '+9 hours')
+    WHERE isPrivate = 0 AND startAt <= datetime('now', '+9 hours')
     ORDER BY startAt DESC LIMIT 10
   `).all() as { title: string; startAt: string; endAt: string; allDay: number }[];
 
   const futureEvents = db.prepare(`
     SELECT title, startAt, endAt, allDay FROM calendar_events
-    WHERE startAt > datetime('now', '+9 hours')
+    WHERE isPrivate = 0 AND startAt > datetime('now', '+9 hours')
     ORDER BY startAt ASC LIMIT 10
   `).all() as { title: string; startAt: string; endAt: string; allDay: number }[];
 
@@ -151,11 +155,11 @@ async function generateCompletionNote(todoId: number, userId: number) {
     : '(댓글 없음)';
 
   // ── 기존 토픽 + 각 토픽의 최근 노트 ──
-  const topics = db.prepare('SELECT id, name, icon FROM note_topics ORDER BY name').all() as { id: number; name: string; icon: string }[];
+  const topics = db.prepare(`SELECT id, name, icon FROM note_topics WHERE ${usable} ORDER BY name`).all() as { id: number; name: string; icon: string }[];
   let topicListText = '';
   for (const t of topics) {
     const recentNotes = db.prepare(
-      'SELECT id, title, content FROM notes WHERE topicId = ? ORDER BY updatedAt DESC LIMIT 3'
+      `SELECT id, title, content FROM notes WHERE topicId = ? AND ${usable} ORDER BY updatedAt DESC LIMIT 3`
     ).all(t.id) as { id: number; title: string; content: string }[];
     topicListText += `- id:${t.id} ${t.icon} ${t.name}\n`;
     for (const n of recentNotes) {
@@ -228,17 +232,17 @@ ${topicListText}`,
       const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : result);
       action = parsed.action || 'create';
       noteId = parsed.noteId || noteId;
-      topicId = parsed.topicId || null;
+      topicId = parsed.topicId && db.prepare(`SELECT 1 FROM note_topics WHERE id = ? AND ${usable}`).get(parsed.topicId) ? parsed.topicId : null;
       noteTitle = parsed.noteTitle || noteTitle;
       noteContent = parsed.noteContent || noteContent;
 
       // 새 토픽 생성
       if (!topicId && parsed.newTopicName) {
-        const existing = db.prepare('SELECT id FROM note_topics WHERE name = ?').get(parsed.newTopicName) as { id: number } | undefined;
+        const existing = db.prepare(`SELECT id FROM note_topics WHERE name = ? AND ${usable}`).get(parsed.newTopicName) as { id: number } | undefined;
         if (existing) {
           topicId = existing.id;
         } else {
-          const topicResult = db.prepare('INSERT INTO note_topics (creatorId, name, icon) VALUES (?, ?, ?)').run(userId, parsed.newTopicName, parsed.newTopicIcon || '📝');
+          const topicResult = db.prepare('INSERT INTO note_topics (creatorId, name, icon, isPrivate) VALUES (?, ?, ?, ?)').run(userId, parsed.newTopicName, parsed.newTopicIcon || '📝', isPrivate);
           topicId = topicResult.lastInsertRowid as number;
           console.log(`[Todo] Auto-created topic: "${parsed.newTopicName}" id=${topicId}`);
         }
@@ -250,23 +254,24 @@ ${topicListText}`,
 
   // fallback 토픽
   if (!topicId) {
-    const fallbackTopic = db.prepare("SELECT id FROM note_topics WHERE name = '할일 완료 기록'").get() as { id: number } | undefined;
+    const fallbackTopic = db.prepare(`SELECT id FROM note_topics WHERE name = '할일 완료 기록' AND ${usable}`).get() as { id: number } | undefined;
     if (fallbackTopic) {
       topicId = fallbackTopic.id;
     } else {
-      const topicResult = db.prepare("INSERT INTO note_topics (creatorId, name, icon) VALUES (?, '할일 완료 기록', '✅')").run(userId);
+      const topicResult = db.prepare("INSERT INTO note_topics (creatorId, name, icon, isPrivate) VALUES (?, '할일 완료 기록', '✅', ?)").run(userId, isPrivate);
       topicId = topicResult.lastInsertRowid as number;
       console.log(`[Todo] Fallback topic created: id=${topicId}`);
     }
   }
 
   // update 또는 create (noteId 실존 검증)
-  const noteExists = noteId ? db.prepare('SELECT id FROM notes WHERE id = ?').get(noteId) : null;
+  // 비공개 할일의 내용을 다른 공개 노트에 덧쓰지 않는다(이 할일의 노트이거나 비공개 노트일 때만 고친다).
+  const noteExists = noteId ? db.prepare(`SELECT id FROM notes WHERE id = ? AND ${usable} AND (todoId = ? OR isPrivate = ?)`).get(noteId, todoId, isPrivate) : null;
   if (action === 'update' && noteId && noteExists) {
-    db.prepare("UPDATE notes SET title = ?, content = ?, topicId = ?, updatedAt = datetime('now', '+9 hours') WHERE id = ?").run(noteTitle, noteContent, topicId, noteId);
+    db.prepare("UPDATE notes SET title = ?, content = ?, topicId = ?, isPrivate = MAX(isPrivate, ?), updatedAt = datetime('now', '+9 hours') WHERE id = ?").run(noteTitle, noteContent, topicId, isPrivate, noteId);
     console.log(`[Todo] Auto-note updated: noteId=${noteId} for todoId=${todoId} title="${noteTitle}"`);
   } else {
-    db.prepare('INSERT INTO notes (topicId, creatorId, title, content, todoId) VALUES (?, ?, ?, ?, ?)').run(topicId, userId, noteTitle, noteContent, todoId);
+    db.prepare('INSERT INTO notes (topicId, creatorId, title, content, todoId, isPrivate) VALUES (?, ?, ?, ?, ?, ?)').run(topicId, userId, noteTitle, noteContent, todoId, isPrivate);
     console.log(`[Todo] Auto-note created for todoId=${todoId} topicId=${topicId} title="${noteTitle}"`);
   }
 }
@@ -354,7 +359,7 @@ export function registerTodoRoutes(app: FastifyInstance) {
     }
 
     console.log(`[Todo] Created: "${title}" by userId=${userId}`);
-    sendPushToOthers(userId, `${getUserName(userId)}님이 할일 추가`, `"${title}" ✅`, '/todos');
+    if (!isPrivate) sendPushToOthers(userId, `${getUserName(userId)}님이 할일 추가`, `"${title}" ✅`, '/todos');
 
     // 설명 교정 (비동기)
     if (description && description.trim().length >= 5) {
@@ -432,12 +437,13 @@ export function registerTodoRoutes(app: FastifyInstance) {
 
     console.log(`[Todo] Updated: id=${todoId}${newStatus && newStatus !== oldStatus ? ` status: ${oldStatus}→${newStatus}` : ''}`);
 
-    // 상태별 푸시 알림
+    // 상태별 푸시 알림 (이번에 비공개로 바꾼 것도 알리지 않는다)
+    const nowPrivate = body.isPrivate !== undefined ? !!body.isPrivate : !!existing.isPrivate;
     if (newStatus === 'done' && oldStatus !== 'done') {
-      if (!existing.isPrivate) sendPushToOthers(userId, `${getUserName(userId)}님이 할일 완료!`, `"${existing.title}" 🎉`, '/todos');
+      if (!nowPrivate) sendPushToOthers(userId, `${getUserName(userId)}님이 할일 완료!`, `"${existing.title}" 🎉`, '/todos');
       // LLM 자동 노트 생성 (비동기)
       generateCompletionNote(todoId, userId).catch(err => console.error('[Todo] Auto-note error:', err.message));
-    } else if (!existing.isPrivate) {
+    } else if (!nowPrivate) {
       sendPushToOthers(userId, `${getUserName(userId)}님이 할일 수정`, `"${existing.title}" ✏️`, '/todos');
     }
 
@@ -554,7 +560,7 @@ export function registerTodoRoutes(app: FastifyInstance) {
     `).run(completionNote || null, polished, todoId);
 
     console.log(`[Todo] Completed: id=${todoId} title="${existing.title}" by userId=${userId}${polished ? ' (LLM polished)' : ''}`);
-    sendPushToOthers(userId, `${getUserName(userId)}님이 할일 완료!`, `"${existing.title}" 🎉`, '/todos');
+    if (!existing.isPrivate) sendPushToOthers(userId, `${getUserName(userId)}님이 할일 완료!`, `"${existing.title}" 🎉`, '/todos');
 
     // 완료 노트 생성
     if (createNote && completionNote) {
@@ -567,8 +573,8 @@ export function registerTodoRoutes(app: FastifyInstance) {
           topicId = existingTopic.id;
         } else {
           const topicResult = db.prepare(`
-            INSERT INTO note_topics (creatorId, name) VALUES (?, ?)
-          `).run(userId, noteTopicName);
+            INSERT INTO note_topics (creatorId, name, isPrivate) VALUES (?, ?, ?)
+          `).run(userId, noteTopicName, existing.isPrivate);
           topicId = topicResult.lastInsertRowid as number;
           console.log(`[Todo] Created note topic: "${noteTopicName}" id=${topicId}`);
         }
@@ -578,9 +584,9 @@ export function registerTodoRoutes(app: FastifyInstance) {
         const title = noteTitle || `${existing.title} - 완료 노트`;
         const noteContent = polished || completionNote;
         const noteResult = db.prepare(`
-          INSERT INTO notes (topicId, creatorId, title, content, todoId)
-          VALUES (?, ?, ?, ?, ?)
-        `).run(topicId, userId, title, noteContent, todoId);
+          INSERT INTO notes (topicId, creatorId, title, content, todoId, isPrivate)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(topicId, userId, title, noteContent, todoId, existing.isPrivate);
         console.log(`[Todo] Created completion note: id=${noteResult.lastInsertRowid} for todoId=${todoId}`);
       }
     }

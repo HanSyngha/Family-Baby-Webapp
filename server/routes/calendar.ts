@@ -6,6 +6,7 @@ import {
   expandRecurrence,
   formatDateTime,
   notifyCalendarEventChange,
+  parseDateTime,
   validateRecurrenceInput,
 } from '../calendar-notify.js';
 
@@ -313,6 +314,18 @@ export function registerCalendarRoutes(app: FastifyInstance) {
         return reply.code(400).send({ error: '관리자만 참여자로 지정할 수 있어요' });
       }
       validatedParticipantIds = parsedParticipants.ids;
+    }
+
+    // 반복 일정은 회차를 열어 고쳐도 저장되는 것은 시리즈 하나다. 화면이 보내는 날짜는 그 회차의 것이라 그대로 적으면
+    // 앞 회차가 사라진다 → 회차가 원래 있던 자리(occurrenceStartAt)에서 옮긴 만큼만 시리즈의 처음 날짜를 옮긴다.
+    // 반복을 아예 끄면(recurrence: null) 고른 회차 하나만 남기는 뜻이라 보낸 날짜를 그대로 쓴다.
+    if (body.occurrenceStartAt && body.startAt && body.endAt && body.recurrence !== null
+      && db.prepare('SELECT 1 FROM calendar_recurrence WHERE eventId = ?').get(eventId)) {
+      const [from, to, end] = [body.occurrenceStartAt, body.startAt, body.endAt].map((s: string) => parseDateTime(String(s)).getTime());
+      const start = parseDateTime(existing.startAt).getTime() + (to - from);
+      if (!Number.isFinite(start) || !Number.isFinite(end)) return reply.code(400).send({ error: 'Invalid date' });
+      body.startAt = formatDateTime(new Date(start));
+      body.endAt = formatDateTime(new Date(start + (end - to)));
     }
 
     const fields: string[] = [];

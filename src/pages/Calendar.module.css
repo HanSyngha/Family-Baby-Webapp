@@ -1434,6 +1434,14 @@
   position: relative;
 }
 
+.repeatHint {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  word-break: keep-all;
+}
+
 .selectInput {
   width: 100%;
   min-height: 44px;

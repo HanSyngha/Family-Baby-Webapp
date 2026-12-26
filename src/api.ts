@@ -1243,7 +1243,7 @@ export const api = {
     request<CalendarEvent>(`/calendar/events/${id}`),
   createCalendarEvent: (data: Partial<CalendarEvent> & { participantIds?: number[]; recurrence?: any; reminders?: number[] }) =>
     request<CalendarEvent>('/calendar/events', { method: 'POST', body: JSON.stringify(data) }),
-  updateCalendarEvent: (id: number, data: Partial<CalendarEvent> & { participantIds?: number[]; recurrence?: any; reminders?: number[] }) =>
+  updateCalendarEvent: (id: number, data: Partial<CalendarEvent> & { participantIds?: number[]; recurrence?: any; reminders?: number[]; occurrenceStartAt?: string }) =>
     request<CalendarEvent>(`/calendar/events/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteCalendarEvent: (id: number) =>
     request<{ ok: boolean }>(`/calendar/events/${id}`, { method: 'DELETE' }),

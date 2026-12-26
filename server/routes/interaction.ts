@@ -2,6 +2,14 @@ import type { FastifyInstance } from 'fastify';
 import { authenticate } from '../auth.js';
 import db from '../db.js';
 import { sendPushToOthers, getUserName } from '../push.js';
+import { assertMediaAccess } from './media.js';
+
+/** 볼 수 있는 사진이면 그 행을, 없거나 남의 개인공간 사진이면 404를 보내고 null을 준다. */
+function openMedia(request: any, reply: any): { id: number; visibility: string; ownerId: number | null; originalName: string } | null {
+  const media = db.prepare('SELECT id, visibility, ownerId, originalName FROM media WHERE id = ?').get(parseInt(request.params.id)) as any;
+  if (!media) { reply.code(404).send({ error: 'Not found' }); return null; }
+  return assertMediaAccess(media, request.user, reply) ? media : null;
+}
 
 export function registerInteractionRoutes(app: FastifyInstance) {
   // 확인(view) 기록
@@ -9,16 +17,17 @@ export function registerInteractionRoutes(app: FastifyInstance) {
     const { id } = request.params as { id: string };
     const userId = (request as any).user.userId;
     // 다른 기기에서 이미 지운 사진이면 404 — 보는 쪽이 목록에서 뺀다(전에는 500이 났다).
-    if (!db.prepare('SELECT 1 FROM media WHERE id = ?').get(parseInt(id))) return reply.code(404).send({ error: 'Not found' });
+    if (!openMedia(request, reply)) return reply;
     db.prepare('INSERT INTO views (mediaId, userId) VALUES (?, ?)').run(parseInt(id), userId);
     return { ok: true };
   });
 
   // 좋아요 토글
-  app.post('/api/media/:id/like', { preHandler: authenticate }, async (request) => {
-    const { id } = request.params as { id: string };
+  app.post('/api/media/:id/like', { preHandler: authenticate }, async (request, reply) => {
+    const media = openMedia(request, reply);
+    if (!media) return reply;
     const userId = (request as any).user.userId;
-    const mediaId = parseInt(id);
+    const mediaId = media.id;
 
     const existing = db.prepare('SELECT id FROM likes WHERE mediaId = ? AND userId = ?').get(mediaId, userId);
     if (existing) {
@@ -26,16 +35,17 @@ export function registerInteractionRoutes(app: FastifyInstance) {
       return { liked: false };
     }
     db.prepare('INSERT INTO likes (mediaId, userId) VALUES (?, ?)').run(mediaId, userId);
-    const media = db.prepare('SELECT uploaderId, originalName FROM media WHERE id = ?').get(mediaId) as any;
-    if (media) sendPushToOthers(userId, `${getUserName(userId)}님이 좋아요`, `"${media.originalName}"에 좋아요를 눌렀어요 ❤️`, '/gallery');
+    // 개인공간 사진은 나만 보는 것이라 상대에게 알리지 않는다.
+    if (media.visibility === 'shared') sendPushToOthers(userId, `${getUserName(userId)}님이 좋아요`, `"${media.originalName}"에 좋아요를 눌렀어요 ❤️`, '/gallery');
     return { liked: true };
   });
 
   // 즐겨찾기 토글
-  app.post('/api/media/:id/favorite', { preHandler: authenticate }, async (request) => {
-    const { id } = request.params as { id: string };
+  app.post('/api/media/:id/favorite', { preHandler: authenticate }, async (request, reply) => {
+    const media = openMedia(request, reply);
+    if (!media) return reply;
     const userId = (request as any).user.userId;
-    const mediaId = parseInt(id);
+    const mediaId = media.id;
 
     const existing = db.prepare('SELECT id FROM favorites WHERE mediaId = ? AND userId = ?').get(mediaId, userId);
     if (existing) {
@@ -47,7 +57,8 @@ export function registerInteractionRoutes(app: FastifyInstance) {
   });
 
   // 공유 기록
-  app.post('/api/media/:id/share', { preHandler: authenticate }, async (request) => {
+  app.post('/api/media/:id/share', { preHandler: authenticate }, async (request, reply) => {
+    if (!openMedia(request, reply)) return reply;
     const { id } = request.params as { id: string };
     const userId = (request as any).user.userId;
     db.prepare('INSERT INTO shares (mediaId, userId) VALUES (?, ?)').run(parseInt(id), userId);
@@ -55,7 +66,8 @@ export function registerInteractionRoutes(app: FastifyInstance) {
   });
 
   // 댓글 목록 (대댓글 포함, parentId/editedAt 반환)
-  app.get('/api/media/:id/comments', { preHandler: authenticate }, async (request) => {
+  app.get('/api/media/:id/comments', { preHandler: authenticate }, async (request, reply) => {
+    if (!openMedia(request, reply)) return reply;
     const { id } = request.params as { id: string };
     const rows = db.prepare(`
       SELECT c.id, c.content, c.createdAt, c.parentId, c.editedAt,
@@ -69,7 +81,9 @@ export function registerInteractionRoutes(app: FastifyInstance) {
   });
 
   // 댓글 작성 (parentId 있으면 대댓글)
-  app.post('/api/media/:id/comments', { preHandler: authenticate }, async (request) => {
+  app.post('/api/media/:id/comments', { preHandler: authenticate }, async (request, reply) => {
+    const media = openMedia(request, reply);
+    if (!media) return reply;
     const { id } = request.params as { id: string };
     const userId = (request as any).user.userId;
     const { content, parentId } = request.body as { content: string; parentId?: number };
@@ -97,7 +111,7 @@ export function registerInteractionRoutes(app: FastifyInstance) {
       WHERE c.id = ?
     `).get(result.lastInsertRowid);
 
-    sendPushToOthers(userId, `${getUserName(userId)}님이 댓글`, `"${content.trim().slice(0, 50)}" 💬`, '/gallery');
+    if (media.visibility === 'shared') sendPushToOthers(userId, `${getUserName(userId)}님이 댓글`, `"${content.trim().slice(0, 50)}" 💬`, '/gallery');
     return comment;
   });
 
