@@ -270,7 +270,11 @@ export default function PlaceSheet({
     setSaving(false);
     setDeleting(false);
 
-    if (initialPlace) {
+    // 뷰어가 넘겨준 값은 위치만 있을 수 있다(추천 없음). 위치가 없는 사진인데 추천도 없으면
+    // 지도 첫 자리를 잡을 근거가 없으므로, 아래에서 새로 받은 값으로 시작한다.
+    const usableInitial = initialPlace && (isPresentPlace(initialPlace) || initialPlace.suggestions) ? initialPlace : null;
+    if (usableInitial) {
+      const initialPlace = usableInitial;
       setPlaceInfo(initialPlace);
       setLoading(false);
       if (isPresentPlace(initialPlace)) {

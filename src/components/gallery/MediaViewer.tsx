@@ -1378,7 +1378,7 @@ export default function MediaViewer({
     const timer = setTimeout(() => {
       if (placeMapRef.current[targetId] !== undefined || placeFetchingRef.current.has(targetId)) return;
       placeFetchingRef.current.add(targetId);
-      api.getMediaPlace(targetId)
+      api.getMediaPlace(targetId, true)
         .then(info => {
           setPlaceMap(prev => ({ ...prev, [targetId]: info }));
         })

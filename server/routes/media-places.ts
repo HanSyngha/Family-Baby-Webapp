@@ -6,6 +6,7 @@ import { resolveAutoName, searchPlaces } from '../geo-places.js';
 import {
   deleteManualMediaPlace,
   getOrResolveMediaPlace,
+  getOrResolveMediaPlaceLite,
   isValidManualCoords,
   saveMediaPlace,
   type MediaRowForPlace,
@@ -37,6 +38,10 @@ export function registerMediaPlaceRoutes(app: FastifyInstance) {
       return;
     }
 
+    // ?lite=1: 위치만(뷰어가 사진을 넘길 때). 추천·같은 날 개수는 장소 시트가 열릴 때 lite 없이 받는다.
+    if ((request.query as { lite?: string } | undefined)?.lite === '1') {
+      return getOrResolveMediaPlaceLite(db, media, { resolveDataDir });
+    }
     return getOrResolveMediaPlace(db, media, user.userId, { resolveDataDir });
   });
 
