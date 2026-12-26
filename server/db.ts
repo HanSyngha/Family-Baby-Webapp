@@ -1017,6 +1017,18 @@ if (unhashed.length > 0) {
   console.log(`[DB] Admin role check: updated=${result.changes} (admins=[${ADMIN_USER_IDS.join(',')}])`);
 }
 
+// 질의 계획용 통계(sqlite_stat1)가 없으면 한 번 만든다. 통계가 없으면 SQLite가 '공유 OR 내가 올린' 같은 조건에서
+// 날짜 인덱스 대신 수만 행을 훑는 계획을 고른다(오늘의 이동·여행 사진·홈 요약 등). 한 번 만들면 DB에 남는다.
+try {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'").get()) {
+    const startedAt = Date.now();
+    db.exec('ANALYZE');
+    console.log(`[DB] ANALYZE 완료 (${Date.now() - startedAt}ms)`);
+  }
+} catch (err) {
+  console.error('[DB] ANALYZE 실패:', err);
+}
+
 // ============================================================
 // 땅콩땅콩땅콩콩땅 DB (old app) — 볼륨 마운트 시 연결
 // ============================================================
