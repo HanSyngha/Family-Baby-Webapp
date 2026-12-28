@@ -111,6 +111,25 @@ public class MainActivity extends BridgeActivity {
                 Toast.makeText(this, "다운로드를 시작하지 못했어요", Toast.LENGTH_LONG).show();
             }
         });
+
+        openRequestedPath(getIntent(), webView);
+    }
+
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+        if (wv != null) openRequestedPath(intent, wv);
+    }
+
+    private void openRequestedPath(android.content.Intent intent, WebView webView) {
+        if (intent == null) return;
+        String path = intent.getStringExtra("open_path");
+        if (path != null && path.startsWith("/") && !path.startsWith("//")) {
+            intent.removeExtra("open_path");
+            webView.post(() -> webView.loadUrl("https://syngha.synology.me:2290" + path));
+        }
     }
 
     // WebView 기록의 바로 전 문서가 우리 사이트(가족·친척앱)인가. 로그인 화면·OAuth 콜백으로는 돌아가지 않는다

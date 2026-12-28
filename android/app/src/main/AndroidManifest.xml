@@ -60,6 +60,33 @@
                 android:resource="@xml/widget_upload_peanut_info" />
         </receiver>
 
+        <!-- 홈 화면 위젯 3: 킹 원형 즉시 녹음 버튼 -->
+        <activity
+            android:name=".KingPermissionActivity"
+            android:theme="@style/AppTheme.Transparent"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:exported="false" />
+
+        <receiver
+            android:name=".KingRecordWidgetProvider"
+            android:label="@string/widget_king_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_king_record_info" />
+        </receiver>
+
+        <service
+            android:name=".KingRecordService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="microphone|location|dataSync" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -116,6 +143,11 @@
     <!-- 백그라운드 업로드 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

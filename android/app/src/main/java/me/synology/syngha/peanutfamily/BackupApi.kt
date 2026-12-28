@@ -496,4 +496,38 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
             }
         } catch (e: Exception) { CompleteResult(0, null) }
     }
+
+    /** 킹 위젯 음성 녹음 파일 업로드. HTTP 상태코드 반환(네트워크 오류면 0). */
+    fun uploadKingRecording(
+        accessToken: String,
+        file: java.io.File,
+        recordedAt: String,
+        durationSec: Double,
+        lat: Double?,
+        lng: Double?
+    ): Int {
+        return try {
+            val bodyBuilder = MultipartBody.Builder().setType(MultipartBody.FORM)
+                .addFormDataPart("recordedAt", recordedAt)
+                .addFormDataPart("durationSec", String.format(java.util.Locale.US, "%.1f", durationSec))
+            if (lat != null && lng != null) {
+                bodyBuilder.addFormDataPart("lat", String.format(java.util.Locale.US, "%.6f", lat))
+                bodyBuilder.addFormDataPart("lng", String.format(java.util.Locale.US, "%.6f", lng))
+            }
+            val audioBody = object : RequestBody() {
+                override fun contentType() = "audio/mp4".toMediaTypeOrNull()
+                override fun contentLength() = file.length()
+                override fun writeTo(sink: BufferedSink) {
+                    FileInputStream(file).use { input -> sink.writeAll(input.source()) }
+                }
+            }
+            bodyBuilder.addFormDataPart("file", file.name, audioBody)
+            val req = Request.Builder()
+                .url("$baseUrl/api/king/recordings")
+                .header("Authorization", "Bearer $accessToken")
+                .post(bodyBuilder.build())
+                .build()
+            client.newCall(req).execute().use { it.code }
+        } catch (e: Exception) { 0 }
+    }
 }
