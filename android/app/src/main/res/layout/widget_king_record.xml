@@ -19,8 +19,13 @@
         android:layout_height="wrap_content"
         android:layout_gravity="center"
         android:includeFontPadding="false"
+        android:paddingBottom="6dp"
+        android:shadowColor="#80000000"
+        android:shadowDx="0"
+        android:shadowDy="2"
+        android:shadowRadius="3"
         android:text="킹"
-        android:textColor="#FBF1DC"
-        android:textSize="36sp"
+        android:textColor="#FFFFFF"
+        android:textSize="38sp"
         android:textStyle="bold" />
 </FrameLayout>

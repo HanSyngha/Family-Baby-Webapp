@@ -40,36 +40,68 @@
 }
 
 .kingBtn {
-  width: 128px;
-  height: 128px;
+  position: relative;
+  width: 132px;
+  height: 132px;
   border-radius: 50%;
-  border: 4px solid #D4A853;
-  background: linear-gradient(155deg, #3B2618 0%, #1E130B 100%);
-  color: #FFF8E7;
+  border: 6px solid #1F2937;
+  background: radial-gradient(circle at 50% 34%, #FF5A5A 0%, #DC2626 52%, #991B1B 100%);
+  color: #FFFFFF;
   font-family: var(--font-display);
-  font-size: 40px;
+  font-size: 42px;
   font-weight: 900;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 10px 24px rgba(30, 19, 11, 0.25);
-  transition: transform 140ms ease, background 180ms ease;
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.45),
+    0 8px 0 #7F1D1D,
+    0 12px 22px rgba(0, 0, 0, 0.35);
+  transition: transform 110ms ease, box-shadow 110ms ease, background 180ms ease;
+}
+
+.kingBtn::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  left: 24px;
+  right: 24px;
+  height: 36px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0) 100%);
+  pointer-events: none;
 }
 
 .kingBtn:active {
-  transform: scale(0.95);
+  transform: translateY(5px);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.28),
+    0 3px 0 #7F1D1D,
+    0 6px 12px rgba(0, 0, 0, 0.3);
 }
 
 .kingBtnRecording {
-  background: linear-gradient(155deg, #EF4444 0%, #B91C1C 100%);
+  background: radial-gradient(circle at 50% 40%, #EF4444 0%, #991B1B 60%, #450A0A 100%);
   border-color: #FCA5A5;
+  transform: translateY(4px);
   animation: kingPulse 1.4s ease-in-out infinite;
 }
 
 @keyframes kingPulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.45); }
-  50% { box-shadow: 0 0 0 16px rgba(220, 38, 38, 0); }
+  0%, 100% {
+    box-shadow:
+      inset 0 2px 4px rgba(0, 0, 0, 0.32),
+      0 4px 0 #450A0A,
+      0 0 0 0 rgba(255, 59, 48, 0.55);
+  }
+  50% {
+    box-shadow:
+      inset 0 2px 4px rgba(0, 0, 0, 0.32),
+      0 4px 0 #450A0A,
+      0 0 0 18px rgba(255, 59, 48, 0);
+  }
 }
 
 .kingHint {
