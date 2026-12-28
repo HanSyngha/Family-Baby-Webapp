@@ -77,7 +77,7 @@ export function registerKingRoutes(app: FastifyInstance) {
 
   app.post('/api/king/alert', guard, async (request) => {
     const userId = (request as any).user.userId as number;
-    const targets = KING_USER_IDS.filter((id) => id !== userId);
+    const targets = [...KING_USER_IDS];
     const tag = `king-alert-${Date.now()}`;
     let totalSent = 0;
     for (const targetId of targets) {

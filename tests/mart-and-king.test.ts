@@ -183,14 +183,14 @@ test('킹 음성 업로드 · Range 재생 · 글자 변환 수정 · 삭제가 
   assert.equal(fs.existsSync(path.join(process.env.KING_DIR!, row.filename)), false);
 });
 
-test('킹 비상 알림은 승하·하람이 누르면 상대방 1명에게 보내고 그 외 계정은 거절된다', async () => {
+test('킹 비상 알림은 승하·하람이 누르면 본인 포함 2명 모두에게 보내고 그 외 계정은 거절된다', async () => {
   const rDad = await app.inject({ method: 'POST', url: '/api/king/alert', headers: authHeader(DAD) });
   assert.equal(rDad.statusCode, 200);
-  assert.equal(rDad.json().targets, 1);
+  assert.equal(rDad.json().targets, 2);
 
   const rMom = await app.inject({ method: 'POST', url: '/api/king/alert', headers: authHeader(MOM) });
   assert.equal(rMom.statusCode, 200);
-  assert.equal(rMom.json().targets, 1);
+  assert.equal(rMom.json().targets, 2);
 
   const denied = (await app.inject({ method: 'POST', url: '/api/king/alert', headers: authHeader(OTHER, 'member') })).statusCode;
   assert.equal(denied === 403 || denied === 404, true);
