@@ -134,6 +134,7 @@ export default function King() {
       rec.start();
       setRecording(true);
       setElapsedSec(0);
+      void api.sendKingAlert().catch(() => {});
       timerRef.current = setInterval(() => {
         setElapsedSec(prev => prev + 1);
       }, 1000);

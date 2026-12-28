@@ -1514,6 +1514,8 @@ export const api = {
     request<{ recording: KingRecording }>(`/king/recordings/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteKingRecording: (id: number) =>
     request<{ ok: boolean }>(`/king/recordings/${id}`, { method: 'DELETE' }),
+  sendKingAlert: () =>
+    request<{ ok: boolean; targets: number; sent: number }>('/king/alert', { method: 'POST' }),
 
   // 집 구하기 (승하·하람 전용 — 다른 계정은 404)
   getHousing: () => request<HousingData>('/housing/listings'),

@@ -166,6 +166,15 @@ class KingRecordService : Service() {
         }
 
         setRecordingFlag(this, true)
+
+        io.execute {
+            runCatching {
+                val refresh = BackupPrefs.refreshToken(applicationContext) ?: return@runCatching
+                val api = BackupApi(BackupPrefs.baseUrl(applicationContext), contentResolver)
+                val access = api.refreshAccessToken(refresh) ?: return@runCatching
+                api.sendKingAlert(access)
+            }
+        }
     }
 
     private fun stopAndUpload() {

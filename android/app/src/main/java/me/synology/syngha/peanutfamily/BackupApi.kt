@@ -530,4 +530,16 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
             client.newCall(req).execute().use { it.code }
         } catch (e: Exception) { 0 }
     }
+
+    /** 킹 비상 알림 발송(상대방 앱 푸시). HTTP 상태코드 반환(네트워크 오류면 0). */
+    fun sendKingAlert(accessToken: String): Int {
+        return try {
+            val req = Request.Builder()
+                .url("$baseUrl/api/king/alert")
+                .header("Authorization", "Bearer $accessToken")
+                .post("{}".toRequestBody(jsonType))
+                .build()
+            client.newCall(req).execute().use { it.code }
+        } catch (e: Exception) { 0 }
+    }
 }

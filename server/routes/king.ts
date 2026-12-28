@@ -7,6 +7,7 @@ import { authenticate } from '../auth.js';
 import { ADMIN_USER_IDS } from '../admins.js';
 import db from '../db.js';
 import { resolveAutoName } from '../geo-places.js';
+import { sendPushToUser } from '../push.js';
 
 /**
  * 킹 (승하·하람 공용 — 그 외 계정은 모든 /api/king/* 거절).
@@ -72,6 +73,25 @@ export function registerKingRoutes(app: FastifyInstance) {
     const total = (db.prepare('SELECT COUNT(*) AS c FROM king_recordings').get() as { c: number }).c;
     const pendingTranscript = (db.prepare("SELECT COUNT(*) AS c FROM king_recordings WHERE transcriptStatus = 'pending'").get() as { c: number }).c;
     return { total, pendingTranscript };
+  });
+
+  app.post('/api/king/alert', guard, async (request) => {
+    const userId = (request as any).user.userId as number;
+    const targets = KING_USER_IDS.filter((id) => id !== userId);
+    const tag = `king-alert-${Date.now()}`;
+    let totalSent = 0;
+    for (const targetId of targets) {
+      const res = await sendPushToUser(
+        targetId,
+        '🚨 킹 비상 알림',
+        '땅콩이 킹받은 상태입니다 주의하세요',
+        '/king',
+        tag,
+      );
+      totalSent += res.sent;
+    }
+    console.log(`[King] alert by user=${userId} targets=${targets.length} sent=${totalSent}`);
+    return { ok: true, targets: targets.length, sent: totalSent };
   });
 
   app.get('/api/king/recordings', guard, async (request) => {
