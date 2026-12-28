@@ -175,7 +175,7 @@ export default function King() {
       <header className={styles.header}>
         <div>
           <h1 className={styles.title}>킹</h1>
-          <p className={styles.subtitle}>승하 전용 음성 기록 · 날짜 · 위치</p>
+          <p className={styles.subtitle}>음성 기록 · 날짜 · 위치 · 승하·하람 공용</p>
         </div>
       </header>
 

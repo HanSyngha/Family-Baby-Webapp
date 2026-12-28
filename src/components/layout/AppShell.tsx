@@ -92,7 +92,7 @@ const EXTERNAL_URL = 'https://syngha.synology.me:2280?from=family';
 // 집 구하기를 보는 두 사람 — server/admins.ts의 ADMIN_USER_IDS(1=한승하, 3=황하람)와 같게 둔다.
 const HOUSING_USER_IDS: readonly number[] = [1, 3];
 const MART_USER_IDS: readonly number[] = [1, 3];
-const KING_USER_IDS: readonly number[] = [1];
+const KING_USER_IDS: readonly number[] = [1, 3];
 // 문서를 쓰는 두 사람 — 위와 같다.
 const DOCS_USER_IDS: readonly number[] = [1, 3];
 // 집밥 월드컵을 하는 두 사람 — 위와 같다.

@@ -126,10 +126,12 @@ test('마트 영수증 업로드 · 분석 · 단위당 가격 비교 · 삭제�
   assert.equal(fs.existsSync(path.join(process.env.MART_DIR!, row1.filename)), false);
 });
 
-test('킹 탭은 승하 전용이며 하람 계정은 404다', async () => {
+test('킹 탭은 승하·하람 공용이며 그 외 계정은 거절된다', async () => {
   assert.equal((await app.inject({ method: 'GET', url: '/api/king/summary', headers: authHeader(DAD) })).statusCode, 200);
-  assert.equal((await app.inject({ method: 'GET', url: '/api/king/summary', headers: authHeader(MOM) })).statusCode, 404);
-  assert.equal((await app.inject({ method: 'GET', url: '/api/king/recordings', headers: authHeader(MOM) })).statusCode, 404);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/king/summary', headers: authHeader(MOM) })).statusCode, 200);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/king/recordings', headers: authHeader(MOM) })).statusCode, 200);
+  const denied = (await app.inject({ method: 'GET', url: '/api/king/summary', headers: authHeader(OTHER, 'member') })).statusCode;
+  assert.equal(denied === 403 || denied === 404, true);
 });
 
 test('킹 음성 업로드 · Range 재생 · 글자 변환 수정 · 삭제가 파일까지 정리된다', async () => {

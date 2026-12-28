@@ -4,16 +4,17 @@ import fs from 'fs';
 import path from 'path';
 import { pipeline } from 'stream/promises';
 import { authenticate } from '../auth.js';
+import { ADMIN_USER_IDS } from '../admins.js';
 import db from '../db.js';
 import { resolveAutoName } from '../geo-places.js';
 
 /**
- * 킹 (승하 전용 — 다른 계정은 모든 /api/king/* 404).
+ * 킹 (승하·하람 공용 — 그 외 계정은 모든 /api/king/* 거절).
  * 짧은 음성 녹음 + 날짜 + 위치(오프라인 지명 변환).
  * 로그([King])에는 id·상태·길이만 남기고 좌표나 받아쓰기 내용은 절대 찍지 않는다.
  */
 
-export const KING_USER_IDS: readonly number[] = [1];
+export const KING_USER_IDS: readonly number[] = ADMIN_USER_IDS;
 
 export const KING_DIR = process.env.KING_DIR
   ? path.resolve(process.env.KING_DIR)
