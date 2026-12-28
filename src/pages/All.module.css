@@ -160,6 +160,16 @@
   color: var(--color-accent);
 }
 
+.toneMart {
+  background: #DCFCE7;
+  color: #166534;
+}
+
+.toneKing {
+  background: #2A190F;
+  color: #F3C26B;
+}
+
 .toneDefault {
   background: var(--color-bg-secondary);
   color: var(--color-text-secondary);

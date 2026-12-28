@@ -927,6 +927,78 @@ try {
 try { db.exec("ALTER TABLE ledger_entries ADD COLUMN country TEXT NOT NULL DEFAULT '싱가포르'"); } catch {}
 
 // ============================================================
+// 마트 분석 (승하·하람 공용, 영수증 기반 물가 비교)
+// ============================================================
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS mart_receipts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uploaderId INTEGER NOT NULL,
+      filename TEXT NOT NULL,
+      mimeType TEXT NOT NULL DEFAULT 'image/jpeg',
+      size INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done', 'error')),
+      storeName TEXT,
+      purchasedAt TEXT,
+      totalCents INTEGER,
+      memo TEXT NOT NULL DEFAULT '',
+      errorMessage TEXT,
+      analyzedAt TEXT,
+      createdAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_mart_receipts_status ON mart_receipts(status, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_mart_receipts_date ON mart_receipts(purchasedAt DESC, id DESC);
+
+    CREATE TABLE IF NOT EXISTS mart_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      receiptId INTEGER NOT NULL REFERENCES mart_receipts(id) ON DELETE CASCADE,
+      itemName TEXT NOT NULL,
+      rawName TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT '기타',
+      storeName TEXT NOT NULL DEFAULT '',
+      purchasedAt TEXT NOT NULL DEFAULT '',
+      priceCents INTEGER NOT NULL CHECK (priceCents >= 0),
+      quantity REAL NOT NULL DEFAULT 1,
+      unitQty REAL,
+      unitType TEXT,
+      unitLabel TEXT,
+      unitPriceCents INTEGER,
+      memo TEXT NOT NULL DEFAULT '',
+      createdAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_mart_items_receipt ON mart_items(receiptId);
+    CREATE INDEX IF NOT EXISTS idx_mart_items_name ON mart_items(itemName);
+    CREATE INDEX IF NOT EXISTS idx_mart_items_store ON mart_items(storeName);
+  `);
+} catch (e) { console.error('[DB] mart schema error:', e); }
+
+// ============================================================
+// 킹 (한승하 전용, 음성 녹음 + 날짜 + 위치)
+// ============================================================
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS king_recordings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      userId INTEGER NOT NULL,
+      filename TEXT NOT NULL,
+      mimeType TEXT NOT NULL DEFAULT 'audio/mp4',
+      size INTEGER NOT NULL DEFAULT 0,
+      durationSec REAL,
+      recordedAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours')),
+      lat REAL,
+      lng REAL,
+      placeName TEXT,
+      transcript TEXT,
+      transcriptStatus TEXT NOT NULL DEFAULT 'pending' CHECK (transcriptStatus IN ('pending', 'done', 'error')),
+      memo TEXT NOT NULL DEFAULT '',
+      createdAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_king_recorded ON king_recordings(recordedAt DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_king_status ON king_recordings(transcriptStatus, id DESC);
+  `);
+} catch (e) { console.error('[DB] king schema error:', e); }
+
+// ============================================================
 // 사진·영상 위치(장소) — 가족앱(관리자 2명) 전용.
 // 기존 media 테이블 스키마는 변경하지 않는다(relatives·PW가 family DB를 읽으므로).
 // ============================================================

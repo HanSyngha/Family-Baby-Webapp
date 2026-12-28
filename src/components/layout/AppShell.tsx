@@ -19,6 +19,9 @@ const Settings = lazy(() => import('../../pages/Settings'));
 const Immigration = lazy(() => import('../../pages/Immigration'));
 // 가계부 탭은 승하(id=1)만 쓰므로 별도 청크 — 다른 계정은 내려받지도 않는다.
 const Ledger = lazy(() => import('../../pages/Ledger'));
+// 마트 분석은 승하·하람 공용, 킹은 승하(id=1) 전용 — 별도 청크.
+const Mart = lazy(() => import('../../pages/Mart'));
+const King = lazy(() => import('../../pages/King'));
 // 집 구하기는 승하·하람만 쓰므로 별도 청크 — 지도(Leaflet)는 그 안에서 또 따로 받는다.
 const Housing = lazy(() => import('../../pages/Housing'));
 // 문서는 승하·하람만 쓰므로 별도 청크 — PDF 보기(pdf.js)는 그 안에서 또 따로 받는다.
@@ -48,6 +51,8 @@ export interface NavItem {
   hidden?: boolean;
   immigrationOnly?: boolean;
   ledgerOnly?: boolean;
+  martOnly?: boolean;
+  kingOnly?: boolean;
   housingOnly?: boolean;
   docsOnly?: boolean;
   cookingOnly?: boolean;
@@ -69,6 +74,8 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/schedule', label: '일정', icon: CalendarIcon },
   { path: '/immigration', label: '이민', description: '싱가포르 이주 안건·할 일', icon: ImmigrationIcon, immigrationOnly: true, archived: true },
   { path: '/ledger', label: '가계부', description: '싱가포르 생활비 지출 (SGD)', icon: LedgerIcon, ledgerOnly: true, archived: true },
+  { path: '/mart', label: '마트 분석', description: '영수증별 마트 물가 비교', icon: MartIcon, martOnly: true, archived: true },
+  { path: '/king', label: '킹', description: '음성 기록 · 날짜 · 위치', icon: KingIcon, kingOnly: true, archived: true },
   { path: '/housing', label: '집 구하기', description: '싱가포르 월세집 후보', icon: HousingIcon, housingOnly: true, archived: true },
   { path: '/docs', label: '파일', description: '문서·백업 파일 보관함', icon: DocsIcon, docsOnly: true, archived: true },
   { path: '/cooking', label: '집밥 월드컵', description: '집에서 해 먹은 요리 순위', icon: CookingIcon, cookingOnly: true, archived: true },
@@ -84,6 +91,8 @@ const EXTERNAL_URL = 'https://syngha.synology.me:2280?from=family';
 
 // 집 구하기를 보는 두 사람 — server/admins.ts의 ADMIN_USER_IDS(1=한승하, 3=황하람)와 같게 둔다.
 const HOUSING_USER_IDS: readonly number[] = [1, 3];
+const MART_USER_IDS: readonly number[] = [1, 3];
+const KING_USER_IDS: readonly number[] = [1];
 // 문서를 쓰는 두 사람 — 위와 같다.
 const DOCS_USER_IDS: readonly number[] = [1, 3];
 // 집밥 월드컵을 하는 두 사람 — 위와 같다.
@@ -185,6 +194,8 @@ export default function AppShell({ user, onLogout }: Props) {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [user]);
   const canHousing = HOUSING_USER_IDS.includes(user.id);
+  const canMart = MART_USER_IDS.includes(user.id);
+  const canKing = KING_USER_IDS.includes(user.id);
   const canDocs = DOCS_USER_IDS.includes(user.id);
   const canCooking = COOKING_USER_IDS.includes(user.id);
   // 주소에 ?가 있으면 알림을 눌러 특정 화면을 보러 온 것이다(그 화면이 곧 ?를 지우므로 켤 때 본다)
@@ -193,6 +204,8 @@ export default function AppShell({ user, onLogout }: Props) {
     item => !item.hidden
       && (!item.immigrationOnly || immAccess)
       && (!item.ledgerOnly || (user.id === 1 && ledgerAccess === 'granted'))
+      && (!item.martOnly || canMart)
+      && (!item.kingOnly || canKing)
       && (!item.housingOnly || canHousing)
       && (!item.docsOnly || canDocs)
       && (!item.cookingOnly || canCooking),
@@ -593,6 +606,14 @@ export default function AppShell({ user, onLogout }: Props) {
               }
             />
             <Route
+              path="mart/*"
+              element={canMart ? <Suspense fallback={null}><Mart /></Suspense> : <Navigate to="/all" replace />}
+            />
+            <Route
+              path="king/*"
+              element={canKing ? <Suspense fallback={null}><King /></Suspense> : <Navigate to="/all" replace />}
+            />
+            <Route
               path="housing/*"
               element={canHousing ? <Suspense fallback={null}><Housing user={user} /></Suspense> : <Navigate to="/all" replace />}
             />
@@ -839,6 +860,27 @@ function PeanutIcon({ active }: IconProps = {}) {
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <path d="M12 2.8c2.5 0 4.3 1.9 4.3 4.3 0 1.5-.7 2.4-.7 3.6 0 1.4.9 2 1.5 3.3a5.2 5.2 0 1 1-10.2 0c.6-1.3 1.5-1.9 1.5-3.3 0-1.2-.7-2.1-.7-3.6 0-2.4 1.8-4.3 4.3-4.3z" {...fillIf(active)} />
       <path d="M9.1 10.6h5.8" />
+    </svg>
+  );
+}
+
+function MartIcon({ active }: IconProps) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="9" cy="20" r="1.5" {...fillIf(active)} />
+      <circle cx="17" cy="20" r="1.5" {...fillIf(active)} />
+      <path d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h9.6a1 1 0 0 0 1-.8L21 8H6" />
+    </svg>
+  );
+}
+
+function KingIcon({ active }: IconProps) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="9" y="3" width="6" height="11" rx="3" {...fillIf(active)} />
+      <path d="M5 11a7 7 0 0 0 14 0" />
+      <line x1="12" y1="18" x2="12" y2="21" />
+      <line x1="9" y1="21" x2="15" y2="21" />
     </svg>
   );
 }

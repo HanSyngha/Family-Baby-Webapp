@@ -1458,6 +1458,63 @@ export const api = {
   deleteLedgerEntry: (id: number) =>
     request<{ ok: boolean }>(`/ledger/entries/${id}`, { method: 'DELETE' }),
 
+  // 마트 분석 (승하·하람 공용 — 그 외 계정은 404)
+  getMartSummary: () => request<MartSummary>('/mart/summary'),
+  getMartReceipts: (status?: 'pending' | 'done' | 'error') =>
+    request<{ receipts: MartReceipt[] }>(`/mart/receipts${status ? `?status=${status}` : ''}`),
+  getMartReceipt: (id: number) =>
+    request<{ receipt: MartReceipt; items: MartItem[] }>(`/mart/receipts/${id}`),
+  uploadMartReceipt: (file: File, meta?: { memo?: string; storeName?: string; purchasedAt?: string }) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (meta?.memo) fd.append('memo', meta.memo);
+    if (meta?.storeName) fd.append('storeName', meta.storeName);
+    if (meta?.purchasedAt) fd.append('purchasedAt', meta.purchasedAt);
+    return request<{ receipt: MartReceipt }>('/mart/receipts', { method: 'POST', body: fd });
+  },
+  martReceiptImageUrl: (id: number) => `${BASE}/mart/receipts/${id}/image`,
+  deleteMartReceipt: (id: number) =>
+    request<{ ok: boolean }>(`/mart/receipts/${id}`, { method: 'DELETE' }),
+  getMartCompare: (params?: { q?: string; category?: string; store?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.category) qs.set('category', params.category);
+    if (params?.store) qs.set('store', params.store);
+    const q = qs.toString();
+    return request<{ items: MartCompareItem[] }>(`/mart/compare${q ? `?${q}` : ''}`);
+  },
+
+  // 킹 (승하 전용 — 다른 계정은 404)
+  getKingSummary: () => request<{ total: number; pendingTranscript: number }>('/king/summary'),
+  getKingRecordings: (params?: { q?: string; status?: 'pending' | 'done' | 'error' }) => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.status) qs.set('status', params.status);
+    const q = qs.toString();
+    return request<{ recordings: KingRecording[] }>(`/king/recordings${q ? `?${q}` : ''}`);
+  },
+  uploadKingRecording: (
+    file: Blob,
+    filename: string,
+    meta?: { recordedAt?: string; durationSec?: number; lat?: number; lng?: number; memo?: string },
+  ) => {
+    const fd = new FormData();
+    fd.append('file', file, filename);
+    if (meta?.recordedAt) fd.append('recordedAt', meta.recordedAt);
+    if (meta?.durationSec != null) fd.append('durationSec', String(meta.durationSec));
+    if (meta?.lat != null && meta?.lng != null) {
+      fd.append('lat', String(meta.lat));
+      fd.append('lng', String(meta.lng));
+    }
+    if (meta?.memo) fd.append('memo', meta.memo);
+    return request<{ recording: KingRecording }>('/king/recordings', { method: 'POST', body: fd });
+  },
+  kingAudioUrl: (id: number) => `${BASE}/king/recordings/${id}/audio`,
+  updateKingRecording: (id: number, data: { memo?: string; placeName?: string | null; transcript?: string | null; transcriptStatus?: 'pending' | 'done' | 'error' }) =>
+    request<{ recording: KingRecording }>(`/king/recordings/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteKingRecording: (id: number) =>
+    request<{ ok: boolean }>(`/king/recordings/${id}`, { method: 'DELETE' }),
+
   // 집 구하기 (승하·하람 전용 — 다른 계정은 404)
   getHousing: () => request<HousingData>('/housing/listings'),
   setHousingStar: (id: string, on: boolean) =>
@@ -1992,4 +2049,102 @@ export interface TravelLogMode {
   lat?: number | null;
   lng?: number | null;
   label?: string | null;
+}
+
+// 마트 분석 (승하·하람 공용)
+export interface MartSummary {
+  pendingCount: number;
+  receiptCount: number;
+  itemCount: number;
+  storeCount: number;
+}
+
+export interface MartReceipt {
+  id: number;
+  uploaderId: number;
+  mimeType: string;
+  size: number;
+  status: 'pending' | 'done' | 'error';
+  storeName: string | null;
+  purchasedAt: string | null;
+  totalCents: number | null;
+  memo: string;
+  errorMessage: string | null;
+  analyzedAt: string | null;
+  createdAt: string;
+  itemCount: number;
+}
+
+export interface MartItem {
+  id: number;
+  receiptId: number;
+  itemName: string;
+  rawName: string;
+  category: string;
+  storeName: string;
+  purchasedAt: string;
+  priceCents: number;
+  quantity: number;
+  unitQty: number | null;
+  unitType: string | null;
+  unitLabel: string | null;
+  unitPriceCents: number | null;
+  memo: string;
+  createdAt: string;
+}
+
+export interface MartCompareStore {
+  storeName: string;
+  latestPriceCents: number;
+  minPriceCents: number;
+  latestDate: string;
+  unitLabel: string | null;
+  latestUnitPriceCents: number | null;
+  minUnitPriceCents: number | null;
+  count: number;
+}
+
+export interface MartCompareItem {
+  itemName: string;
+  category: string;
+  count: number;
+  minPriceCents: number;
+  minStore: string;
+  latestPriceCents: number;
+  latestStore: string;
+  latestDate: string;
+  unitLabel: string | null;
+  minUnitPriceCents: number | null;
+  minUnitStore: string | null;
+  stores: MartCompareStore[];
+  history: {
+    id: number;
+    receiptId: number;
+    rawName: string;
+    storeName: string;
+    purchasedAt: string;
+    priceCents: number;
+    quantity: number;
+    unitQty: number | null;
+    unitType: string | null;
+    unitLabel: string | null;
+    unitPriceCents: number | null;
+  }[];
+}
+
+// 킹 (승하 전용)
+export interface KingRecording {
+  id: number;
+  userId: number;
+  mimeType: string;
+  size: number;
+  durationSec: number | null;
+  recordedAt: string;
+  lat: number | null;
+  lng: number | null;
+  placeName: string | null;
+  transcript: string | null;
+  transcriptStatus: 'pending' | 'done' | 'error';
+  memo: string;
+  createdAt: string;
 }
