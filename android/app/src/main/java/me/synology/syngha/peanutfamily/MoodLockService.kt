@@ -70,9 +70,10 @@ class MoodLockService : Service() {
                     cardId = card.id,
                     cardKey = card.cardKey,
                     cardMessage = card.message,
-                    withSong = card.withSong
+                    withSong = card.withSong,
+                    songWho = card.songWho
                 )
-                dispatchLaunch(context, intent, hasOverlay, hasFsi, fromScreenOff, isCard = true)
+                dispatchLaunch(context, intent, hasOverlay, hasFsi, fromScreenOff, cardWho = card.songWho)
             }
             return
         }
@@ -87,13 +88,14 @@ class MoodLockService : Service() {
             cardId = card?.id ?: -1,
             cardKey = card?.cardKey,
             cardMessage = card?.message,
-            withSong = card?.withSong ?: false
+            withSong = card?.withSong ?: false,
+            songWho = card?.songWho ?: "namkong"
         )
 
         if (!fromScreenOff) {
             MoodLockPrefs.markShown(context, now)
         }
-        dispatchLaunch(context, intent, hasOverlay, hasFsi, fromScreenOff, isCard = card != null)
+        dispatchLaunch(context, intent, hasOverlay, hasFsi, fromScreenOff, cardWho = card?.songWho)
     }
 
     private fun dispatchLaunch(
@@ -102,7 +104,7 @@ class MoodLockService : Service() {
         hasOverlay: Boolean,
         hasFsi: Boolean,
         fromScreenOff: Boolean,
-        isCard: Boolean
+        cardWho: String?
     ) {
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pendingIntent = PendingIntent.getActivity(context, 8201, intent, piFlags)
@@ -111,8 +113,12 @@ class MoodLockService : Service() {
         if (hasFsi && !fromScreenOff) {
             runCatching {
                 ensureChannel()
-                val title = if (isCard) "💌 남콩 카드가 도착했어요" else "땅콩 기분 체크"
-                val text = if (isCard) "눌러서 확인해 보세요" else "눌러서 오늘의 기분을 알려주세요"
+                val title = when (cardWho) {
+                    "ddangkong" -> "💌 땅콩 카드가 도착했어요"
+                    null -> "땅콩 기분 체크"
+                    else -> "💌 남콩 카드가 도착했어요"
+                }
+                val text = if (cardWho != null) "눌러서 확인해 보세요" else "눌러서 오늘의 기분을 알려주세요"
                 val notif = NotificationCompat.Builder(context, CHANNEL_FSI_ID)
                     .setSmallIcon(R.drawable.ic_stat_peanut)
                     .setContentTitle(title)
@@ -247,7 +253,8 @@ class MoodLockService : Service() {
             if (card != null) {
                 if (card.withSong) {
                     val appCtx = applicationContext
-                    io.execute { prefetchSongIfStale(appCtx) }
+                    val who = card.songWho
+                    io.execute { prefetchSongIfStale(appCtx, who) }
                 }
                 if (!MoodLockActivity.deliverCardIfActive(card)) {
                     val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -262,16 +269,17 @@ class MoodLockService : Service() {
         return START_STICKY
     }
 
-    private fun prefetchSongIfStale(ctx: Context) {
+    private fun prefetchSongIfStale(ctx: Context, songWho: String) {
         runCatching {
-            val songFile = File(ctx.filesDir, "namkong-song.m4a")
+            val safeWho = if (songWho == "ddangkong") "ddangkong" else "namkong"
+            val songFile = File(ctx.filesDir, "song-$safeWho.m4a")
             val now = System.currentTimeMillis()
             val stale = !songFile.exists() || songFile.length() <= 0L || (now - songFile.lastModified() > 10 * 60_000L)
             if (!stale) return@runCatching
             val refresh = BackupPrefs.refreshToken(ctx) ?: return@runCatching
             val api = BackupApi(BackupPrefs.baseUrl(ctx), ctx.contentResolver)
             val access = api.refreshAccessToken(refresh) ?: return@runCatching
-            api.downloadNamkongSong(access, songFile)
+            api.downloadNamkongSong(access, songFile, safeWho)
         }
     }
 
@@ -331,13 +339,20 @@ class MoodLockService : Service() {
                     val justSeen = seenIds.toSet() + seenFailed
                     if (fetched != null && fetched.id !in justSeen && fetched.id != MoodLockPrefs.lastConsumedCardId(ctx)) {
                         if (fetched.withSong) {
-                            val songFile = File(ctx.filesDir, "namkong-song.m4a")
+                            val safeWho = if (fetched.songWho == "ddangkong") "ddangkong" else "namkong"
+                            val songFile = File(ctx.filesDir, "song-$safeWho.m4a")
                             val stale = !songFile.exists() || songFile.length() <= 0L || (now - songFile.lastModified() > 10 * 60_000L)
                             if (stale) {
-                                api.downloadNamkongSong(access, songFile)
+                                api.downloadNamkongSong(access, songFile, safeWho)
                             }
                         }
-                        val pendingCard = MoodLockPrefs.PendingCard(fetched.id, fetched.cardKey, fetched.message, fetched.withSong)
+                        val pendingCard = MoodLockPrefs.PendingCard(
+                            fetched.id,
+                            fetched.cardKey,
+                            fetched.message,
+                            fetched.withSong,
+                            fetched.songWho
+                        )
                         MoodLockPrefs.setPendingCard(ctx, pendingCard)
                         if (!MoodLockActivity.deliverCardIfActive(pendingCard)) {
                             val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager

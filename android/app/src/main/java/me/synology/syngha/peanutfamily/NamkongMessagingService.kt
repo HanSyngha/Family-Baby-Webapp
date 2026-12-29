@@ -16,13 +16,19 @@ class NamkongMessagingService : MessagingService() {
             val cardKey = data["cardKey"].orEmpty().trim()
             val message = data["message"].orEmpty().trim()
             val withSong = data["withSong"] == "1" || data["withSong"].equals("true", ignoreCase = true)
+            val rawWho = data["songWho"].orEmpty().trim()
+            val songWho = if (rawWho == "ddangkong" || rawWho == "namkong") {
+                rawWho
+            } else {
+                MoodLockPrefs.inferSongWho(cardKey)
+            }
             val appCtx = applicationContext
             if (cardId > 0 && cardKey.isNotEmpty() && message.isNotEmpty() &&
                 cardId != MoodLockPrefs.lastConsumedCardId(appCtx)
             ) {
                 MoodLockPrefs.setPendingCard(
                     appCtx,
-                    MoodLockPrefs.PendingCard(cardId, cardKey, message, withSong)
+                    MoodLockPrefs.PendingCard(cardId, cardKey, message, withSong, songWho)
                 )
                 MoodLockService.onCardArrived(appCtx)
             }

@@ -1043,13 +1043,14 @@ try {
     CREATE INDEX IF NOT EXISTS idx_mood_recorded ON mood_logs(recordedAt DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_mood_user_recorded ON mood_logs(userId, recordedAt DESC);
 
-    -- 남콩 카드 (한승하 id=1 전용 발송 → 하람 id=3 다음 잠금화면 1회 GIF 표시)
+    -- 남콩·땅콩 카드 (승하 id=1 ↔ 하람 id=3 양방향 다음 잠금화면 1회 GIF 표시)
     CREATE TABLE IF NOT EXISTS namkong_cards (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       senderId INTEGER NOT NULL,
       targetId INTEGER NOT NULL,
-      cardKey TEXT NOT NULL CHECK (cardKey IN ('apology', 'heart', 'spine', 'bow')),
+      cardKey TEXT NOT NULL CHECK (cardKey IN ('apology', 'heart', 'spine', 'bow', 'bored', 'lookup', 'massage', 'lost')),
       message TEXT NOT NULL,
+      withSong INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'seen')),
       createdAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours')),
       seenAt TEXT
@@ -1058,6 +1059,36 @@ try {
   `);
 } catch (e) { console.error('[DB] mood schema error:', e); }
 try { db.exec('ALTER TABLE namkong_cards ADD COLUMN withSong INTEGER NOT NULL DEFAULT 0'); } catch {}
+// 기존 운영 DB의 CHECK 제약조건에 땅콩 카드 4종(bored/lookup/massage/lost) 추가 마이그레이션(데이터 보존)
+try {
+  const schema = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'namkong_cards'").get() as { sql?: string } | undefined;
+  if (schema?.sql && !schema.sql.includes("'lost'")) {
+    db.exec(`
+      BEGIN IMMEDIATE;
+      CREATE TABLE namkong_cards_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        senderId INTEGER NOT NULL,
+        targetId INTEGER NOT NULL,
+        cardKey TEXT NOT NULL CHECK (cardKey IN ('apology', 'heart', 'spine', 'bow', 'bored', 'lookup', 'massage', 'lost')),
+        message TEXT NOT NULL,
+        withSong INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'seen')),
+        createdAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours')),
+        seenAt TEXT
+      );
+      INSERT INTO namkong_cards_new (id, senderId, targetId, cardKey, message, withSong, status, createdAt, seenAt)
+        SELECT id, senderId, targetId, cardKey, message, COALESCE(withSong, 0), status, createdAt, seenAt FROM namkong_cards;
+      DROP TABLE namkong_cards;
+      ALTER TABLE namkong_cards_new RENAME TO namkong_cards;
+      CREATE INDEX IF NOT EXISTS idx_namkong_target_status ON namkong_cards(targetId, status, id ASC);
+      COMMIT;
+    `);
+    console.log('[DB] Migrated namkong_cards CHECK constraint for ddangkong cards');
+  }
+} catch (e) {
+  try { db.exec('ROLLBACK'); } catch {}
+  console.error('[DB] namkong_cards migration error:', e);
+}
 
 // ============================================================
 // 사진·영상 위치(장소) — 가족앱(관리자 2명) 전용.

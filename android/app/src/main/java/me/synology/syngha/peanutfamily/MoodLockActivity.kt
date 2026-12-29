@@ -49,6 +49,7 @@ class MoodLockActivity : AppCompatActivity() {
     private var cardKey: String? = null
     private var cardMessage: String? = null
     private var withSong = false
+    private var songWho = "namkong"
     private var songMutedByUser = false
     private var songPlaying = false
     private var songDownloading = false
@@ -76,6 +77,7 @@ class MoodLockActivity : AppCompatActivity() {
         private const val EXTRA_CARD_KEY = "namkong_card_key"
         private const val EXTRA_CARD_MESSAGE = "namkong_card_message"
         private const val EXTRA_WITH_SONG = "namkong_with_song"
+        private const val EXTRA_SONG_WHO = "namkong_song_who"
 
         @Volatile
         var isActive: Boolean = false
@@ -100,14 +102,22 @@ class MoodLockActivity : AppCompatActivity() {
             "apology" to "남콩 님께서 사과를 보내셨습니다",
             "heart" to "남콩 님께서 하트를 보내셨습니다",
             "spine" to "남콩 님께서 등꼴을 내 놓았습니다",
-            "bow" to "남콩 님께서 엉덩이를 하늘 높이 들어 머리의 상대적 낮음을 표현하셨습니다"
+            "bow" to "남콩 님께서 엉덩이를 하늘 높이 들어 머리의 상대적 낮음을 표현하셨습니다",
+            "bored" to "땅콩이 심심풀이 땅콩을 자처했습니다.",
+            "lookup" to "짜리몽땅콩이 남콩을 올려다봅니다.",
+            "massage" to "땅콩이 다리를 주물러달라고 내밉니다.",
+            "lost" to "땅콩이 남콩이 없어 길을 잃었습니다."
         )
 
         private val CARD_BUTTON_LABELS = mapOf(
             "apology" to "🍎 남콩의 사과 받기",
             "heart" to "💗 남콩의 하트 받기",
             "spine" to "🦴 남콩의 등골 빨아먹기",
-            "bow" to "🙇 남콩의 그랜절 받아주기"
+            "bow" to "🙇 남콩의 그랜절 받아주기",
+            "bored" to "🥜 심심한 땅콩 놀아주기",
+            "lookup" to "🥺 짜리몽땅콩 쓰담쓰담",
+            "massage" to "💆 땅콩 다리 주물러주기",
+            "lost" to "🏃 길 잃은 땅콩 데리러 가기"
         )
 
         fun intentFor(
@@ -117,13 +127,15 @@ class MoodLockActivity : AppCompatActivity() {
             cardId: Int = -1,
             cardKey: String? = null,
             cardMessage: String? = null,
-            withSong: Boolean = false
+            withSong: Boolean = false,
+            songWho: String = "namkong"
         ): Intent =
             Intent(ctx, MoodLockActivity::class.java).apply {
                 putExtra(EXTRA_PREVIEW, preview)
                 putExtra(EXTRA_SHOW_MOOD, showMood)
                 putExtra(EXTRA_CARD_ID, cardId)
                 putExtra(EXTRA_WITH_SONG, withSong)
+                putExtra(EXTRA_SONG_WHO, songWho)
                 if (!cardKey.isNullOrEmpty()) putExtra(EXTRA_CARD_KEY, cardKey)
                 val resolvedMsg = cardMessage ?: cardKey?.let { CARD_MESSAGES[it] }
                 if (!resolvedMsg.isNullOrEmpty()) putExtra(EXTRA_CARD_MESSAGE, resolvedMsg)
@@ -226,6 +238,12 @@ class MoodLockActivity : AppCompatActivity() {
         cardMessage = src?.getStringExtra(EXTRA_CARD_MESSAGE)
             ?: cardKey?.let { CARD_MESSAGES[it] }
         withSong = src?.getBooleanExtra(EXTRA_WITH_SONG, false) ?: false
+        val rawWho = src?.getStringExtra(EXTRA_SONG_WHO)
+        songWho = if (rawWho == "ddangkong" || rawWho == "namkong") {
+            rawWho
+        } else {
+            MoodLockPrefs.inferSongWho(cardKey)
+        }
         songMutedByUser = false
         answered = false
         cardHandled = false
@@ -278,6 +296,10 @@ class MoodLockActivity : AppCompatActivity() {
             "heart" -> R.drawable.namkong_heart
             "spine" -> R.drawable.namkong_spine
             "bow" -> R.drawable.namkong_bow
+            "bored" -> R.drawable.namkong_bored
+            "lookup" -> R.drawable.namkong_lookup
+            "massage" -> R.drawable.namkong_massage
+            "lost" -> R.drawable.namkong_lost
             else -> {
                 box.visibility = View.GONE
                 okBtn.visibility = View.GONE
@@ -336,7 +358,8 @@ class MoodLockActivity : AppCompatActivity() {
     }
 
     private fun updateSongButton() {
-        songBtn.text = if (songPlaying) "🔊 화해쏭 끄기" else "🔇 화해쏭 다시 듣기"
+        val label = if (songWho == "ddangkong") "오 슉슉남콩" else "화해쏭"
+        songBtn.text = if (songPlaying) "🔊 $label 끄기" else "🔇 $label 다시 듣기"
     }
 
     private fun isScreenInteractive(): Boolean {
@@ -352,7 +375,8 @@ class MoodLockActivity : AppCompatActivity() {
 
     private fun startSongIfNeeded() {
         if (!withSong || answered || songPlaying || cardKey.isNullOrEmpty()) return
-        val songFile = File(filesDir, "namkong-song.m4a")
+        val safeWho = if (songWho == "ddangkong") "ddangkong" else "namkong"
+        val songFile = File(filesDir, "song-$safeWho.m4a")
         if (songFile.exists() && songFile.length() > 0L) {
             playSongFile(songFile)
             return
@@ -365,7 +389,7 @@ class MoodLockActivity : AppCompatActivity() {
                 val refresh = BackupPrefs.refreshToken(appCtx) ?: return@runCatching false
                 val api = BackupApi(BackupPrefs.baseUrl(appCtx), appCtx.contentResolver)
                 val access = api.refreshAccessToken(refresh) ?: return@runCatching false
-                api.downloadNamkongSong(access, songFile)
+                api.downloadNamkongSong(access, songFile, safeWho)
             }.getOrDefault(false)
             handler.post {
                 songDownloading = false
@@ -417,6 +441,7 @@ class MoodLockActivity : AppCompatActivity() {
         cardKey = card.cardKey
         cardMessage = card.message
         withSong = card.withSong
+        songWho = card.songWho
         songMutedByUser = false
         answered = false
         cardHandled = false

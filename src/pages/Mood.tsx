@@ -37,8 +37,22 @@ const NAMKONG_OPTIONS: ReadonlyArray<{
   { key: 'bow', label: '그랜절', message: '남콩 님께서 엉덩이를 하늘 높이 들어 머리의 상대적 낮음을 표현하셨습니다', gif: '/icons/namkong/bow.gif', bg: '#E0F2FE', border: '#7DD3FC' },
 ];
 
-const NAMKONG_BY_KEY: Record<NamkongCardKey, (typeof NAMKONG_OPTIONS)[number]> = Object.fromEntries(
-  NAMKONG_OPTIONS.map(c => [c.key, c]),
+const DDANGKONG_OPTIONS: ReadonlyArray<{
+  key: NamkongCardKey;
+  label: string;
+  message: string;
+  gif: string;
+  bg: string;
+  border: string;
+}> = [
+  { key: 'bored', label: '심심풀이 땅콩', message: '땅콩이 심심풀이 땅콩을 자처했습니다.', gif: '/icons/namkong/bored.gif', bg: '#FEF3C7', border: '#FCD34D' },
+  { key: 'lookup', label: '짜리몽땅콩', message: '짜리몽땅콩이 남콩을 올려다봅니다.', gif: '/icons/namkong/lookup.gif', bg: '#FCE7F3', border: '#F9A8D4' },
+  { key: 'massage', label: '다리 주물러줘', message: '땅콩이 다리를 주물러달라고 내밉니다.', gif: '/icons/namkong/massage.gif', bg: '#DCFCE7', border: '#86EFAC' },
+  { key: 'lost', label: '길 잃은 땅콩', message: '땅콩이 남콩이 없어 길을 잃었습니다.', gif: '/icons/namkong/lost.gif', bg: '#E0F2FE', border: '#7DD3FC' },
+];
+
+const CARD_BY_KEY: Record<NamkongCardKey, (typeof NAMKONG_OPTIONS)[number]> = Object.fromEntries(
+  [...NAMKONG_OPTIONS, ...DDANGKONG_OPTIONS].map(c => [c.key, c]),
 ) as Record<NamkongCardKey, (typeof NAMKONG_OPTIONS)[number]>;
 
 const COOLDOWN_CHOICES = [
@@ -68,7 +82,13 @@ function getCurrentCoords(): Promise<{ lat: number; lng: number } | null> {
 }
 
 export default function Mood({ user }: { user: User }) {
-  const isNamkongSender = user.id === 1;
+  const senderRole: 'namkong' | 'ddangkong' | null =
+    user.id === 1 ? 'namkong' : user.id === 3 ? 'ddangkong' : null;
+  const isCardSender = senderRole !== null;
+  const cardOptions = senderRole === 'ddangkong' ? DDANGKONG_OPTIONS : NAMKONG_OPTIONS;
+  const targetName = senderRole === 'ddangkong' ? '승하님' : '하람님';
+  const songTitle = senderRole === 'ddangkong' ? '🎵 오 슉슉남콩 같이 쏘기' : '🎵 화해쏭 같이 쏘기';
+  const sectionTitle = senderRole === 'ddangkong' ? '땅콩 카드 보내기 (하람 전용)' : '남콩 카드 보내기 (승하 전용)';
   const [summary, setSummary] = useState<MoodSummary | null>(null);
   const [logs, setLogs] = useState<MoodLog[]>([]);
   const [loading, setLoading] = useState(true);
@@ -95,8 +115,8 @@ export default function Mood({ user }: { user: User }) {
       const [s, l, c, songSt] = await Promise.all([
         api.getMoodSummary(),
         api.getMoodLogs({ limit: 100 }),
-        isNamkongSender ? api.getNamkongCards().catch(() => ({ cards: [] as NamkongCard[] })) : Promise.resolve(null),
-        isNamkongSender ? api.getNamkongSongStatus().catch(() => ({ hasSong: false, size: 0 })) : Promise.resolve(null),
+        senderRole ? api.getNamkongCards().catch(() => ({ cards: [] as NamkongCard[] })) : Promise.resolve(null),
+        senderRole ? api.getNamkongSongStatus(senderRole).catch(() => ({ hasSong: false, size: 0 })) : Promise.resolve(null),
       ]);
       setSummary(s);
       setLogs(l.logs);
@@ -110,7 +130,7 @@ export default function Mood({ user }: { user: User }) {
     } finally {
       setLoading(false);
     }
-  }, [isNamkongSender]);
+  }, [senderRole]);
 
   useEffect(() => {
     return () => {
@@ -130,11 +150,11 @@ export default function Mood({ user }: { user: User }) {
       return;
     }
     if (!songAudioRef.current) {
-      const audio = new Audio(api.namkongSongUrl());
+      const audio = new Audio(api.namkongSongUrl(senderRole || 'namkong'));
       audio.onended = () => setPlayingSong(false);
       audio.onerror = () => {
         setPlayingSong(false);
-        setNotice('화해쏭을 재생하지 못했어요.');
+        setNotice('노래를 재생하지 못했어요.');
       };
       songAudioRef.current = audio;
     }
@@ -143,7 +163,7 @@ export default function Mood({ user }: { user: User }) {
       .then(() => setPlayingSong(true))
       .catch(() => {
         setPlayingSong(false);
-        setNotice('화해쏭을 재생하지 못했어요.');
+        setNotice('노래를 재생하지 못했어요.');
       });
   };
 
@@ -254,17 +274,18 @@ export default function Mood({ user }: { user: User }) {
   };
 
   const handleSendCard = async (cardKey: NamkongCardKey) => {
-    if (!isNamkongSender || sendingCard) return;
+    if (!isCardSender || sendingCard) return;
     setSendingCard(cardKey);
     setNotice(null);
     try {
       const sendWithSong = hasSong && withSong;
       await api.sendNamkongCard(cardKey, sendWithSong);
-      const label = NAMKONG_BY_KEY[cardKey].label;
+      const label = CARD_BY_KEY[cardKey].label;
+      const songWord = senderRole === 'ddangkong' ? '오 슉슉남콩' : '화해쏭';
       setNotice(
         sendWithSong
-          ? `「${label}」 카드를 화해쏭과 함께 보냈어요. 하람님 폰 다음 잠금화면에 바로 떠요.`
-          : `「${label}」 카드를 보냈어요. 하람님 폰 다음 잠금화면에 바로 떠요.`,
+          ? `「${label}」 카드를 ${songWord}과 함께 보냈어요. ${targetName} 폰 다음 잠금화면에 바로 떠요.`
+          : `「${label}」 카드를 보냈어요. ${targetName} 폰 다음 잠금화면에 바로 떠요.`,
       );
       const c = await api.getNamkongCards();
       setSentCards(c.cards);
@@ -324,18 +345,18 @@ export default function Mood({ user }: { user: User }) {
         </div>
       </section>
 
-      {isNamkongSender && (
-        <section className={styles.namkongCard} aria-label="남콩 카드 보내기">
+      {isCardSender && (
+        <section className={styles.namkongCard} aria-label={sectionTitle}>
           <div className={styles.namkongHead}>
             <div>
-              <h2 className={styles.namkongTitle}>남콩 카드 보내기 (승하 전용)</h2>
-              <p className={styles.namkongDesc}>보내기를 누르면 기분 체크 주기와 무관하게 하람님 폰 다음 잠금화면에 바로 1회 떠요</p>
+              <h2 className={styles.namkongTitle}>{sectionTitle}</h2>
+              <p className={styles.namkongDesc}>보내기를 누르면 기분 체크 주기와 무관하게 {targetName} 폰 다음 잠금화면에 바로 1회 떠요</p>
             </div>
           </div>
 
           <div className={styles.namkongSongBar}>
             <div className={styles.namkongSongInfo}>
-              <span className={styles.namkongSongLabel}>🎵 화해쏭 같이 쏘기</span>
+              <span className={styles.namkongSongLabel}>{songTitle}</span>
               <span className={styles.namkongSongSub}>
                 {hasSong ? '잠금화면 열릴 때 내 목소리 자동 재생' : '아직 등록된 음원이 없어요'}
               </span>
@@ -354,7 +375,7 @@ export default function Mood({ user }: { user: User }) {
                 type="button"
                 role="switch"
                 aria-checked={withSong}
-                aria-label="화해쏭 같이 쏘기"
+                aria-label={songTitle}
                 disabled={!hasSong}
                 className={`${styles.switchBtn} ${withSong ? styles.switchOn : ''}`}
                 onClick={() => setWithSong(v => !v)}
@@ -365,7 +386,7 @@ export default function Mood({ user }: { user: User }) {
           </div>
 
           <div className={styles.namkongGrid}>
-            {NAMKONG_OPTIONS.map(opt => (
+            {cardOptions.map(opt => (
               <div
                 key={opt.key}
                 className={styles.namkongItem}
@@ -402,7 +423,7 @@ export default function Mood({ user }: { user: User }) {
               <div className={styles.namkongHistoryTitle}>최근 보낸 카드</div>
               <div className={styles.namkongHistoryList}>
                 {sentCards.slice(0, 5).map(c => {
-                  const meta = NAMKONG_BY_KEY[c.cardKey];
+                  const meta = CARD_BY_KEY[c.cardKey];
                   const sentTime = c.createdAt.slice(5, 16).replace('-', '/');
                   const seenTime = c.seenAt ? c.seenAt.slice(11, 16) : '';
                   return (
@@ -430,7 +451,7 @@ export default function Mood({ user }: { user: User }) {
             <div className={styles.lockText}>
               <div className={styles.lockTitle}>잠금화면 기분 체크</div>
               <div className={styles.lockDesc}>
-                화면을 켤 때 땅콩 기분 선택창을 띄워요 (꺼도 남콩 카드는 바로 뜸)
+                화면을 켤 때 땅콩 기분 선택창을 띄워요 (꺼도 남콩·땅콩 카드는 바로 뜸)
               </div>
             </div>
             <button

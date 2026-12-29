@@ -440,6 +440,7 @@ class PeanutBackupPlugin : Plugin() {
     fun previewNamkongCard(call: PluginCall) {
         val cardKey = call.getString("cardKey") ?: "apology"
         val withSong = call.getBoolean("withSong") ?: false
+        val songWho = MoodLockPrefs.inferSongWho(cardKey)
         runCatching {
             context.startActivity(
                 MoodLockActivity.intentFor(
@@ -448,7 +449,8 @@ class PeanutBackupPlugin : Plugin() {
                     showMood = false,
                     cardId = -1,
                     cardKey = cardKey,
-                    withSong = withSong
+                    withSong = withSong,
+                    songWho = songWho
                 )
             )
         }

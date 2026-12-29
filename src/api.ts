@@ -1543,12 +1543,12 @@ export const api = {
   deleteMoodLog: (id: number) =>
     request<{ ok: boolean }>(`/mood/logs/${id}`, { method: 'DELETE' }),
 
-  // 남콩 카드 (한승하 전용 발송 → 하람 다음 잠금화면 1회 표시)
+  // 남콩·땅콩 카드 (승하 ↔ 하람 양방향 다음 잠금화면 1회 표시)
   sendNamkongCard: (cardKey: NamkongCardKey, withSong = false) =>
     request<{ card: NamkongCard }>('/mood/cards', { method: 'POST', body: JSON.stringify({ cardKey, withSong }) }),
-  getNamkongSongStatus: () =>
-    request<{ hasSong: boolean; size: number }>('/mood/song/status'),
-  namkongSongUrl: () => `${BASE}/mood/song`,
+  getNamkongSongStatus: (who?: 'namkong' | 'ddangkong') =>
+    request<{ hasSong: boolean; size: number; who?: 'namkong' | 'ddangkong' }>(`/mood/song/status${who ? `?who=${who}` : ''}`),
+  namkongSongUrl: (who?: 'namkong' | 'ddangkong') => `${BASE}/mood/song${who ? `?who=${who}` : ''}`,
   getNamkongCards: () =>
     request<{ cards: NamkongCard[] }>('/mood/cards'),
   getPendingNamkongCard: () =>
@@ -2233,7 +2233,9 @@ export interface MoodSummary {
   recentCounts: Record<MoodKey, number>;
 }
 
-export type NamkongCardKey = 'apology' | 'heart' | 'spine' | 'bow';
+export type NamkongCardKey =
+  | 'apology' | 'heart' | 'spine' | 'bow'
+  | 'bored' | 'lookup' | 'massage' | 'lost';
 
 export interface NamkongCard {
   id: number;
@@ -2242,6 +2244,7 @@ export interface NamkongCard {
   cardKey: NamkongCardKey;
   message: string;
   withSong?: boolean;
+  songWho?: 'namkong' | 'ddangkong';
   status: 'pending' | 'seen';
   createdAt: string;
   seenAt: string | null;

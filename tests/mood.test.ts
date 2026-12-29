@@ -13,6 +13,7 @@ const repo = process.cwd();
 process.chdir(dir);
 process.env.JWT_SECRET = 'test-secret';
 process.env.NAMKONG_SONG_PATH = path.join(dir, 'namkong-song.m4a');
+process.env.DDANGKONG_SONG_PATH = path.join(dir, 'ddangkong-song.m4a');
 
 const { default: db } = await import('../server/db.js');
 const { registerMoodRoutes } = await import('../server/routes/mood.js');
@@ -108,16 +109,8 @@ test('기분 등록 · 오프라인 위치 변환 · 날짜 조회 · 수정 · 
   assert.equal(del.statusCode, 200);
 });
 
-test('남콩 카드는 승하(1)만 보내고, 하람(3)의 pending 조회 → 확인 처리로 1회 소진된다', async () => {
-  // 권한 확인: 하람·제3자는 발송/이력 불가
-  assert.equal(
-    (await app.inject({ method: 'POST', url: '/api/mood/cards', headers: authHeader(MOM), payload: { cardKey: 'apology' } })).statusCode,
-    404,
-  );
-  assert.equal(
-    (await app.inject({ method: 'GET', url: '/api/mood/cards', headers: authHeader(MOM) })).statusCode,
-    404,
-  );
+test('남콩·땅콩 카드는 승하(1)↔하람(3) 양방향 전용 카드만 보내고 pending → 확인 처리로 1회 소진된다', async () => {
+  // 권한 확인: 제3자는 발송 불가
   const otherSend = (await app.inject({
     method: 'POST',
     url: '/api/mood/cards',
@@ -126,7 +119,15 @@ test('남콩 카드는 승하(1)만 보내고, 하람(3)의 pending 조회 → �
   })).statusCode;
   assert.equal(otherSend === 403 || otherSend === 404, true);
 
-  // 잘못된 카드 키 거절
+  // 본인 전용이 아닌 카드 키·잘못된 카드 키 거절
+  assert.equal(
+    (await app.inject({ method: 'POST', url: '/api/mood/cards', headers: authHeader(MOM), payload: { cardKey: 'apology' } })).statusCode,
+    400,
+  );
+  assert.equal(
+    (await app.inject({ method: 'POST', url: '/api/mood/cards', headers: authHeader(DAD), payload: { cardKey: 'bored' } })).statusCode,
+    400,
+  );
   assert.equal(
     (await app.inject({ method: 'POST', url: '/api/mood/cards', headers: authHeader(DAD), payload: { cardKey: 'invalid' } })).statusCode,
     400,
@@ -143,6 +144,7 @@ test('남콩 카드는 승하(1)만 보내고, 하람(3)의 pending 조회 → �
   const card = sent.json().card;
   assert.equal(card.senderId, DAD);
   assert.equal(card.targetId, MOM);
+  assert.equal(card.songWho, 'namkong');
   assert.equal(card.withSong, true);
   assert.equal(card.status, 'pending');
   assert.equal(card.message, '남콩 님께서 엉덩이를 하늘 높이 들어 머리의 상대적 낮음을 표현하셨습니다');
@@ -151,6 +153,7 @@ test('남콩 카드는 승하(1)만 보내고, 하람(3)의 pending 조회 → �
   const p1 = await app.inject({ method: 'GET', url: '/api/mood/cards/pending', headers: authHeader(MOM) });
   assert.equal(p1.statusCode, 200);
   assert.equal(p1.json().card?.id, card.id);
+  assert.equal(p1.json().card?.songWho, 'namkong');
   assert.equal(p1.json().card?.withSong, true);
 
   // 승하 pending 조회 → null (타깃이 아님)
@@ -175,9 +178,39 @@ test('남콩 카드는 승하(1)만 보내고, 하람(3)의 pending 조회 → �
   assert.equal(list.json().cards[0].id, card.id);
   assert.equal(list.json().cards[0].status, 'seen');
   assert.equal(list.json().cards[0].withSong, true);
+
+  // 하람이 땅콩 카드 4종 중 하나 발송 (오 슉슉남콩 포함) → 승하 pending → seen
+  const dSent = await app.inject({
+    method: 'POST',
+    url: '/api/mood/cards',
+    headers: authHeader(MOM),
+    payload: { cardKey: 'lost', withSong: true },
+  });
+  assert.equal(dSent.statusCode, 201);
+  const dCard = dSent.json().card;
+  assert.equal(dCard.senderId, MOM);
+  assert.equal(dCard.targetId, DAD);
+  assert.equal(dCard.songWho, 'ddangkong');
+  assert.equal(dCard.message, '땅콩이 남콩이 없어 길을 잃었습니다.');
+
+  const dp1 = await app.inject({ method: 'GET', url: '/api/mood/cards/pending', headers: authHeader(DAD) });
+  assert.equal(dp1.statusCode, 200);
+  assert.equal(dp1.json().card?.id, dCard.id);
+  assert.equal(dp1.json().card?.songWho, 'ddangkong');
+  assert.equal(dp1.json().card?.withSong, true);
+
+  const dSeen = await app.inject({ method: 'POST', url: `/api/mood/cards/${dCard.id}/seen`, headers: authHeader(DAD) });
+  assert.equal(dSeen.statusCode, 200);
+  assert.equal(dSeen.json().card.status, 'seen');
+
+  const dList = await app.inject({ method: 'GET', url: '/api/mood/cards', headers: authHeader(MOM) });
+  assert.equal(dList.statusCode, 200);
+  assert.equal(dList.json().cards.length, 1);
+  assert.equal(dList.json().cards[0].id, dCard.id);
+  assert.equal(dList.json().cards[0].status, 'seen');
 });
 
-test('남콩 화해쏭 음원: 승하(1)만 업로드, 승하·하람 스트리밍(Range 포함), 그 외 거절', async () => {
+test('남콩 화해쏭·땅콩 오 슉슉남콩 음원: 업로드 권한 및 Range 206 스트리밍', async () => {
   const init = (await app.inject({ method: 'GET', url: '/api/mood/song/status', headers: authHeader(DAD) })).json();
   assert.equal(init.hasSong, false);
 
@@ -189,15 +222,34 @@ test('남콩 화해쏭 음원: 승하(1)만 업로드, 승하·하람 스트리�
   ]);
   const headers = { 'content-type': `multipart/form-data; boundary=${boundary}` };
 
-  // 하람 업로드 거절
+  // 남콩 음원: 하람 업로드 거절, 승하 성공
   assert.equal((await app.inject({ method: 'PUT', url: '/api/mood/song', headers: { ...authHeader(MOM), ...headers }, payload })).statusCode, 404);
-  // 승하 업로드 성공
   const up = await app.inject({ method: 'PUT', url: '/api/mood/song', headers: { ...authHeader(DAD), ...headers }, payload });
   assert.equal(up.statusCode, 200);
   assert.equal(up.json().ok, true);
 
   const st = (await app.inject({ method: 'GET', url: '/api/mood/song/status', headers: authHeader(MOM) })).json();
   assert.equal(st.hasSong, true);
+
+  // 땅콩 음원: 하람 업로드 성공, 승하 Range 206 스트리밍
+  const dPayload = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="ddangkong.m4a"\r\nContent-Type: audio/mp4\r\n\r\n`),
+    Buffer.from('wife-audio-bytes-0123456789'),
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  const dUp = await app.inject({ method: 'PUT', url: '/api/mood/song?who=ddangkong', headers: { ...authHeader(MOM), ...headers }, payload: dPayload });
+  assert.equal(dUp.statusCode, 200);
+  assert.equal(dUp.json().ok, true);
+
+  const dSt = (await app.inject({ method: 'GET', url: '/api/mood/song/status?who=ddangkong', headers: authHeader(DAD) })).json();
+  assert.equal(dSt.hasSong, true);
+
+  const dStream = await app.inject({
+    method: 'GET', url: '/api/mood/song?who=ddangkong',
+    headers: { ...authHeader(DAD), range: 'bytes=0-3' },
+  });
+  assert.equal(dStream.statusCode, 206);
+  assert.equal(dStream.rawPayload.toString(), 'wife');
 
   // Range 206 스트리밍
   const stream = await app.inject({

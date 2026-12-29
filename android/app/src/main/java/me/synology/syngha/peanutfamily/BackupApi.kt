@@ -568,9 +568,15 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
         } catch (e: Exception) { 0 }
     }
 
-    data class NamkongCardData(val id: Int, val cardKey: String, val message: String, val withSong: Boolean = false)
+    data class NamkongCardData(
+        val id: Int,
+        val cardKey: String,
+        val message: String,
+        val withSong: Boolean = false,
+        val songWho: String = "namkong"
+    )
 
-    /** 대기 중인 남콩 카드 1건 조회. 없거나 오류면 null. */
+    /** 대기 중인 남콩·땅콩 카드 1건 조회. 없거나 오류면 null. */
     fun fetchPendingNamkongCard(accessToken: String): NamkongCardData? {
         return try {
             val req = Request.Builder()
@@ -586,17 +592,24 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
                 val key = card.optString("cardKey", "")
                 val msg = card.optString("message", "")
                 val withSong = card.optBoolean("withSong", false) || card.optInt("withSong", 0) == 1
-                if (id <= 0 || key.isEmpty() || msg.isEmpty()) null else NamkongCardData(id, key, msg, withSong)
+                val rawWho = card.optString("songWho", "")
+                val songWho = if (rawWho == "ddangkong" || rawWho == "namkong") {
+                    rawWho
+                } else {
+                    MoodLockPrefs.inferSongWho(key)
+                }
+                if (id <= 0 || key.isEmpty() || msg.isEmpty()) null else NamkongCardData(id, key, msg, withSong, songWho)
             }
         } catch (e: Exception) { null }
     }
 
-    /** 남콩 화해쏭 음원 내려받기(원자적 교체). 성공 시 true. */
-    fun downloadNamkongSong(accessToken: String, destFile: File): Boolean {
+    /** 남콩 화해쏭 / 땅콩 오 슉슉남콩 음원 내려받기(원자적 교체). 성공 시 true. */
+    fun downloadNamkongSong(accessToken: String, destFile: File, songWho: String = "namkong"): Boolean {
+        val safeWho = if (songWho == "ddangkong") "ddangkong" else "namkong"
         val tmp = File("${destFile.path}.tmp")
         return try {
             val req = Request.Builder()
-                .url("$baseUrl/api/mood/song")
+                .url("$baseUrl/api/mood/song?who=$safeWho")
                 .header("Authorization", "Bearer $accessToken")
                 .get()
                 .build()
