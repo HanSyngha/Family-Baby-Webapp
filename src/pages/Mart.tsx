@@ -48,7 +48,195 @@ export default function Mart() {
   const [notice, setNotice] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ receipt: MartReceipt; items: MartItem[] } | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [zoomOpen, setZoomOpen] = useState(false);
+  const [zoomScale, setZoomScale] = useState(1);
+  const [zoomOffset, setZoomOffset] = useState({ x: 0, y: 0 });
   const fileRef = useRef<HTMLInputElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const gestureRef = useRef<{
+    pinching: boolean;
+    startDist: number;
+    startScale: number;
+    dragging: boolean;
+    moved: boolean;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    lastTapAt: number;
+  }>({
+    pinching: false,
+    startDist: 0,
+    startScale: 1,
+    dragging: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
+    origX: 0,
+    origY: 0,
+    lastTapAt: 0,
+  });
+
+  const clampOffset = useCallback((x: number, y: number, scale: number) => {
+    if (scale <= 1) return { x: 0, y: 0 };
+    const rect = viewportRef.current?.getBoundingClientRect();
+    const vw = rect?.width || window.innerWidth;
+    const vh = rect?.height || window.innerHeight;
+    const maxX = (vw * (scale - 1)) / 2 + 120;
+    const maxY = (vh * (scale - 1)) / 2 + 240;
+    return {
+      x: Math.max(-maxX, Math.min(maxX, x)),
+      y: Math.max(-maxY, Math.min(maxY, y)),
+    };
+  }, []);
+
+  const resetZoom = useCallback(() => {
+    setZoomScale(1);
+    setZoomOffset({ x: 0, y: 0 });
+  }, []);
+
+  const openZoom = useCallback(() => {
+    resetZoom();
+    setZoomOpen(true);
+  }, [resetZoom]);
+
+  const closeZoom = useCallback(() => {
+    setZoomOpen(false);
+    resetZoom();
+  }, [resetZoom]);
+
+  const closeDetail = useCallback(() => {
+    setZoomOpen(false);
+    resetZoom();
+    setDetail(null);
+  }, [resetZoom]);
+
+  const applyScale = useCallback((nextRaw: number) => {
+    const next = Math.max(1, Math.min(5, Number(nextRaw.toFixed(2))));
+    setZoomScale(next);
+    setZoomOffset(prev => (next <= 1 ? { x: 0, y: 0 } : clampOffset(prev.x, prev.y, next)));
+  }, [clampOffset]);
+
+  const stepZoom = useCallback((delta: number) => {
+    setZoomScale(prev => {
+      const next = Math.max(1, Math.min(5, Number((prev + delta).toFixed(2))));
+      setZoomOffset(off => (next <= 1 ? { x: 0, y: 0 } : clampOffset(off.x, off.y, next)));
+      return next;
+    });
+  }, [clampOffset]);
+
+  useEffect(() => {
+    if (!detail && !zoomOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (zoomOpen) closeZoom();
+      else if (detail) closeDetail();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [detail, zoomOpen, closeZoom, closeDetail]);
+
+  const touchDist = (t1: React.Touch, t2: React.Touch) =>
+    Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const g = gestureRef.current;
+    if (e.touches.length === 2) {
+      g.pinching = true;
+      g.dragging = false;
+      g.startDist = touchDist(e.touches[0], e.touches[1]);
+      g.startScale = zoomScale;
+      return;
+    }
+    if (e.touches.length === 1) {
+      g.pinching = false;
+      g.dragging = true;
+      g.moved = false;
+      g.startX = e.touches[0].clientX;
+      g.startY = e.touches[0].clientY;
+      g.origX = zoomOffset.x;
+      g.origY = zoomOffset.y;
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const g = gestureRef.current;
+    if (g.pinching && e.touches.length === 2 && g.startDist > 0) {
+      const ratio = touchDist(e.touches[0], e.touches[1]) / g.startDist;
+      applyScale(g.startScale * ratio);
+      return;
+    }
+    if (g.dragging && e.touches.length === 1) {
+      const dx = e.touches[0].clientX - g.startX;
+      const dy = e.touches[0].clientY - g.startY;
+      if (Math.hypot(dx, dy) > 8) g.moved = true;
+      if (zoomScale > 1) {
+        setZoomOffset(clampOffset(g.origX + dx, g.origY + dy, zoomScale));
+      }
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const g = gestureRef.current;
+    if (g.pinching && e.touches.length < 2) {
+      g.pinching = false;
+      if (e.touches.length === 1) {
+        g.dragging = true;
+        g.moved = true;
+        g.startX = e.touches[0].clientX;
+        g.startY = e.touches[0].clientY;
+        g.origX = zoomOffset.x;
+        g.origY = zoomOffset.y;
+      }
+      return;
+    }
+    if (g.dragging && e.touches.length === 0) {
+      const wasTap = !g.moved;
+      g.dragging = false;
+      if (wasTap) {
+        const now = Date.now();
+        if (now - g.lastTapAt < 300) {
+          g.lastTapAt = 0;
+          if (zoomScale > 1) resetZoom();
+          else {
+            setZoomScale(2.5);
+            setZoomOffset({ x: 0, y: 0 });
+          }
+        } else {
+          g.lastTapAt = now;
+        }
+      }
+    }
+  };
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const g = gestureRef.current;
+    g.dragging = true;
+    g.moved = false;
+    g.startX = e.clientX;
+    g.startY = e.clientY;
+    g.origX = zoomOffset.x;
+    g.origY = zoomOffset.y;
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const g = gestureRef.current;
+    if (!g.dragging || zoomScale <= 1) return;
+    const dx = e.clientX - g.startX;
+    const dy = e.clientY - g.startY;
+    if (Math.hypot(dx, dy) > 4) g.moved = true;
+    setZoomOffset(clampOffset(g.origX + dx, g.origY + dy, zoomScale));
+  };
+
+  const handleMouseUp = () => {
+    gestureRef.current.dragging = false;
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    stepZoom(e.deltaY < 0 ? 0.25 : -0.25);
+  };
 
   const loadAll = useCallback(async (opts?: { q?: string; cat?: string; rf?: 'all' | 'pending' | 'done' }) => {
     const q = opts?.q ?? query;
@@ -121,6 +309,8 @@ export default function Mart() {
     try {
       await api.deleteMartReceipt(id);
       setDetail(null);
+      setZoomOpen(false);
+      resetZoom();
       await loadAll();
     } catch {
       setNotice('삭제하지 못했어요. 잠시 후 다시 시도해 주세요.');
@@ -344,7 +534,7 @@ export default function Mart() {
       )}
 
       {(detail || detailLoading) && (
-        <div className={styles.backdrop} onClick={() => setDetail(null)}>
+        <div className={styles.backdrop} onClick={closeDetail}>
           <div className={styles.modal} role="dialog" aria-modal="true" aria-label="영수증 상세" onClick={e => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <h2 className={styles.modalTitle}>
@@ -354,7 +544,7 @@ export default function Mart() {
                     : `영수증 #${detail.receipt.id}`)
                   : '불러오는 중…'}
               </h2>
-              <button type="button" className={styles.closeBtn} aria-label="닫기" onClick={() => setDetail(null)}>×</button>
+              <button type="button" className={styles.closeBtn} aria-label="닫기" onClick={closeDetail}>×</button>
             </div>
             {detail && (
               <div className={styles.modalBody}>
@@ -374,11 +564,19 @@ export default function Mart() {
                 {detail.receipt.memo && (
                   <div className={styles.storeDate}>{detail.receipt.memo}</div>
                 )}
-                <img
-                  src={api.martReceiptImageUrl(detail.receipt.id)}
-                  alt="영수증 사진"
-                  className={styles.receiptImg}
-                />
+                <button
+                  type="button"
+                  className={styles.receiptImgWrap}
+                  onClick={openZoom}
+                  aria-label="영수증 사진 크게 보기"
+                >
+                  <img
+                    src={api.martReceiptImageUrl(detail.receipt.id)}
+                    alt="영수증 사진"
+                    className={styles.receiptImg}
+                  />
+                  <span className={styles.receiptZoomHint}>🔍 눌러서 확대</span>
+                </button>
                 {detail.receipt.errorMessage && (
                   <div className={styles.notice}>{detail.receipt.errorMessage}</div>
                 )}
@@ -407,6 +605,78 @@ export default function Mart() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {detail && zoomOpen && (
+        <div
+          className={styles.zoomOverlay}
+          role="dialog"
+          aria-modal="true"
+          aria-label="영수증 확대 보기"
+        >
+          <div className={styles.zoomToolbar}>
+            <div className={styles.zoomControls}>
+              <button
+                type="button"
+                className={styles.zoomBtn}
+                aria-label="축소"
+                disabled={zoomScale <= 1}
+                onClick={() => stepZoom(-0.5)}
+              >
+                −
+              </button>
+              <button
+                type="button"
+                className={styles.zoomBtn}
+                aria-label="배율 초기화"
+                onClick={resetZoom}
+              >
+                {Math.round(zoomScale * 100)}%
+              </button>
+              <button
+                type="button"
+                className={styles.zoomBtn}
+                aria-label="확대"
+                disabled={zoomScale >= 5}
+                onClick={() => stepZoom(0.5)}
+              >
+                +
+              </button>
+            </div>
+            <button
+              type="button"
+              className={styles.zoomBtn}
+              aria-label="확대 닫기"
+              onClick={closeZoom}
+            >
+              ×
+            </button>
+          </div>
+          <div
+            ref={viewportRef}
+            className={styles.zoomViewport}
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            onTouchCancel={handleTouchEnd}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUp}
+            onMouseLeave={handleMouseUp}
+            onWheel={handleWheel}
+          >
+            <img
+              src={api.martReceiptImageUrl(detail.receipt.id)}
+              alt="영수증 확대 사진"
+              draggable={false}
+              className={styles.zoomImg}
+              style={{ transform: `translate3d(${zoomOffset.x}px, ${zoomOffset.y}px, 0) scale(${zoomScale})` }}
+            />
+          </div>
+          {zoomScale === 1 && (
+            <div className={styles.zoomGuide}>두 손가락 확대 · 더블탭 2.5배 · 드래그 이동</div>
+          )}
         </div>
       )}
     </div>
