@@ -926,6 +926,28 @@ try {
 // 쓴 나라(2026-12-14) — 그때까지의 기록은 전부 싱가포르에서 쓴 것이라 기본값으로 채운다.
 try { db.exec("ALTER TABLE ledger_entries ADD COLUMN country TEXT NOT NULL DEFAULT '싱가포르'"); } catch {}
 
+// 결제내역 스크린샷 자동 분석 큐 (한승하 전용 — 갤러리 originals/와 분리된 data/ledger-uploads/)
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ledger_uploads (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uploaderId INTEGER NOT NULL,
+      filename TEXT NOT NULL,
+      mimeType TEXT NOT NULL DEFAULT 'image/jpeg',
+      size INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done', 'error')),
+      extractedCount INTEGER NOT NULL DEFAULT 0,
+      insertedCount INTEGER NOT NULL DEFAULT 0,
+      skippedCount INTEGER NOT NULL DEFAULT 0,
+      memo TEXT NOT NULL DEFAULT '',
+      errorMessage TEXT,
+      analyzedAt TEXT,
+      createdAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_ledger_uploads_status ON ledger_uploads(status, id DESC);
+  `);
+} catch (e) { console.error('[DB] ledger_uploads schema error:', e); }
+
 // ============================================================
 // 마트 분석 (승하·하람 공용, 영수증 기반 물가 비교)
 // ============================================================

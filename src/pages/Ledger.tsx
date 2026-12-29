@@ -7,6 +7,7 @@ import {
   type LedgerEntry,
   type LedgerEntryInput,
   type LedgerSummary,
+  type LedgerUpload,
 } from '../api';
 import { useBackClose } from '../hooks/useBackClose';
 import { showToast } from '../components/ui/Toast';
@@ -291,6 +292,10 @@ export default function Ledger() {
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [recentSources, setRecentSources] = useState<string[]>([]);
+  const [uploads, setUploads] = useState<LedgerUpload[]>([]);
+  const [uploadingShot, setUploadingShot] = useState(false);
+  const shotInputRef = useRef<HTMLInputElement>(null);
+  const prevPendingIdsRef = useRef<Set<number>>(new Set());
 
   // 추가/수정 시트 + 삭제 확인
   const [sheetState, setSheetState] = useState<{ open: boolean; editing: LedgerEntry | null }>({
@@ -363,9 +368,88 @@ export default function Ledger() {
     [activeRange.from, activeRange.to, activeRange.invalidRange],
   );
 
+  const fetchUploads = useCallback(async () => {
+    try {
+      const res = await api.getLedgerUploads();
+      const list = res.uploads || [];
+      const prevPending = prevPendingIdsRef.current;
+      const finishedNow = list.filter(u => prevPending.has(u.id) && u.status === 'done');
+      const erroredNow = list.filter(u => prevPending.has(u.id) && u.status === 'error');
+      prevPendingIdsRef.current = new Set(list.filter(u => u.status === 'pending').map(u => u.id));
+      setUploads(list);
+      if (finishedNow.length > 0) {
+        const ins = finishedNow.reduce((acc, u) => acc + u.insertedCount, 0);
+        const skip = finishedNow.reduce((acc, u) => acc + u.skippedCount, 0);
+        showToast(
+          skip > 0
+            ? `결제 스샷 분석 완료 · 신규 ${ins}건 등록 (중복 ${skip}건 제외)`
+            : `결제 스샷 분석 완료 · 신규 ${ins}건 등록`,
+          'info',
+        );
+        void fetchData({ silent: true });
+      } else if (erroredNow.length > 0) {
+        showToast('결제 스샷 자동 분석에 실패했어요. 다시 올려 주세요.', 'error');
+      }
+    } catch {
+      /* ignore transient poll error */
+    }
+  }, [fetchData]);
+
   useEffect(() => {
     void fetchData();
-  }, [fetchData]);
+    void fetchUploads();
+  }, [fetchData, fetchUploads]);
+
+  const hasPendingUpload = uploads.some(u => u.status === 'pending');
+  useEffect(() => {
+    if (!hasPendingUpload) return;
+    const t = setInterval(() => {
+      void fetchUploads();
+    }, 10_000);
+    return () => clearInterval(t);
+  }, [hasPendingUpload, fetchUploads]);
+
+  const handleUploadShots = async (files: FileList | null) => {
+    if (!files || files.length === 0 || uploadingShot) return;
+    setUploadingShot(true);
+    let ok = 0;
+    let fail = 0;
+    try {
+      for (const file of Array.from(files)) {
+        try {
+          const { upload } = await api.uploadLedgerScreenshot(file);
+          prevPendingIdsRef.current.add(upload.id);
+          ok++;
+        } catch {
+          fail++;
+        }
+      }
+      if (ok > 0) {
+        showToast(
+          fail > 0
+            ? `스샷 ${ok}장 올렸어요 (${fail}장 실패). 중복 제거 후 자동 등록됩니다.`
+            : `스샷 ${ok}장 올렸어요. 잠시 뒤 중복 제거 후 자동 등록됩니다.`,
+          'info',
+        );
+        await fetchUploads();
+      } else {
+        showToast('스크린샷을 올리지 못했어요.', 'error');
+      }
+    } finally {
+      setUploadingShot(false);
+      if (shotInputRef.current) shotInputRef.current.value = '';
+    }
+  };
+
+  const handleDeleteUpload = async (id: number) => {
+    try {
+      await api.deleteLedgerUpload(id);
+      prevPendingIdsRef.current.delete(id);
+      setUploads(cur => cur.filter(u => u.id !== id));
+    } catch {
+      showToast('업로드 기록을 지우지 못했어요.', 'error');
+    }
+  };
 
   // 이 기간에 쓴 나라들(많이 쓴 순, 싱가포르 먼저)
   const countries = useMemo(() => {
@@ -666,8 +750,61 @@ export default function Ledger() {
           </Link>
           <h1 className={styles.pageTitle}>가계부</h1>
         </div>
-        <span className={styles.currencyTag}>SGD 지출</span>
+        <div className={styles.headerRight}>
+          <input
+            ref={shotInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={e => void handleUploadShots(e.target.files)}
+          />
+          <button
+            type="button"
+            className={styles.uploadShotBtn}
+            disabled={uploadingShot}
+            onClick={() => shotInputRef.current?.click()}
+          >
+            {uploadingShot ? '올리는 중…' : '스샷 올리기'}
+          </button>
+          <span className={styles.currencyTag}>SGD 지출</span>
+        </div>
       </header>
+
+      {uploads.length > 0 && (
+        <section className={styles.uploadBox} aria-label="결제 스샷 자동 분석 현황">
+          <div className={styles.uploadBoxTitle}>결제 스샷 자동 등록</div>
+          <div className={styles.uploadList}>
+            {uploads.slice(0, 5).map(u => {
+              const dt = u.createdAt.slice(5, 16).replace('-', '/');
+              return (
+                <div key={u.id} className={styles.uploadRow}>
+                  <span className={styles.uploadDate}>{dt}</span>
+                  {u.status === 'pending' && (
+                    <span className={styles.uploadBadgePending}>분석 대기</span>
+                  )}
+                  {u.status === 'done' && (
+                    <span className={styles.uploadBadgeDone}>
+                      신규 {u.insertedCount}건{u.skippedCount > 0 ? ` · 중복 ${u.skippedCount}건 제외` : ''}
+                    </span>
+                  )}
+                  {u.status === 'error' && (
+                    <span className={styles.uploadBadgeErr}>확인 필요</span>
+                  )}
+                  <button
+                    type="button"
+                    className={styles.uploadDelBtn}
+                    aria-label="업로드 기록 삭제"
+                    onClick={() => void handleDeleteUpload(u.id)}
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Period Chips + Summary Hero */}
       <section className={styles.section} aria-label="기간 및 합계">

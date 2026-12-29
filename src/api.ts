@@ -1457,6 +1457,16 @@ export const api = {
     request<LedgerEntry>(`/ledger/entries/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteLedgerEntry: (id: number) =>
     request<{ ok: boolean }>(`/ledger/entries/${id}`, { method: 'DELETE' }),
+  getLedgerUploads: (status?: 'pending' | 'done' | 'error') =>
+    request<{ uploads: LedgerUpload[] }>(`/ledger/uploads${status ? `?status=${status}` : ''}`),
+  uploadLedgerScreenshot: (file: File, memo?: string) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (memo) fd.append('memo', memo);
+    return request<{ upload: LedgerUpload }>('/ledger/uploads', { method: 'POST', body: fd });
+  },
+  deleteLedgerUpload: (id: number) =>
+    request<{ ok: boolean }>(`/ledger/uploads/${id}`, { method: 'DELETE' }),
 
   // 마트 분석 (승하·하람 공용 — 그 외 계정은 404)
   getMartSummary: () => request<MartSummary>('/mart/summary'),
@@ -1822,6 +1832,21 @@ export interface LedgerEntryInput {
   original?: string | null;
   memo?: string;
   country?: string;
+}
+
+export interface LedgerUpload {
+  id: number;
+  uploaderId: number;
+  mimeType: string;
+  size: number;
+  status: 'pending' | 'done' | 'error';
+  extractedCount: number;
+  insertedCount: number;
+  skippedCount: number;
+  memo: string;
+  errorMessage: string | null;
+  analyzedAt: string | null;
+  createdAt: string;
 }
 
 // ============================================================
