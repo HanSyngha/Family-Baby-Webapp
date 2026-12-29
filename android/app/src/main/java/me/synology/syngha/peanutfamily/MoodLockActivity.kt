@@ -21,14 +21,18 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * 화면을 켤 때 잠금화면 위에 띄우는 전체 화면 「땅콩 기분」 선택창.
+ * 화면을 켤 때 잠금화면 위에 띄우는 전체 화면(몰입 모드) 「땅콩 기분」 선택창.
  * 5단계 땅콩 캐릭터(킹콩 → 뾰루퉁콩 → 시무룩콩 → 땅콩 → 싱싱난콩) 중 하나를 눌러야 닫힌다.
+ * ACTION_SCREEN_OFF 선표시를 지원하므로 turnScreenOn/FLAG_TURN_SCREEN_ON은 사용하지 않는다.
  */
 class MoodLockActivity : AppCompatActivity() {
 
@@ -43,6 +47,7 @@ class MoodLockActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var clockView: TextView
     private lateinit var dateView: TextView
+    private lateinit var hintView: TextView
 
     private val tick = object : Runnable {
         override fun run() {
@@ -57,6 +62,11 @@ class MoodLockActivity : AppCompatActivity() {
         private const val EXTRA_CARD_ID = "namkong_card_id"
         private const val EXTRA_CARD_KEY = "namkong_card_key"
         private const val EXTRA_CARD_MESSAGE = "namkong_card_message"
+
+        @Volatile
+        var isActive: Boolean = false
+        @Volatile
+        var activeCardId: Int = -1
 
         private val CARD_MESSAGES = mapOf(
             "apology" to "남콩 님께서 사과를 보내셨습니다",
@@ -90,35 +100,21 @@ class MoodLockActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        preview = intent?.getBooleanExtra(EXTRA_PREVIEW, false) ?: false
-        showMood = intent?.getBooleanExtra(EXTRA_SHOW_MOOD, true) ?: true
-        cardId = intent?.getIntExtra(EXTRA_CARD_ID, -1) ?: -1
-        cardKey = intent?.getStringExtra(EXTRA_CARD_KEY)
-        cardMessage = intent?.getStringExtra(EXTRA_CARD_MESSAGE)
-            ?: cardKey?.let { CARD_MESSAGES[it] }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
-            setTurnScreenOn(true)
         } else {
             @Suppress("DEPRECATION")
-            window.addFlags(
-                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            )
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
         }
 
         setContentView(R.layout.activity_mood_lock)
         clockView = findViewById(R.id.mood_clock)
         dateView = findViewById(R.id.mood_date)
-        val hintView = findViewById<TextView>(R.id.mood_hint)
-        if (preview) {
-            hintView.text = "미리보기 모드 · 저장되지 않아요 (아무 버튼이나 눌러 닫기)"
-        } else if (!showMood && !cardKey.isNullOrEmpty()) {
-            hintView.text = "위 [확인했어요]를 누르거나 기분을 남겨 닫을 수 있어요"
-        }
+        hintView = findViewById(R.id.mood_hint)
 
-        setupNamkongCard()
+        applyIntentState(intent)
+        applyImmersiveMode()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -140,8 +136,66 @@ class MoodLockActivity : AppCompatActivity() {
             }
         }
 
-        updateClock()
         handler.postDelayed(tick, 15_000L)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyIntentState(intent)
+        applyImmersiveMode()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        isActive = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateClock()
+        applyImmersiveMode()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyImmersiveMode()
+    }
+
+    override fun onStop() {
+        isActive = false
+        super.onStop()
+    }
+
+    private fun applyIntentState(src: Intent?) {
+        preview = src?.getBooleanExtra(EXTRA_PREVIEW, false) ?: false
+        showMood = src?.getBooleanExtra(EXTRA_SHOW_MOOD, true) ?: true
+        cardId = src?.getIntExtra(EXTRA_CARD_ID, -1) ?: -1
+        cardKey = src?.getStringExtra(EXTRA_CARD_KEY)
+        cardMessage = src?.getStringExtra(EXTRA_CARD_MESSAGE)
+            ?: cardKey?.let { CARD_MESSAGES[it] }
+        answered = false
+        cardHandled = false
+        activeCardId = cardId
+
+        hintView.text = when {
+            preview -> "미리보기 모드 · 저장되지 않아요 (아무 버튼이나 눌러 닫기)"
+            !showMood && !cardKey.isNullOrEmpty() -> "위 [확인했어요]를 누르거나 기분을 남겨 닫을 수 있어요"
+            else -> "땅콩이를 눌러 잠금을 풀어주세요"
+        }
+
+        setupNamkongCard()
+        updateClock()
+    }
+
+    private fun applyImmersiveMode() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(
+            WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars()
+        )
     }
 
     private fun updateClock() {
@@ -151,19 +205,30 @@ class MoodLockActivity : AppCompatActivity() {
     }
 
     private fun setupNamkongCard() {
+        val box = findViewById<View>(R.id.namkong_card_box)
+        val img = findViewById<ImageView>(R.id.namkong_gif)
+        val msg = findViewById<TextView>(R.id.namkong_message)
+        val okBtn = findViewById<View>(R.id.namkong_ok_btn)
+
         val key = cardKey
-        if (key.isNullOrEmpty()) return
+        if (key.isNullOrEmpty()) {
+            box.visibility = View.GONE
+            okBtn.visibility = View.GONE
+            activeCardId = -1
+            return
+        }
         val resId = when (key) {
             "apology" -> R.drawable.namkong_apology
             "heart" -> R.drawable.namkong_heart
             "spine" -> R.drawable.namkong_spine
             "bow" -> R.drawable.namkong_bow
-            else -> return
+            else -> {
+                box.visibility = View.GONE
+                okBtn.visibility = View.GONE
+                activeCardId = -1
+                return
+            }
         }
-        val box = findViewById<View>(R.id.namkong_card_box)
-        val img = findViewById<ImageView>(R.id.namkong_gif)
-        val msg = findViewById<TextView>(R.id.namkong_message)
-        val okBtn = findViewById<View>(R.id.namkong_ok_btn)
 
         box.visibility = View.VISIBLE
         msg.text = cardMessage ?: CARD_MESSAGES[key].orEmpty()
@@ -190,6 +255,9 @@ class MoodLockActivity : AppCompatActivity() {
                 consumeCardIfNeeded()
                 dismissKeyguardAndFinish()
             }
+        } else {
+            okBtn.visibility = View.GONE
+            okBtn.setOnClickListener(null)
         }
     }
 
@@ -290,6 +358,8 @@ class MoodLockActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        isActive = false
+        activeCardId = -1
         handler.removeCallbacks(tick)
         io.shutdown()
         super.onDestroy()

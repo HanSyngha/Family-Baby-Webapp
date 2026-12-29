@@ -12,14 +12,15 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
 
 /**
- * 화면이 켜질 때(ACTION_SCREEN_ON) 쿨타임이 지났으면 MoodLockActivity를 띄우는 저소음 Foreground Service.
- * 오프라인 상태에서 저장된 기분 대기열도 화면 켜질 때 함께 서버로 전송한다.
+ * 화면이 꺼질 때(ACTION_SCREEN_OFF) 미리 띄워 두고, 켜질 때(ACTION_SCREEN_ON) 미응답 시 즉시 다시 띄우는 저소음 Foreground Service.
+ * 오프라인 상태에서 저장된 기분 대기열·남콩 카드 확인 큐도 함께 서버와 동기화한다.
  */
 class MoodLockService : Service() {
 
@@ -31,36 +32,59 @@ class MoodLockService : Service() {
             val appCtx = context.applicationContext
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> {
+                    launchIfNeeded(context, fromScreenOff = true)
                     syncAsync(appCtx, forceCardFetch = true)
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     syncAsync(appCtx, forceCardFetch = false)
-                    if (!MoodLockPrefs.enabled(context)) return
-                    if (!Settings.canDrawOverlays(context)) return
-                    val now = System.currentTimeMillis()
-                    // 15초 디바운스 (연속 켜기 방지)
-                    if (now - MoodLockPrefs.lastShownAt(context) < 15_000L) return
-
-                    val card = MoodLockPrefs.pendingCard(context)
-                    val cooldownMs = MoodLockPrefs.cooldownMinutes(context) * 60_000L
-                    val moodDue = cooldownMs <= 0L || now - MoodLockPrefs.lastAnsweredAt(context) >= cooldownMs
-                    if (!moodDue && card == null) return
-
-                    MoodLockPrefs.markShown(context, now)
-                    runCatching {
-                        context.startActivity(
-                            MoodLockActivity.intentFor(
-                                context,
-                                preview = false,
-                                showMood = moodDue,
-                                cardId = card?.id ?: -1,
-                                cardKey = card?.cardKey,
-                                cardMessage = card?.message
-                            )
-                        )
-                    }
+                    launchIfNeeded(context, fromScreenOff = false)
                 }
             }
+        }
+    }
+
+    private fun launchIfNeeded(context: Context, fromScreenOff: Boolean) {
+        if (!MoodLockPrefs.enabled(context)) return
+        if (!Settings.canDrawOverlays(context)) return
+        val now = System.currentTimeMillis()
+        val card = MoodLockPrefs.pendingCard(context)
+        val cooldownMs = MoodLockPrefs.cooldownMinutes(context) * 60_000L
+        val moodDue = cooldownMs <= 0L || now - MoodLockPrefs.lastAnsweredAt(context) >= cooldownMs
+        if (!moodDue && card == null) return
+
+        if (MoodLockActivity.isActive) {
+            if (card != null && MoodLockActivity.activeCardId != card.id) {
+                runCatching {
+                    context.startActivity(
+                        MoodLockActivity.intentFor(
+                            context,
+                            preview = false,
+                            showMood = moodDue,
+                            cardId = card.id,
+                            cardKey = card.cardKey,
+                            cardMessage = card.message
+                        )
+                    )
+                }
+            }
+            return
+        }
+
+        // 연속 브로드캐스트 중복 방지(2초). 미응답 상태로 빠져나갔을 때는 다음에 켤 때 즉시 다시 뜬다.
+        if (!fromScreenOff && now - MoodLockPrefs.lastShownAt(context) < 2_000L) return
+
+        MoodLockPrefs.markShown(context, now)
+        runCatching {
+            context.startActivity(
+                MoodLockActivity.intentFor(
+                    context,
+                    preview = false,
+                    showMood = moodDue,
+                    cardId = card?.id ?: -1,
+                    cardKey = card?.cardKey,
+                    cardMessage = card?.message
+                )
+            )
         }
     }
 
@@ -171,6 +195,10 @@ class MoodLockService : Service() {
                             ctx,
                             MoodLockPrefs.PendingCard(fetched.id, fetched.cardKey, fetched.message)
                         )
+                        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                        if (pm != null && !pm.isInteractive) {
+                            launchIfNeeded(ctx, fromScreenOff = true)
+                        }
                     } else if (fetched == null) {
                         MoodLockPrefs.clearPendingCard(ctx)
                     }

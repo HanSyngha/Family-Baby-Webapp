@@ -96,8 +96,7 @@
             android:screenOrientation="portrait"
             android:showWhenLocked="true"
             android:taskAffinity=""
-            android:theme="@style/Theme.AppCompat.NoActionBar"
-            android:turnScreenOn="true" />
+            android:theme="@style/Theme.AppCompat.NoActionBar" />
 
         <service
             android:name=".MoodLockService"
