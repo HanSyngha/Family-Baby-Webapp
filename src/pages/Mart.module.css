@@ -434,10 +434,12 @@
 .receiptImgWrap {
   position: relative;
   display: block;
+  flex-shrink: 0;
   width: 100%;
+  min-height: 120px;
   padding: 0;
   border: none;
-  background: transparent;
+  background: var(--color-bg-secondary);
   cursor: zoom-in;
   border-radius: var(--radius-lg);
   overflow: hidden;
