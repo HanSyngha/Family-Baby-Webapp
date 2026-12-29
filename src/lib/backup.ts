@@ -81,7 +81,7 @@ interface PeanutBackupPlugin {
   openOverlaySettings(): Promise<void>;
   previewMoodLock(): Promise<void>;
   /** 앱 2.16+. 남콩 카드 잠금화면 GIF 미리보기(저장되지 않음). */
-  previewNamkongCard(opts: { cardKey: string }): Promise<void>;
+  previewNamkongCard(opts: { cardKey: string; withSong?: boolean }): Promise<void>;
 }
 
 export const backup = registerPlugin<PeanutBackupPlugin>('PeanutBackup');

@@ -66,6 +66,20 @@
             android:textStyle="bold" />
 
         <Button
+            android:id="@+id/namkong_song_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_namkong_card"
+            android:paddingLeft="16dp"
+            android:paddingRight="16dp"
+            android:text="🔊 화해쏭 끄기"
+            android:textColor="#2A190F"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <Button
             android:id="@+id/namkong_ok_btn"
             android:layout_width="match_parent"
             android:layout_height="48dp"

@@ -16,6 +16,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -62,7 +63,8 @@ class MoodLockService : Service() {
                             showMood = moodDue,
                             cardId = card.id,
                             cardKey = card.cardKey,
-                            cardMessage = card.message
+                            cardMessage = card.message,
+                            withSong = card.withSong
                         )
                     )
                 }
@@ -82,7 +84,8 @@ class MoodLockService : Service() {
                     showMood = moodDue,
                     cardId = card?.id ?: -1,
                     cardKey = card?.cardKey,
-                    cardMessage = card?.message
+                    cardMessage = card?.message,
+                    withSong = card?.withSong ?: false
                 )
             )
         }
@@ -191,9 +194,16 @@ class MoodLockService : Service() {
                     val fetched = api.fetchPendingNamkongCard(access)
                     val justSeen = seenIds.toSet() + seenFailed
                     if (fetched != null && fetched.id !in justSeen) {
+                        if (fetched.withSong) {
+                            val songFile = File(ctx.filesDir, "namkong-song.m4a")
+                            val stale = !songFile.exists() || songFile.length() <= 0L || (now - songFile.lastModified() > 10 * 60_000L)
+                            if (stale) {
+                                api.downloadNamkongSong(access, songFile)
+                            }
+                        }
                         MoodLockPrefs.setPendingCard(
                             ctx,
-                            MoodLockPrefs.PendingCard(fetched.id, fetched.cardKey, fetched.message)
+                            MoodLockPrefs.PendingCard(fetched.id, fetched.cardKey, fetched.message, fetched.withSong)
                         )
                         val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
                         if (pm != null && !pm.isInteractive) {

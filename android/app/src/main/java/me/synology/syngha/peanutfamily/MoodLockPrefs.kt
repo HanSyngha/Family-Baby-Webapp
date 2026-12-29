@@ -16,7 +16,7 @@ object MoodLockPrefs {
     private const val KEY_SEEN_CARDS = "pendingSeenCardIds"
     private const val KEY_LAST_CARD_FETCH = "lastCardFetchAt"
 
-    data class PendingCard(val id: Int, val cardKey: String, val message: String)
+    data class PendingCard(val id: Int, val cardKey: String, val message: String, val withSong: Boolean = false)
 
     private fun p(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
 
@@ -78,7 +78,8 @@ object MoodLockPrefs {
             val id = o.optInt("id", -1)
             val key = o.optString("cardKey", "")
             val msg = o.optString("message", "")
-            if (id <= 0 || key.isEmpty() || msg.isEmpty()) null else PendingCard(id, key, msg)
+            val withSong = o.optBoolean("withSong", false) || o.optInt("withSong", 0) == 1
+            if (id <= 0 || key.isEmpty() || msg.isEmpty()) null else PendingCard(id, key, msg, withSong)
         }.getOrNull()
     }
 
@@ -87,6 +88,7 @@ object MoodLockPrefs {
             .put("id", card.id)
             .put("cardKey", card.cardKey)
             .put("message", card.message)
+            .put("withSong", card.withSong)
         p(ctx).edit().putString(KEY_PENDING_CARD, o.toString()).apply()
     }
 

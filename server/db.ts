@@ -1057,6 +1057,7 @@ try {
     CREATE INDEX IF NOT EXISTS idx_namkong_target_status ON namkong_cards(targetId, status, id ASC);
   `);
 } catch (e) { console.error('[DB] mood schema error:', e); }
+try { db.exec('ALTER TABLE namkong_cards ADD COLUMN withSong INTEGER NOT NULL DEFAULT 0'); } catch {}
 
 // ============================================================
 // 사진·영상 위치(장소) — 가족앱(관리자 2명) 전용.

@@ -1544,8 +1544,11 @@ export const api = {
     request<{ ok: boolean }>(`/mood/logs/${id}`, { method: 'DELETE' }),
 
   // 남콩 카드 (한승하 전용 발송 → 하람 다음 잠금화면 1회 표시)
-  sendNamkongCard: (cardKey: NamkongCardKey) =>
-    request<{ card: NamkongCard }>('/mood/cards', { method: 'POST', body: JSON.stringify({ cardKey }) }),
+  sendNamkongCard: (cardKey: NamkongCardKey, withSong = false) =>
+    request<{ card: NamkongCard }>('/mood/cards', { method: 'POST', body: JSON.stringify({ cardKey, withSong }) }),
+  getNamkongSongStatus: () =>
+    request<{ hasSong: boolean; size: number }>('/mood/song/status'),
+  namkongSongUrl: () => `${BASE}/mood/song`,
   getNamkongCards: () =>
     request<{ cards: NamkongCard[] }>('/mood/cards'),
   getPendingNamkongCard: () =>
@@ -2238,6 +2241,7 @@ export interface NamkongCard {
   targetId: number;
   cardKey: NamkongCardKey;
   message: string;
+  withSong?: boolean;
   status: 'pending' | 'seen';
   createdAt: string;
   seenAt: string | null;

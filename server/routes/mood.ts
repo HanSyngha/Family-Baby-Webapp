@@ -1,4 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import fs from 'fs';
+import path from 'path';
+import { pipeline } from 'stream/promises';
 import { authenticate } from '../auth.js';
 import { ADMIN_USER_IDS } from '../admins.js';
 import db from '../db.js';
@@ -28,6 +31,15 @@ const RECORDED_AT_RE = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/;
 
 export const NAMKONG_SENDER_ID = 1; // 한승하 전용
 export const NAMKONG_TARGET_ID = 3; // 황하람 수신
+export const NAMKONG_SONG_PATH = process.env.NAMKONG_SONG_PATH
+  ? path.resolve(process.env.NAMKONG_SONG_PATH)
+  : path.resolve('data', 'namkong-song.m4a');
+const MAX_SONG_BYTES = 10 * 1024 * 1024;
+
+function formatNamkongCard(row: any) {
+  if (!row) return null;
+  return { ...row, withSong: Boolean(row.withSong) };
+}
 
 export const NAMKONG_CARDS = [
   { key: 'apology', label: '사과 보내기', message: '남콩 님께서 사과를 보내셨습니다' },
@@ -255,24 +267,25 @@ export function registerMoodRoutes(app: FastifyInstance) {
     if (userId !== NAMKONG_SENDER_ID) {
       return reply.code(404).send({ error: 'Not found' });
     }
-    const body = (request.body || {}) as { cardKey?: string };
+    const body = (request.body || {}) as { cardKey?: string; withSong?: boolean };
     const cardKey = String(body.cardKey || '').trim();
     const meta = NAMKONG_CARD_BY_KEY.get(cardKey);
     if (!meta) {
       return reply.code(400).send({ error: '올바른 카드가 아니에요.' });
     }
+    const withSong = body.withSong ? 1 : 0;
     const createdAt = nowSgtSql();
     const r = db.prepare(`
-      INSERT INTO namkong_cards (senderId, targetId, cardKey, message, status, createdAt)
-      VALUES (?, ?, ?, ?, 'pending', ?)
-    `).run(userId, NAMKONG_TARGET_ID, meta.key, meta.message, createdAt);
+      INSERT INTO namkong_cards (senderId, targetId, cardKey, message, withSong, status, createdAt)
+      VALUES (?, ?, ?, ?, ?, 'pending', ?)
+    `).run(userId, NAMKONG_TARGET_ID, meta.key, meta.message, withSong, createdAt);
     const id = Number(r.lastInsertRowid);
-    const card = db.prepare(`
-      SELECT id, senderId, targetId, cardKey, message, status, createdAt, seenAt
+    const row = db.prepare(`
+      SELECT id, senderId, targetId, cardKey, message, withSong, status, createdAt, seenAt
       FROM namkong_cards WHERE id = ?
     `).get(id);
-    console.log(`[Namkong] sent id=${id} key=${meta.key} to=${NAMKONG_TARGET_ID}`);
-    return reply.code(201).send({ card });
+    console.log(`[Namkong] sent id=${id} key=${meta.key} withSong=${withSong} to=${NAMKONG_TARGET_ID}`);
+    return reply.code(201).send({ card: formatNamkongCard(row) });
   });
 
   app.get('/api/mood/cards', guard, async (request, reply) => {
@@ -280,25 +293,25 @@ export function registerMoodRoutes(app: FastifyInstance) {
     if (userId !== NAMKONG_SENDER_ID) {
       return reply.code(404).send({ error: 'Not found' });
     }
-    const cards = db.prepare(`
-      SELECT id, senderId, targetId, cardKey, message, status, createdAt, seenAt
+    const rows = db.prepare(`
+      SELECT id, senderId, targetId, cardKey, message, withSong, status, createdAt, seenAt
       FROM namkong_cards
       ORDER BY id DESC
       LIMIT 20
     `).all();
-    return { cards };
+    return { cards: rows.map(formatNamkongCard) };
   });
 
   app.get('/api/mood/cards/pending', guard, async (request) => {
     const userId = (request as any).user.userId as number;
-    const card = db.prepare(`
-      SELECT id, senderId, targetId, cardKey, message, status, createdAt, seenAt
+    const row = db.prepare(`
+      SELECT id, senderId, targetId, cardKey, message, withSong, status, createdAt, seenAt
       FROM namkong_cards
       WHERE targetId = ? AND status = 'pending'
       ORDER BY id ASC
       LIMIT 1
     `).get(userId);
-    return { card: card || null };
+    return { card: formatNamkongCard(row) };
   });
 
   app.post('/api/mood/cards/:id/seen', guard, async (request, reply) => {
@@ -331,11 +344,90 @@ export function registerMoodRoutes(app: FastifyInstance) {
       ).catch(() => {});
       notified = 1;
     }
-    const card = db.prepare(`
-      SELECT id, senderId, targetId, cardKey, message, status, createdAt, seenAt
+    const updated = db.prepare(`
+      SELECT id, senderId, targetId, cardKey, message, withSong, status, createdAt, seenAt
       FROM namkong_cards WHERE id = ?
     `).get(id);
     console.log(`[Namkong] seen id=${id} by=${userId} notified=${notified}`);
-    return { card };
+    return { card: formatNamkongCard(updated) };
+  });
+
+  // ============================================================
+  // 남콩 화해쏭 음원 (NAS data/namkong-song.m4a — 공개 저장소에 두지 않는다)
+  // ============================================================
+  app.get('/api/mood/song/status', guard, async () => {
+    if (!fs.existsSync(NAMKONG_SONG_PATH)) return { hasSong: false, size: 0 };
+    const stat = fs.statSync(NAMKONG_SONG_PATH);
+    return { hasSong: stat.size > 0, size: stat.size };
+  });
+
+  app.get('/api/mood/song', guard, async (request, reply) => {
+    if (!fs.existsSync(NAMKONG_SONG_PATH)) {
+      return reply.code(404).send({ error: 'Not found' });
+    }
+    const stat = fs.statSync(NAMKONG_SONG_PATH);
+    const total = stat.size;
+    const range = request.headers.range;
+    reply.header('Content-Type', 'audio/mp4');
+    reply.header('Accept-Ranges', 'bytes');
+    reply.header('Cache-Control', 'private, no-cache');
+    if (range) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (m) {
+        const start = m[1] ? parseInt(m[1], 10) : 0;
+        const end = m[2] ? Math.min(total - 1, parseInt(m[2], 10)) : total - 1;
+        if (start >= 0 && start <= end && end < total) {
+          reply.code(206);
+          reply.header('Content-Range', `bytes ${start}-${end}/${total}`);
+          reply.header('Content-Length', end - start + 1);
+          return reply.send(fs.createReadStream(NAMKONG_SONG_PATH, { start, end }));
+        }
+      }
+    }
+    reply.header('Content-Length', total);
+    return reply.send(fs.createReadStream(NAMKONG_SONG_PATH));
+  });
+
+  app.put('/api/mood/song', guard, async (request, reply) => {
+    const userId = (request as any).user.userId as number;
+    if (userId !== NAMKONG_SENDER_ID) {
+      return reply.code(404).send({ error: 'Not found' });
+    }
+    fs.mkdirSync(path.dirname(NAMKONG_SONG_PATH), { recursive: true });
+    const tmpPath = `${NAMKONG_SONG_PATH}.tmp`;
+    let saved = false;
+    let size = 0;
+    try {
+      const parts = request.parts();
+      for await (const part of parts) {
+        if (part.type === 'file') {
+          if (saved) {
+            part.file.resume();
+            continue;
+          }
+          const mt = String(part.mimetype || '').toLowerCase();
+          if (!mt.startsWith('audio/') && mt !== 'video/mp4') {
+            part.file.resume();
+            return reply.code(400).send({ error: '오디오 파일만 올릴 수 있어요.' });
+          }
+          await pipeline(part.file, fs.createWriteStream(tmpPath));
+          size = fs.statSync(tmpPath).size;
+          if (size <= 0 || size > MAX_SONG_BYTES) {
+            try { fs.unlinkSync(tmpPath); } catch {}
+            return reply.code(400).send({ error: '음원 파일 크기가 맞지 않아요 (최대 10MB).' });
+          }
+          fs.renameSync(tmpPath, NAMKONG_SONG_PATH);
+          saved = true;
+        }
+      }
+    } catch (err) {
+      if (fs.existsSync(tmpPath)) {
+        try { fs.unlinkSync(tmpPath); } catch {}
+      }
+      throw err;
+    }
+    if (!saved) return reply.code(400).send({ error: '음원 파일이 필요해요.' });
+    console.log(`[Namkong] song updated size=${size}`);
+    return { ok: true, size };
   });
 }

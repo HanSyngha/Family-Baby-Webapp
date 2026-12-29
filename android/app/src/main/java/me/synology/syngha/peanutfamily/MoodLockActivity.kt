@@ -9,13 +9,17 @@ import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.location.Location
 import android.location.LocationManager
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
@@ -24,6 +28,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,6 +38,7 @@ import java.util.concurrent.Executors
  * 화면을 켤 때 잠금화면 위에 띄우는 전체 화면(몰입 모드) 「땅콩 기분」 선택창.
  * 5단계 땅콩 캐릭터(킹콩 → 뾰루퉁콩 → 시무룩콩 → 땅콩 → 싱싱난콩) 중 하나를 눌러야 닫힌다.
  * ACTION_SCREEN_OFF 선표시를 지원하므로 turnScreenOn/FLAG_TURN_SCREEN_ON은 사용하지 않는다.
+ * 화해쏭은 화면이 실제로 켜져(isInteractive) 포커스를 받았을 때만 재생한다.
  */
 class MoodLockActivity : AppCompatActivity() {
 
@@ -41,6 +47,11 @@ class MoodLockActivity : AppCompatActivity() {
     private var cardId = -1
     private var cardKey: String? = null
     private var cardMessage: String? = null
+    private var withSong = false
+    private var songMutedByUser = false
+    private var songPlaying = false
+    private var songDownloading = false
+    private var mediaPlayer: MediaPlayer? = null
     private var answered = false
     private var cardHandled = false
     private val io = Executors.newSingleThreadExecutor()
@@ -48,6 +59,7 @@ class MoodLockActivity : AppCompatActivity() {
     private lateinit var clockView: TextView
     private lateinit var dateView: TextView
     private lateinit var hintView: TextView
+    private lateinit var songBtn: Button
 
     private val tick = object : Runnable {
         override fun run() {
@@ -62,6 +74,7 @@ class MoodLockActivity : AppCompatActivity() {
         private const val EXTRA_CARD_ID = "namkong_card_id"
         private const val EXTRA_CARD_KEY = "namkong_card_key"
         private const val EXTRA_CARD_MESSAGE = "namkong_card_message"
+        private const val EXTRA_WITH_SONG = "namkong_with_song"
 
         @Volatile
         var isActive: Boolean = false
@@ -81,12 +94,14 @@ class MoodLockActivity : AppCompatActivity() {
             showMood: Boolean = true,
             cardId: Int = -1,
             cardKey: String? = null,
-            cardMessage: String? = null
+            cardMessage: String? = null,
+            withSong: Boolean = false
         ): Intent =
             Intent(ctx, MoodLockActivity::class.java).apply {
                 putExtra(EXTRA_PREVIEW, preview)
                 putExtra(EXTRA_SHOW_MOOD, showMood)
                 putExtra(EXTRA_CARD_ID, cardId)
+                putExtra(EXTRA_WITH_SONG, withSong)
                 if (!cardKey.isNullOrEmpty()) putExtra(EXTRA_CARD_KEY, cardKey)
                 val resolvedMsg = cardMessage ?: cardKey?.let { CARD_MESSAGES[it] }
                 if (!resolvedMsg.isNullOrEmpty()) putExtra(EXTRA_CARD_MESSAGE, resolvedMsg)
@@ -112,13 +127,17 @@ class MoodLockActivity : AppCompatActivity() {
         clockView = findViewById(R.id.mood_clock)
         dateView = findViewById(R.id.mood_date)
         hintView = findViewById(R.id.mood_hint)
+        songBtn = findViewById(R.id.namkong_song_btn)
 
         applyIntentState(intent)
         applyImmersiveMode()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (preview) finishAndRemoveTask()
+                if (preview) {
+                    stopSong()
+                    finishAndRemoveTask()
+                }
                 // 실제 잠금화면 모드에서는 버튼/땅콩을 눌러야 닫힘
             }
         })
@@ -142,8 +161,10 @@ class MoodLockActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        stopSong()
         applyIntentState(intent)
         applyImmersiveMode()
+        maybeStartSongOnScreenOn()
     }
 
     override fun onStart() {
@@ -155,15 +176,20 @@ class MoodLockActivity : AppCompatActivity() {
         super.onResume()
         updateClock()
         applyImmersiveMode()
+        maybeStartSongOnScreenOn()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) applyImmersiveMode()
+        if (hasFocus) {
+            applyImmersiveMode()
+            maybeStartSongOnScreenOn()
+        }
     }
 
     override fun onStop() {
         isActive = false
+        stopSong()
         super.onStop()
     }
 
@@ -174,6 +200,8 @@ class MoodLockActivity : AppCompatActivity() {
         cardKey = src?.getStringExtra(EXTRA_CARD_KEY)
         cardMessage = src?.getStringExtra(EXTRA_CARD_MESSAGE)
             ?: cardKey?.let { CARD_MESSAGES[it] }
+        withSong = src?.getBooleanExtra(EXTRA_WITH_SONG, false) ?: false
+        songMutedByUser = false
         answered = false
         cardHandled = false
         activeCardId = cardId
@@ -214,6 +242,7 @@ class MoodLockActivity : AppCompatActivity() {
         if (key.isNullOrEmpty()) {
             box.visibility = View.GONE
             okBtn.visibility = View.GONE
+            songBtn.visibility = View.GONE
             activeCardId = -1
             return
         }
@@ -225,6 +254,7 @@ class MoodLockActivity : AppCompatActivity() {
             else -> {
                 box.visibility = View.GONE
                 okBtn.visibility = View.GONE
+                songBtn.visibility = View.GONE
                 activeCardId = -1
                 return
             }
@@ -246,11 +276,29 @@ class MoodLockActivity : AppCompatActivity() {
             img.setImageResource(resId)
         }
 
+        if (withSong) {
+            songBtn.visibility = View.VISIBLE
+            updateSongButton()
+            songBtn.setOnClickListener {
+                if (songPlaying) {
+                    songMutedByUser = true
+                    stopSong()
+                } else {
+                    songMutedByUser = false
+                    startSongIfNeeded()
+                }
+            }
+        } else {
+            songBtn.visibility = View.GONE
+            songBtn.setOnClickListener(null)
+        }
+
         if (!showMood || preview) {
             okBtn.visibility = View.VISIBLE
             okBtn.setOnClickListener { v ->
                 if (answered) return@setOnClickListener
                 answered = true
+                stopSong()
                 runCatching { v.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
                 consumeCardIfNeeded()
                 dismissKeyguardAndFinish()
@@ -258,6 +306,81 @@ class MoodLockActivity : AppCompatActivity() {
         } else {
             okBtn.visibility = View.GONE
             okBtn.setOnClickListener(null)
+        }
+    }
+
+    private fun updateSongButton() {
+        songBtn.text = if (songPlaying) "🔊 화해쏭 끄기" else "🔇 화해쏭 다시 듣기"
+    }
+
+    private fun isScreenInteractive(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isInteractive
+    }
+
+    private fun maybeStartSongOnScreenOn() {
+        if (!withSong || songMutedByUser || answered || songPlaying) return
+        if (!isScreenInteractive()) return
+        startSongIfNeeded()
+    }
+
+    private fun startSongIfNeeded() {
+        if (!withSong || answered || songPlaying || cardKey.isNullOrEmpty()) return
+        val songFile = File(filesDir, "namkong-song.m4a")
+        if (songFile.exists() && songFile.length() > 0L) {
+            playSongFile(songFile)
+            return
+        }
+        if (songDownloading) return
+        songDownloading = true
+        val appCtx = applicationContext
+        io.execute {
+            val ok = runCatching {
+                val refresh = BackupPrefs.refreshToken(appCtx) ?: return@runCatching false
+                val api = BackupApi(BackupPrefs.baseUrl(appCtx), appCtx.contentResolver)
+                val access = api.refreshAccessToken(refresh) ?: return@runCatching false
+                api.downloadNamkongSong(access, songFile)
+            }.getOrDefault(false)
+            handler.post {
+                songDownloading = false
+                if (ok && isActive && !answered && !songMutedByUser && isScreenInteractive() && withSong) {
+                    playSongFile(songFile)
+                }
+            }
+        }
+    }
+
+    private fun playSongFile(file: File) {
+        stopSong()
+        runCatching {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                setDataSource(file.absolutePath)
+                isLooping = true
+                prepare()
+                start()
+            }
+            mediaPlayer = mp
+            songPlaying = true
+            updateSongButton()
+        }
+    }
+
+    private fun stopSong() {
+        val mp = mediaPlayer
+        mediaPlayer = null
+        songPlaying = false
+        if (mp != null) {
+            runCatching { if (mp.isPlaying) mp.stop() }
+            runCatching { mp.release() }
+        }
+        if (::songBtn.isInitialized && withSong) {
+            updateSongButton()
         }
     }
 
@@ -303,6 +426,7 @@ class MoodLockActivity : AppCompatActivity() {
     private fun onMoodPicked(view: View, moodKey: String) {
         if (answered) return
         answered = true
+        stopSong()
         runCatching { view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
 
         if (!preview) {
@@ -360,6 +484,7 @@ class MoodLockActivity : AppCompatActivity() {
     override fun onDestroy() {
         isActive = false
         activeCardId = -1
+        stopSong()
         handler.removeCallbacks(tick)
         io.shutdown()
         super.onDestroy()

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import cookie from '@fastify/cookie';
+import multipart from '@fastify/multipart';
 import Fastify from 'fastify';
 import jwt from 'jsonwebtoken';
 
@@ -11,12 +12,14 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mood-test-'));
 const repo = process.cwd();
 process.chdir(dir);
 process.env.JWT_SECRET = 'test-secret';
+process.env.NAMKONG_SONG_PATH = path.join(dir, 'namkong-song.m4a');
 
 const { default: db } = await import('../server/db.js');
 const { registerMoodRoutes } = await import('../server/routes/mood.js');
 
 const app = Fastify();
 await app.register(cookie);
+await app.register(multipart);
 registerMoodRoutes(app);
 
 const [DAD, MOM, OTHER] = [1, 3, 4];
@@ -128,17 +131,18 @@ test('남콩 카드는 승하(1)만 보내고, 하람(3)의 pending 조회 → �
     400,
   );
 
-  // 승하가 그랜절 발송
+  // 승하가 그랜절 발송 (화해쏭 포함)
   const sent = await app.inject({
     method: 'POST',
     url: '/api/mood/cards',
     headers: authHeader(DAD),
-    payload: { cardKey: 'bow' },
+    payload: { cardKey: 'bow', withSong: true },
   });
   assert.equal(sent.statusCode, 201);
   const card = sent.json().card;
   assert.equal(card.senderId, DAD);
   assert.equal(card.targetId, MOM);
+  assert.equal(card.withSong, true);
   assert.equal(card.status, 'pending');
   assert.equal(card.message, '남콩 님께서 엉덩이를 하늘 높이 들어 머리의 상대적 낮음을 표현하셨습니다');
 
@@ -146,6 +150,7 @@ test('남콩 카드는 승하(1)만 보내고, 하람(3)의 pending 조회 → �
   const p1 = await app.inject({ method: 'GET', url: '/api/mood/cards/pending', headers: authHeader(MOM) });
   assert.equal(p1.statusCode, 200);
   assert.equal(p1.json().card?.id, card.id);
+  assert.equal(p1.json().card?.withSong, true);
 
   // 승하 pending 조회 → null (타깃이 아님)
   const pdad = await app.inject({ method: 'GET', url: '/api/mood/cards/pending', headers: authHeader(DAD) });
@@ -168,4 +173,39 @@ test('남콩 카드는 승하(1)만 보내고, 하람(3)의 pending 조회 → �
   assert.equal(list.statusCode, 200);
   assert.equal(list.json().cards[0].id, card.id);
   assert.equal(list.json().cards[0].status, 'seen');
+  assert.equal(list.json().cards[0].withSong, true);
+});
+
+test('남콩 화해쏭 음원: 승하(1)만 업로드, 승하·하람 스트리밍(Range 포함), 그 외 거절', async () => {
+  const init = (await app.inject({ method: 'GET', url: '/api/mood/song/status', headers: authHeader(DAD) })).json();
+  assert.equal(init.hasSong, false);
+
+  const boundary = '----SongBoundary123';
+  const payload = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="song.m4a"\r\nContent-Type: audio/mp4\r\n\r\n`),
+    Buffer.from('fake-audio-bytes-0123456789'),
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  const headers = { 'content-type': `multipart/form-data; boundary=${boundary}` };
+
+  // 하람 업로드 거절
+  assert.equal((await app.inject({ method: 'PUT', url: '/api/mood/song', headers: { ...authHeader(MOM), ...headers }, payload })).statusCode, 404);
+  // 승하 업로드 성공
+  const up = await app.inject({ method: 'PUT', url: '/api/mood/song', headers: { ...authHeader(DAD), ...headers }, payload });
+  assert.equal(up.statusCode, 200);
+  assert.equal(up.json().ok, true);
+
+  const st = (await app.inject({ method: 'GET', url: '/api/mood/song/status', headers: authHeader(MOM) })).json();
+  assert.equal(st.hasSong, true);
+
+  // Range 206 스트리밍
+  const stream = await app.inject({
+    method: 'GET', url: '/api/mood/song',
+    headers: { ...authHeader(MOM), range: 'bytes=0-3' },
+  });
+  assert.equal(stream.statusCode, 206);
+  assert.equal(stream.rawPayload.toString(), 'fake');
+
+  const denied = (await app.inject({ method: 'GET', url: '/api/mood/song', headers: authHeader(OTHER, 'member') })).statusCode;
+  assert.equal(denied === 403 || denied === 404, true);
 });

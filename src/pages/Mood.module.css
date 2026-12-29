@@ -176,6 +176,57 @@
   gap: 8px;
 }
 
+.namkongSongBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #FAF4EB;
+  border: 1px solid #EDD9C0;
+  flex-wrap: wrap;
+}
+
+.namkongSongInfo {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.namkongSongLabel {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #2A190F;
+}
+
+.namkongSongSub {
+  font-size: 11.5px;
+  color: #6B5642;
+  word-break: keep-all;
+}
+
+.namkongSongControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.namkongSongPlayBtn {
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: var(--radius-full);
+  border: 1px solid rgba(42, 25, 15, 0.2);
+  background: #FFFFFF;
+  color: #2A190F;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 .namkongTitle {
   margin: 0;
   font-size: 16px;

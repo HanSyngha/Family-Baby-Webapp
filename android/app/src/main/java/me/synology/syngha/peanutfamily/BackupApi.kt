@@ -567,7 +567,7 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
         } catch (e: Exception) { 0 }
     }
 
-    data class NamkongCardData(val id: Int, val cardKey: String, val message: String)
+    data class NamkongCardData(val id: Int, val cardKey: String, val message: String, val withSong: Boolean = false)
 
     /** 대기 중인 남콩 카드 1건 조회. 없거나 오류면 null. */
     fun fetchPendingNamkongCard(accessToken: String): NamkongCardData? {
@@ -584,9 +584,40 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
                 val id = card.optInt("id", -1)
                 val key = card.optString("cardKey", "")
                 val msg = card.optString("message", "")
-                if (id <= 0 || key.isEmpty() || msg.isEmpty()) null else NamkongCardData(id, key, msg)
+                val withSong = card.optBoolean("withSong", false) || card.optInt("withSong", 0) == 1
+                if (id <= 0 || key.isEmpty() || msg.isEmpty()) null else NamkongCardData(id, key, msg, withSong)
             }
         } catch (e: Exception) { null }
+    }
+
+    /** 남콩 화해쏭 음원 내려받기(원자적 교체). 성공 시 true. */
+    fun downloadNamkongSong(accessToken: String, destFile: File): Boolean {
+        val tmp = File("${destFile.path}.tmp")
+        return try {
+            val req = Request.Builder()
+                .url("$baseUrl/api/mood/song")
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return false
+                val body = res.body ?: return false
+                body.byteStream().use { input ->
+                    tmp.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+            if (tmp.length() <= 0L) {
+                tmp.delete()
+                return false
+            }
+            if (destFile.exists()) destFile.delete()
+            tmp.renameTo(destFile)
+        } catch (e: Exception) {
+            runCatching { tmp.delete() }
+            false
+        }
     }
 
     /** 남콩 카드 확인 처리. HTTP 상태코드 반환(네트워크 오류면 0). */

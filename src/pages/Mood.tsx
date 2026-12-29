@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type MoodKey, type MoodLog, type MoodSummary, type NamkongCard, type NamkongCardKey, type User } from '../api';
 import { backup, backupHas, type MoodLockStatus } from '../lib/backup';
@@ -79,6 +79,10 @@ export default function Mood({ user }: { user: User }) {
 
   const [sentCards, setSentCards] = useState<NamkongCard[]>([]);
   const [sendingCard, setSendingCard] = useState<NamkongCardKey | null>(null);
+  const [hasSong, setHasSong] = useState(false);
+  const [withSong, setWithSong] = useState(false);
+  const [playingSong, setPlayingSong] = useState(false);
+  const songAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const supportsLock = backupHas('getMoodLockStatus');
   const supportsCardPreview = backupHas('previewNamkongCard');
@@ -88,20 +92,60 @@ export default function Mood({ user }: { user: User }) {
   const loadAll = useCallback(async () => {
     setError(null);
     try {
-      const [s, l, c] = await Promise.all([
+      const [s, l, c, songSt] = await Promise.all([
         api.getMoodSummary(),
         api.getMoodLogs({ limit: 100 }),
         isNamkongSender ? api.getNamkongCards().catch(() => ({ cards: [] as NamkongCard[] })) : Promise.resolve(null),
+        isNamkongSender ? api.getNamkongSongStatus().catch(() => ({ hasSong: false, size: 0 })) : Promise.resolve(null),
       ]);
       setSummary(s);
       setLogs(l.logs);
       if (c) setSentCards(c.cards);
+      if (songSt) {
+        setHasSong(songSt.hasSong);
+        if (!songSt.hasSong) setWithSong(false);
+      }
     } catch {
       setError('기분 기록을 불러오지 못했어요.');
     } finally {
       setLoading(false);
     }
   }, [isNamkongSender]);
+
+  useEffect(() => {
+    return () => {
+      if (songAudioRef.current) {
+        songAudioRef.current.pause();
+        songAudioRef.current = null;
+      }
+    };
+  }, []);
+
+  const togglePlaySong = () => {
+    if (!hasSong) return;
+    if (playingSong && songAudioRef.current) {
+      songAudioRef.current.pause();
+      songAudioRef.current.currentTime = 0;
+      setPlayingSong(false);
+      return;
+    }
+    if (!songAudioRef.current) {
+      const audio = new Audio(api.namkongSongUrl());
+      audio.onended = () => setPlayingSong(false);
+      audio.onerror = () => {
+        setPlayingSong(false);
+        setNotice('화해쏭을 재생하지 못했어요.');
+      };
+      songAudioRef.current = audio;
+    }
+    songAudioRef.current.currentTime = 0;
+    void songAudioRef.current.play()
+      .then(() => setPlayingSong(true))
+      .catch(() => {
+        setPlayingSong(false);
+        setNotice('화해쏭을 재생하지 못했어요.');
+      });
+  };
 
   const refreshLock = useCallback(async () => {
     if (!supportsLock) return;
@@ -214,9 +258,14 @@ export default function Mood({ user }: { user: User }) {
     setSendingCard(cardKey);
     setNotice(null);
     try {
-      await api.sendNamkongCard(cardKey);
+      const sendWithSong = hasSong && withSong;
+      await api.sendNamkongCard(cardKey, sendWithSong);
       const label = NAMKONG_BY_KEY[cardKey].label;
-      setNotice(`「${label}」 카드를 예약했어요. 하람님 폰을 다음에 켤 때 1회 떠요.`);
+      setNotice(
+        sendWithSong
+          ? `「${label}」 카드를 화해쏭과 함께 예약했어요. 하람님 폰을 다음에 켤 때 1회 떠요.`
+          : `「${label}」 카드를 예약했어요. 하람님 폰을 다음에 켤 때 1회 떠요.`,
+      );
       const c = await api.getNamkongCards();
       setSentCards(c.cards);
     } catch {
@@ -284,6 +333,37 @@ export default function Mood({ user }: { user: User }) {
             </div>
           </div>
 
+          <div className={styles.namkongSongBar}>
+            <div className={styles.namkongSongInfo}>
+              <span className={styles.namkongSongLabel}>🎵 화해쏭 같이 쏘기</span>
+              <span className={styles.namkongSongSub}>
+                {hasSong ? '잠금화면 열릴 때 내 목소리 자동 재생' : '아직 등록된 음원이 없어요'}
+              </span>
+            </div>
+            <div className={styles.namkongSongControls}>
+              {hasSong && (
+                <button
+                  type="button"
+                  className={styles.namkongSongPlayBtn}
+                  onClick={togglePlaySong}
+                >
+                  {playingSong ? '⏹ 멈춤' : '▶ 듣기'}
+                </button>
+              )}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={withSong}
+                aria-label="화해쏭 같이 쏘기"
+                disabled={!hasSong}
+                className={`${styles.switchBtn} ${withSong ? styles.switchOn : ''}`}
+                onClick={() => setWithSong(v => !v)}
+              >
+                <span className={styles.switchKnob} />
+              </button>
+            </div>
+          </div>
+
           <div className={styles.namkongGrid}>
             {NAMKONG_OPTIONS.map(opt => (
               <div
@@ -307,7 +387,7 @@ export default function Mood({ user }: { user: User }) {
                     <button
                       type="button"
                       className={styles.namkongPreviewBtn}
-                      onClick={() => void backup.previewNamkongCard({ cardKey: opt.key })}
+                      onClick={() => void backup.previewNamkongCard({ cardKey: opt.key, withSong: hasSong && withSong })}
                     >
                       미리보기
                     </button>
@@ -328,7 +408,7 @@ export default function Mood({ user }: { user: User }) {
                   return (
                     <div key={c.id} className={styles.namkongHistoryRow}>
                       <span className={styles.namkongHistoryLabel}>
-                        {meta?.label || c.cardKey} · {sentTime}
+                        {c.withSong ? '🎵 ' : ''}{meta?.label || c.cardKey} · {sentTime}
                       </span>
                       <span
                         className={`${styles.namkongBadge} ${c.status === 'seen' ? styles.namkongBadgeSeen : styles.namkongBadgePending}`}
