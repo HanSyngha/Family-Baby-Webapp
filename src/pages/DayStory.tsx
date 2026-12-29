@@ -20,6 +20,8 @@ import {
   type NoteRevision,
   type ResolvedNoteMedia,
   type DayNotePhoto,
+  type MoodKey,
+  type MoodLog,
 } from '../api';
 import { useBackClose } from '../hooks/useBackClose';
 const MediaViewer = lazy(() => import('../components/gallery/MediaViewer'));
@@ -272,6 +274,7 @@ export default function DayStory({ user }: Props) {
 
   // 읽기 모드 MediaViewer
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const [dayMoods, setDayMoods] = useState<MoodLog[]>([]);
 
   // 키보드/visualViewport 대응
   const [viewport, setViewport] = useState<{ top: number; height: number; keyboardOpen: boolean } | null>(null);
@@ -403,6 +406,7 @@ export default function DayStory({ user }: Props) {
       const fresh = await api.getDayNote(date);
       setServerNote(fresh);
       setBaseUpdatedAt(fresh.updatedAt ?? null);
+      api.getMoodLogs({ date }).then((r) => setDayMoods(r.logs || [])).catch(() => setDayMoods([]));
 
       const parsed = parseStory(fresh.text);
       setTitle(parsed.title);
@@ -1127,6 +1131,40 @@ export default function DayStory({ user }: Props) {
                       </div>
                     )}
                   </div>
+
+                  {dayMoods.length > 0 && (
+                    <section className="ds-moodStrip" aria-label="이날의 땅콩 기분">
+                      <div className="ds-moodStripTitle">이날의 땅콩 기분</div>
+                      <div className="ds-moodStripRow">
+                        {dayMoods.map((ml) => {
+                          const MOOD_LABELS: Record<MoodKey, string> = {
+                            kingkong: '킹콩',
+                            pout: '뾰루퉁콩',
+                            gloomy: '시무룩콩',
+                            happy: '땅콩',
+                            excited: '싱싱난콩',
+                          };
+                          return (
+                            <button
+                              key={ml.id}
+                              type="button"
+                              className="ds-moodChip"
+                              onClick={() => navigate('/mood')}
+                            >
+                              <img src={`/icons/mood/${ml.mood}.png`} alt={MOOD_LABELS[ml.mood]} className="ds-moodChipImg" />
+                              <span className="ds-moodChipBody">
+                                <span className="ds-moodChipTop">
+                                  <strong>{MOOD_LABELS[ml.mood]}</strong>
+                                  <span>{ml.recordedAt.slice(11, 16)}</span>
+                                </span>
+                                {ml.placeName && <span className="ds-moodChipPlace">{ml.placeName}</span>}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
 
                   {!serverNote?.text ? (
                     <div className="ds-readEmpty">

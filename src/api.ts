@@ -1517,6 +1517,22 @@ export const api = {
   sendKingAlert: () =>
     request<{ ok: boolean; targets: number; sent: number }>('/king/alert', { method: 'POST' }),
 
+  // 땅콩 기분 (승하·하람 공용)
+  getMoodSummary: () => request<MoodSummary>('/mood/summary'),
+  getMoodLogs: (params?: { date?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.date) qs.set('date', params.date);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const q = qs.toString();
+    return request<{ logs: MoodLog[] }>(`/mood/logs${q ? `?${q}` : ''}`);
+  },
+  createMoodLog: (data: { mood: MoodKey; recordedAt?: string; lat?: number | null; lng?: number | null; placeName?: string | null; memo?: string }) =>
+    request<{ log: MoodLog }>('/mood/logs', { method: 'POST', body: JSON.stringify(data) }),
+  updateMoodLog: (id: number, data: { mood?: MoodKey; memo?: string; placeName?: string | null }) =>
+    request<{ log: MoodLog }>(`/mood/logs/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteMoodLog: (id: number) =>
+    request<{ ok: boolean }>(`/mood/logs/${id}`, { method: 'DELETE' }),
+
   // 집 구하기 (승하·하람 전용 — 다른 계정은 404)
   getHousing: () => request<HousingData>('/housing/listings'),
   setHousingStar: (id: string, on: boolean) =>
@@ -2149,4 +2165,26 @@ export interface KingRecording {
   transcriptStatus: 'pending' | 'done' | 'error';
   memo: string;
   createdAt: string;
+}
+
+// 땅콩 기분 (승하·하람 공용)
+export type MoodKey = 'kingkong' | 'pout' | 'gloomy' | 'happy' | 'excited';
+
+export interface MoodLog {
+  id: number;
+  userId: number;
+  userName?: string | null;
+  mood: MoodKey;
+  recordedAt: string;
+  lat: number | null;
+  lng: number | null;
+  placeName: string | null;
+  memo: string;
+  createdAt: string;
+}
+
+export interface MoodSummary {
+  todayCount: number;
+  latest: MoodLog | null;
+  recentCounts: Record<MoodKey, number>;
 }

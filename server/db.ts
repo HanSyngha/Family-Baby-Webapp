@@ -999,6 +999,27 @@ try {
 } catch (e) { console.error('[DB] king schema error:', e); }
 
 // ============================================================
+// 땅콩 기분 (승하·하람 공용) — 잠금화면·웹에서 고른 5단계 기분 + 시각 + 위치
+// ============================================================
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS mood_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      userId INTEGER NOT NULL,
+      mood TEXT NOT NULL CHECK (mood IN ('kingkong', 'pout', 'gloomy', 'happy', 'excited')),
+      recordedAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours')),
+      lat REAL,
+      lng REAL,
+      placeName TEXT,
+      memo TEXT NOT NULL DEFAULT '',
+      createdAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_mood_recorded ON mood_logs(recordedAt DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_mood_user_recorded ON mood_logs(userId, recordedAt DESC);
+  `);
+} catch (e) { console.error('[DB] mood schema error:', e); }
+
+// ============================================================
 // 사진·영상 위치(장소) — 가족앱(관리자 2명) 전용.
 // 기존 media 테이블 스키마는 변경하지 않는다(relatives·PW가 family DB를 읽으므로).
 // ============================================================

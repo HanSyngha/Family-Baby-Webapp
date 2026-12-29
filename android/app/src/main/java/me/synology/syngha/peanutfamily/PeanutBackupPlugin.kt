@@ -354,4 +354,57 @@ class PeanutBackupPlugin : Plugin() {
         }
         call.resolve()
     }
+
+    /** 땅콩 기분 잠금화면 상태 조회. */
+    @PluginMethod
+    fun getMoodLockStatus(call: PluginCall) {
+        val ret = JSObject()
+        ret.put("enabled", MoodLockPrefs.enabled(context))
+        ret.put("cooldownMinutes", MoodLockPrefs.cooldownMinutes(context))
+        ret.put("hasOverlayPermission", Settings.canDrawOverlays(context))
+        ret.put("lastShownAt", MoodLockPrefs.lastShownAt(context))
+        ret.put("lastAnsweredAt", MoodLockPrefs.lastAnsweredAt(context))
+        call.resolve(ret)
+    }
+
+    /** 땅콩 기분 잠금화면 설정 저장 + 서비스 시작/중지. */
+    @PluginMethod
+    fun setMoodLockConfig(call: PluginCall) {
+        val enabled = call.getBoolean("enabled") ?: false
+        val cooldownMinutes = call.getInt("cooldownMinutes") ?: 180
+        MoodLockPrefs.setConfig(context, enabled, cooldownMinutes)
+        if (enabled) {
+            MoodLockService.start(context)
+        } else {
+            MoodLockService.stop(context)
+        }
+        val ret = JSObject()
+        ret.put("enabled", MoodLockPrefs.enabled(context))
+        ret.put("cooldownMinutes", MoodLockPrefs.cooldownMinutes(context))
+        ret.put("hasOverlayPermission", Settings.canDrawOverlays(context))
+        ret.put("lastShownAt", MoodLockPrefs.lastShownAt(context))
+        ret.put("lastAnsweredAt", MoodLockPrefs.lastAnsweredAt(context))
+        call.resolve(ret)
+    }
+
+    /** '다른 앱 위에 표시' 권한 설정 화면 열기. */
+    @PluginMethod
+    fun openOverlaySettings(call: PluginCall) {
+        val pkg = context.packageName
+        runCatching {
+            val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$pkg"))
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(i)
+        }
+        call.resolve()
+    }
+
+    /** 땅콩 기분 잠금화면 미리보기(저장되지 않음). */
+    @PluginMethod
+    fun previewMoodLock(call: PluginCall) {
+        runCatching {
+            context.startActivity(MoodLockActivity.intentFor(context, preview = true))
+        }
+        call.resolve()
+    }
 }

@@ -170,6 +170,11 @@
   color: #F3C26B;
 }
 
+.toneMood {
+  background: #FEF3C7;
+  color: #9A4E16;
+}
+
 .toneDefault {
   background: var(--color-bg-secondary);
   color: var(--color-text-secondary);

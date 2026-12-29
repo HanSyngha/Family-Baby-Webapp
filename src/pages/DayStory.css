@@ -360,6 +360,79 @@
   flex-wrap: wrap;
 }
 
+.ds-moodStrip {
+  margin: -10px 0 22px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--color-surface, #fff);
+  border: 1px solid var(--color-border-light, #EFE8DC);
+}
+
+.ds-moodStripTitle {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-secondary, #6B5D4D);
+  margin-bottom: 8px;
+}
+
+.ds-moodStripRow {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ds-moodStripRow::-webkit-scrollbar {
+  display: none;
+}
+
+.ds-moodChip {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border-light, #EFE8DC);
+  background: var(--color-bg, #FAF6EF);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ds-moodChipImg {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.ds-moodChipBody {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ds-moodChipTop {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--color-text, #23190F);
+}
+
+.ds-moodChipTop span {
+  font-size: 11.5px;
+  color: var(--color-text-tertiary, #9C8F80);
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-moodChipPlace {
+  font-size: 11px;
+  color: var(--color-text-secondary, #6B5D4D);
+  white-space: nowrap;
+}
+
 .ds-readContent {
   display: flex;
   flex-direction: column;

@@ -542,4 +542,28 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
             client.newCall(req).execute().use { it.code }
         } catch (e: Exception) { 0 }
     }
+
+    /** 땅콩 기분 기록 전송. HTTP 상태코드 반환(네트워크 오류면 0). */
+    fun uploadMoodLog(
+        accessToken: String,
+        mood: String,
+        recordedAt: String,
+        lat: Double?,
+        lng: Double?
+    ): Int {
+        return try {
+            val obj = JSONObject()
+                .put("mood", mood)
+                .put("recordedAt", recordedAt)
+            if (lat != null && lng != null) {
+                obj.put("lat", lat).put("lng", lng)
+            }
+            val req = Request.Builder()
+                .url("$baseUrl/api/mood/logs")
+                .header("Authorization", "Bearer $accessToken")
+                .post(obj.toString().toRequestBody(jsonType))
+                .build()
+            client.newCall(req).execute().use { it.code }
+        } catch (e: Exception) { 0 }
+    }
 }

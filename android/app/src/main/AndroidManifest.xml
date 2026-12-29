@@ -87,6 +87,24 @@
             android:exported="false"
             android:foregroundServiceType="microphone|location|dataSync" />
 
+        <!-- 땅콩 기분 잠금화면 체크 (원하는 폰에서만 켜기) -->
+        <activity
+            android:name=".MoodLockActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:screenOrientation="portrait"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.AppCompat.NoActionBar"
+            android:turnScreenOn="true" />
+
+        <service
+            android:name=".MoodLockService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -151,6 +169,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- 인앱 자동 업데이트는 보안앱(토스 등) 오탐 방지를 위해 REQUEST_INSTALL_PACKAGES 권한을 제거함.
          업데이트는 배너 → 외부 브라우저로 APK 다운로드 → 사용자가 직접 설치하는 방식. -->

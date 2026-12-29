@@ -22,6 +22,7 @@ const Ledger = lazy(() => import('../../pages/Ledger'));
 // 마트 분석은 승하·하람 공용, 킹은 승하(id=1) 전용 — 별도 청크.
 const Mart = lazy(() => import('../../pages/Mart'));
 const King = lazy(() => import('../../pages/King'));
+const Mood = lazy(() => import('../../pages/Mood'));
 // 집 구하기는 승하·하람만 쓰므로 별도 청크 — 지도(Leaflet)는 그 안에서 또 따로 받는다.
 const Housing = lazy(() => import('../../pages/Housing'));
 // 문서는 승하·하람만 쓰므로 별도 청크 — PDF 보기(pdf.js)는 그 안에서 또 따로 받는다.
@@ -53,6 +54,7 @@ export interface NavItem {
   ledgerOnly?: boolean;
   martOnly?: boolean;
   kingOnly?: boolean;
+  moodOnly?: boolean;
   housingOnly?: boolean;
   docsOnly?: boolean;
   cookingOnly?: boolean;
@@ -76,6 +78,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/ledger', label: '가계부', description: '싱가포르 생활비 지출 (SGD)', icon: LedgerIcon, ledgerOnly: true, archived: true },
   { path: '/mart', label: '마트 분석', description: '영수증별 마트 물가 비교', icon: MartIcon, martOnly: true, archived: true },
   { path: '/king', label: '킹', description: '음성 기록 · 날짜 · 위치', icon: KingIcon, kingOnly: true, archived: true },
+  { path: '/mood', label: '땅콩 기분', description: '5단계 기분 기록 · 잠금화면', icon: MoodIcon, moodOnly: true, archived: true },
   { path: '/housing', label: '집 구하기', description: '싱가포르 월세집 후보', icon: HousingIcon, housingOnly: true, archived: true },
   { path: '/docs', label: '파일', description: '문서·백업 파일 보관함', icon: DocsIcon, docsOnly: true, archived: true },
   { path: '/cooking', label: '집밥 월드컵', description: '집에서 해 먹은 요리 순위', icon: CookingIcon, cookingOnly: true, archived: true },
@@ -93,6 +96,7 @@ const EXTERNAL_URL = 'https://syngha.synology.me:2280?from=family';
 const HOUSING_USER_IDS: readonly number[] = [1, 3];
 const MART_USER_IDS: readonly number[] = [1, 3];
 const KING_USER_IDS: readonly number[] = [1, 3];
+const MOOD_USER_IDS: readonly number[] = [1, 3];
 // 문서를 쓰는 두 사람 — 위와 같다.
 const DOCS_USER_IDS: readonly number[] = [1, 3];
 // 집밥 월드컵을 하는 두 사람 — 위와 같다.
@@ -196,6 +200,7 @@ export default function AppShell({ user, onLogout }: Props) {
   const canHousing = HOUSING_USER_IDS.includes(user.id);
   const canMart = MART_USER_IDS.includes(user.id);
   const canKing = KING_USER_IDS.includes(user.id);
+  const canMood = MOOD_USER_IDS.includes(user.id);
   const canDocs = DOCS_USER_IDS.includes(user.id);
   const canCooking = COOKING_USER_IDS.includes(user.id);
   // 주소에 ?가 있으면 알림을 눌러 특정 화면을 보러 온 것이다(그 화면이 곧 ?를 지우므로 켤 때 본다)
@@ -206,6 +211,7 @@ export default function AppShell({ user, onLogout }: Props) {
       && (!item.ledgerOnly || (user.id === 1 && ledgerAccess === 'granted'))
       && (!item.martOnly || canMart)
       && (!item.kingOnly || canKing)
+      && (!item.moodOnly || canMood)
       && (!item.housingOnly || canHousing)
       && (!item.docsOnly || canDocs)
       && (!item.cookingOnly || canCooking),
@@ -614,6 +620,10 @@ export default function AppShell({ user, onLogout }: Props) {
               element={canKing ? <Suspense fallback={null}><King /></Suspense> : <Navigate to="/all" replace />}
             />
             <Route
+              path="mood/*"
+              element={canMood ? <Suspense fallback={null}><Mood /></Suspense> : <Navigate to="/all" replace />}
+            />
+            <Route
               path="housing/*"
               element={canHousing ? <Suspense fallback={null}><Housing user={user} /></Suspense> : <Navigate to="/all" replace />}
             />
@@ -881,6 +891,17 @@ function KingIcon({ active }: IconProps) {
       <path d="M5 11a7 7 0 0 0 14 0" />
       <line x1="12" y1="18" x2="12" y2="21" />
       <line x1="9" y1="21" x2="15" y2="21" />
+    </svg>
+  );
+}
+
+function MoodIcon({ active }: IconProps) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="9" {...fillIf(active)} />
+      <circle cx="9" cy="10" r="1" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="10" r="1" fill="currentColor" stroke="none" />
+      <path d="M8.5 14.5c1 1.4 2.2 2 3.5 2s2.5-.6 3.5-2" />
     </svg>
   );
 }

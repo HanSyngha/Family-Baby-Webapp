@@ -51,6 +51,14 @@ export interface BackupProgress {
   sweepDone: boolean;
 }
 
+export interface MoodLockStatus {
+  enabled: boolean;
+  cooldownMinutes: number;
+  hasOverlayPermission: boolean;
+  lastShownAt: number;
+  lastAnsweredAt: number;
+}
+
 interface PeanutBackupPlugin {
   getStatus(): Promise<BackupStatus>;
   getBackupProgress(): Promise<BackupProgress>;
@@ -67,6 +75,11 @@ interface PeanutBackupPlugin {
   openBatterySettings(): Promise<void>;
   checkUpdate(): Promise<UpdateInfo>;
   downloadAndInstall(opts: { url: string }): Promise<void>;
+  /** 앱 2.15+. 땅콩 기분 잠금화면 체크. */
+  getMoodLockStatus(): Promise<MoodLockStatus>;
+  setMoodLockConfig(opts: { enabled: boolean; cooldownMinutes: number }): Promise<MoodLockStatus>;
+  openOverlaySettings(): Promise<void>;
+  previewMoodLock(): Promise<void>;
 }
 
 export const backup = registerPlugin<PeanutBackupPlugin>('PeanutBackup');
