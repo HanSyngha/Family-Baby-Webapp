@@ -21,7 +21,12 @@ class KingPermissionActivity : AppCompatActivity() {
     companion object {
         fun startIntent(ctx: Context): Intent =
             Intent(ctx, KingPermissionActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                )
             }
     }
 
@@ -35,23 +40,29 @@ class KingPermissionActivity : AppCompatActivity() {
             } else {
                 Toast.makeText(this, "마이크 권한이 있어야 녹음할 수 있어요", Toast.LENGTH_LONG).show()
             }
-            finish()
+            finishSilently()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
         requested = savedInstanceState?.getBoolean("requested", false) ?: false
 
         if (BackupPrefs.refreshToken(this) == null) {
             WidgetUploadWorker.notifyNeedLogin(this)
             Toast.makeText(this, "앱을 한 번 열어 로그인해 주세요", Toast.LENGTH_LONG).show()
-            finish()
+            finishSilently()
             return
         }
 
         if (KingRecordService.isRecordingNow(this)) {
             startService(KingRecordService.stopIntent(this))
-            finish()
+            finishSilently()
             return
         }
 
@@ -73,7 +84,7 @@ class KingPermissionActivity : AppCompatActivity() {
 
         if (missing.isEmpty()) {
             startRecording()
-            finish()
+            finishSilently()
         } else if (!requested) {
             requested = true
             requestPerms.launch(missing.toTypedArray())
@@ -87,6 +98,16 @@ class KingPermissionActivity : AppCompatActivity() {
 
     private fun hasPermission(perm: String): Boolean =
         ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED
+
+    private fun finishSilently() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
+        finishAndRemoveTask()
+    }
 
     private fun startRecording() {
         runCatching {

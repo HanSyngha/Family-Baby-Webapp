@@ -15,6 +15,8 @@ class BootReceiver : BroadcastReceiver() {
             if (MoodLockService.shouldRun(context)) {
                 MoodLockService.start(context)
             }
+            KingRecordService.resetStaleRecordingFlag(context)
+            KingRecordWidgetProvider.updateAll(context, KingRecordService.isRecordingNow(context))
         }
     }
 }

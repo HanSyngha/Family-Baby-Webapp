@@ -63,10 +63,11 @@
         <!-- 홈 화면 위젯 3: 킹 원형 즉시 녹음 버튼 -->
         <activity
             android:name=".KingPermissionActivity"
-            android:theme="@style/AppTheme.Transparent"
+            android:theme="@style/AppTheme.KingTransparent"
+            android:launchMode="singleInstance"
             android:excludeFromRecents="true"
             android:noHistory="true"
-            android:taskAffinity=""
+            android:taskAffinity="me.synology.syngha.peanutfamily.king"
             android:exported="false" />
 
         <receiver

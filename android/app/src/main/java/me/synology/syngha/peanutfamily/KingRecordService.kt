@@ -61,6 +61,15 @@ class KingRecordService : Service() {
         fun isRecordingNow(ctx: Context): Boolean =
             recordingActive || ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getBoolean(KEY_RECORDING, false)
 
+        fun resetStaleRecordingFlag(ctx: Context) {
+            if (!recordingActive) {
+                ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_RECORDING, false)
+                    .apply()
+            }
+        }
+
         private fun setRecordingFlag(ctx: Context, active: Boolean) {
             recordingActive = active
             ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit().putBoolean(KEY_RECORDING, active).apply()
