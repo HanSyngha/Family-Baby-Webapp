@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, type MoodKey, type MoodLog, type MoodSummary } from '../api';
+import { api, type MoodKey, type MoodLog, type MoodSummary, type NamkongCard, type NamkongCardKey, type User } from '../api';
 import { backup, backupHas, type MoodLockStatus } from '../lib/backup';
 import styles from './Mood.module.css';
 
@@ -22,6 +22,24 @@ export const MOOD_OPTIONS: ReadonlyArray<{
 export const MOOD_BY_KEY: Record<MoodKey, (typeof MOOD_OPTIONS)[number]> = Object.fromEntries(
   MOOD_OPTIONS.map(m => [m.key, m]),
 ) as Record<MoodKey, (typeof MOOD_OPTIONS)[number]>;
+
+const NAMKONG_OPTIONS: ReadonlyArray<{
+  key: NamkongCardKey;
+  label: string;
+  message: string;
+  gif: string;
+  bg: string;
+  border: string;
+}> = [
+  { key: 'apology', label: '사과 보내기', message: '남콩 님께서 사과를 보내셨습니다', gif: '/icons/namkong/apology.gif', bg: '#FEE2E2', border: '#FCA5A5' },
+  { key: 'heart', label: '하트 보내기', message: '남콩 님께서 하트를 보내셨습니다', gif: '/icons/namkong/heart.gif', bg: '#FCE7F3', border: '#F9A8D4' },
+  { key: 'spine', label: '등꼴 나눠주기', message: '남콩 님께서 등꼴을 내 놓았습니다', gif: '/icons/namkong/spine.gif', bg: '#FEF3C7', border: '#FCD34D' },
+  { key: 'bow', label: '그랜절', message: '남콩 님께서 엉덩이를 하늘 높이 들어 머리의 상대적 낮음을 표현하셨습니다', gif: '/icons/namkong/bow.gif', bg: '#E0F2FE', border: '#7DD3FC' },
+];
+
+const NAMKONG_BY_KEY: Record<NamkongCardKey, (typeof NAMKONG_OPTIONS)[number]> = Object.fromEntries(
+  NAMKONG_OPTIONS.map(c => [c.key, c]),
+) as Record<NamkongCardKey, (typeof NAMKONG_OPTIONS)[number]>;
 
 const COOLDOWN_CHOICES = [
   { value: 0, label: '매번' },
@@ -49,7 +67,8 @@ function getCurrentCoords(): Promise<{ lat: number; lng: number } | null> {
   });
 }
 
-export default function Mood() {
+export default function Mood({ user }: { user: User }) {
+  const isNamkongSender = user.id === 1;
   const [summary, setSummary] = useState<MoodSummary | null>(null);
   const [logs, setLogs] = useState<MoodLog[]>([]);
   const [loading, setLoading] = useState(true);
@@ -58,25 +77,31 @@ export default function Mood() {
   const [notice, setNotice] = useState<string | null>(null);
   const [memoDrafts, setMemoDrafts] = useState<Record<number, string>>({});
 
+  const [sentCards, setSentCards] = useState<NamkongCard[]>([]);
+  const [sendingCard, setSendingCard] = useState<NamkongCardKey | null>(null);
+
   const supportsLock = backupHas('getMoodLockStatus');
+  const supportsCardPreview = backupHas('previewNamkongCard');
   const [lockStatus, setLockStatus] = useState<MoodLockStatus | null>(null);
   const [lockBusy, setLockBusy] = useState(false);
 
   const loadAll = useCallback(async () => {
     setError(null);
     try {
-      const [s, l] = await Promise.all([
+      const [s, l, c] = await Promise.all([
         api.getMoodSummary(),
         api.getMoodLogs({ limit: 100 }),
+        isNamkongSender ? api.getNamkongCards().catch(() => ({ cards: [] as NamkongCard[] })) : Promise.resolve(null),
       ]);
       setSummary(s);
       setLogs(l.logs);
+      if (c) setSentCards(c.cards);
     } catch {
       setError('기분 기록을 불러오지 못했어요.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isNamkongSender]);
 
   const refreshLock = useCallback(async () => {
     if (!supportsLock) return;
@@ -183,6 +208,23 @@ export default function Mood() {
     }
   };
 
+  const handleSendCard = async (cardKey: NamkongCardKey) => {
+    if (!isNamkongSender || sendingCard) return;
+    setSendingCard(cardKey);
+    setNotice(null);
+    try {
+      await api.sendNamkongCard(cardKey);
+      const label = NAMKONG_BY_KEY[cardKey].label;
+      setNotice(`「${label}」 카드를 예약했어요. 하람님 폰을 다음에 켤 때 1회 떠요.`);
+      const c = await api.getNamkongCards();
+      setSentCards(c.cards);
+    } catch {
+      setNotice('카드를 보내지 못했어요.');
+    } finally {
+      setSendingCard(null);
+    }
+  };
+
   const grouped = useMemo(() => {
     const map = new Map<string, MoodLog[]>();
     for (const log of logs) {
@@ -231,6 +273,75 @@ export default function Mood() {
           ))}
         </div>
       </section>
+
+      {isNamkongSender && (
+        <section className={styles.namkongCard} aria-label="남콩 카드 보내기">
+          <div className={styles.namkongHead}>
+            <div>
+              <h2 className={styles.namkongTitle}>남콩 카드 보내기 (승하 전용)</h2>
+              <p className={styles.namkongDesc}>보내기를 누르면 하람님 폰 다음 잠금화면에 GIF와 함께 1회 떠요</p>
+            </div>
+          </div>
+
+          <div className={styles.namkongGrid}>
+            {NAMKONG_OPTIONS.map(opt => (
+              <div
+                key={opt.key}
+                className={styles.namkongItem}
+                style={{ background: opt.bg, borderColor: opt.border }}
+              >
+                <img src={opt.gif} alt={opt.label} className={styles.namkongGif} />
+                <div className={styles.namkongLabel}>{opt.label}</div>
+                <div className={styles.namkongMsg}>{opt.message}</div>
+                <div className={styles.namkongActions}>
+                  <button
+                    type="button"
+                    className={styles.namkongSendBtn}
+                    disabled={sendingCard !== null}
+                    onClick={() => void handleSendCard(opt.key)}
+                  >
+                    {sendingCard === opt.key ? '보내는 중…' : '보내기'}
+                  </button>
+                  {supportsCardPreview && (
+                    <button
+                      type="button"
+                      className={styles.namkongPreviewBtn}
+                      onClick={() => void backup.previewNamkongCard({ cardKey: opt.key })}
+                    >
+                      미리보기
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {sentCards.length > 0 && (
+            <div className={styles.namkongHistory}>
+              <div className={styles.namkongHistoryTitle}>최근 보낸 카드</div>
+              <div className={styles.namkongHistoryList}>
+                {sentCards.slice(0, 5).map(c => {
+                  const meta = NAMKONG_BY_KEY[c.cardKey];
+                  const sentTime = c.createdAt.slice(5, 16).replace('-', '/');
+                  const seenTime = c.seenAt ? c.seenAt.slice(11, 16) : '';
+                  return (
+                    <div key={c.id} className={styles.namkongHistoryRow}>
+                      <span className={styles.namkongHistoryLabel}>
+                        {meta?.label || c.cardKey} · {sentTime}
+                      </span>
+                      <span
+                        className={`${styles.namkongBadge} ${c.status === 'seen' ? styles.namkongBadgeSeen : styles.namkongBadgePending}`}
+                      >
+                        {c.status === 'seen' ? `확인함 ${seenTime}` : '전달 대기'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {supportsLock && lockStatus && (
         <section className={styles.lockCard} aria-label="잠금화면 설정">

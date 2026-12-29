@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#FAF4EB"
+    android:fillViewport="true">
+
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
     android:gravity="center_horizontal"
     android:orientation="vertical"
     android:paddingLeft="20dp"
-    android:paddingTop="56dp"
+    android:paddingTop="44dp"
     android:paddingRight="20dp"
     android:paddingBottom="36dp">
 
@@ -27,13 +32,56 @@
         android:includeFontPadding="false"
         android:text="16:20"
         android:textColor="#2A190F"
-        android:textSize="64sp"
+        android:textSize="60sp"
         android:textStyle="bold" />
+
+    <!-- 남콩 카드 (도착한 카드가 있거나 미리보기일 때만 표시) -->
+    <LinearLayout
+        android:id="@+id/namkong_card_box"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:background="@drawable/bg_namkong_card"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:padding="16dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/namkong_gif"
+            android:layout_width="160dp"
+            android:layout_height="160dp"
+            android:contentDescription="남콩 카드 이미지"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/namkong_message"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center"
+            android:lineSpacingExtra="3dp"
+            android:textColor="#2A190F"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/namkong_ok_btn"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_namkong_ok_btn"
+            android:text="확인했어요"
+            android:textColor="#FFF9F0"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="36dp"
+        android:layout_marginTop="28dp"
         android:text="지금 기분은 어떤가요?"
         android:textColor="#2A190F"
         android:textSize="26sp"
@@ -249,3 +297,4 @@
     </LinearLayout>
 
 </LinearLayout>
+</ScrollView>

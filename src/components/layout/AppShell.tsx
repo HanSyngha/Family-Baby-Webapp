@@ -621,7 +621,7 @@ export default function AppShell({ user, onLogout }: Props) {
             />
             <Route
               path="mood/*"
-              element={canMood ? <Suspense fallback={null}><Mood /></Suspense> : <Navigate to="/all" replace />}
+              element={canMood ? <Suspense fallback={null}><Mood user={user} /></Suspense> : <Navigate to="/all" replace />}
             />
             <Route
               path="housing/*"

@@ -25,6 +25,21 @@ const VALID_MOODS = new Set<string>(MOOD_META.map((m) => m.key));
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const RECORDED_AT_RE = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/;
 
+export const NAMKONG_SENDER_ID = 1; // 한승하 전용
+export const NAMKONG_TARGET_ID = 3; // 황하람 수신
+
+export const NAMKONG_CARDS = [
+  { key: 'apology', label: '사과 보내기', message: '남콩 님께서 사과를 보내셨습니다' },
+  { key: 'heart', label: '하트 보내기', message: '남콩 님께서 하트를 보내셨습니다' },
+  { key: 'spine', label: '등꼴 나눠주기', message: '남콩 님께서 등꼴을 내 놓았습니다' },
+  { key: 'bow', label: '그랜절', message: '남콩 님께서 엉덩이를 하늘 높이 들어 머리의 상대적 낮음을 표현하셨습니다' },
+] as const;
+
+export type NamkongCardKey = (typeof NAMKONG_CARDS)[number]['key'];
+const NAMKONG_CARD_BY_KEY = new Map<string, (typeof NAMKONG_CARDS)[number]>(
+  NAMKONG_CARDS.map((c) => [c.key, c]),
+);
+
 export function canUseMood(userId: unknown): userId is number {
   return typeof userId === 'number' && Number.isInteger(userId) && MOOD_USER_IDS.includes(userId);
 }
@@ -229,5 +244,84 @@ export function registerMoodRoutes(app: FastifyInstance) {
     if (res.changes === 0) return reply.code(404).send({ error: 'Not found' });
     console.log(`[Mood] deleted id=${id}`);
     return { ok: true };
+  });
+
+  // ============================================================
+  // 남콩 카드 보내기 (한승하 id=1 전용 발송 → 황하람 id=3 다음 잠금화면 1회 표시)
+  // ============================================================
+  app.post('/api/mood/cards', guard, async (request, reply) => {
+    const userId = (request as any).user.userId as number;
+    if (userId !== NAMKONG_SENDER_ID) {
+      return reply.code(404).send({ error: 'Not found' });
+    }
+    const body = (request.body || {}) as { cardKey?: string };
+    const cardKey = String(body.cardKey || '').trim();
+    const meta = NAMKONG_CARD_BY_KEY.get(cardKey);
+    if (!meta) {
+      return reply.code(400).send({ error: '올바른 카드가 아니에요.' });
+    }
+    const createdAt = nowSgtSql();
+    const r = db.prepare(`
+      INSERT INTO namkong_cards (senderId, targetId, cardKey, message, status, createdAt)
+      VALUES (?, ?, ?, ?, 'pending', ?)
+    `).run(userId, NAMKONG_TARGET_ID, meta.key, meta.message, createdAt);
+    const id = Number(r.lastInsertRowid);
+    const card = db.prepare(`
+      SELECT id, senderId, targetId, cardKey, message, status, createdAt, seenAt
+      FROM namkong_cards WHERE id = ?
+    `).get(id);
+    console.log(`[Namkong] sent id=${id} key=${meta.key} to=${NAMKONG_TARGET_ID}`);
+    return reply.code(201).send({ card });
+  });
+
+  app.get('/api/mood/cards', guard, async (request, reply) => {
+    const userId = (request as any).user.userId as number;
+    if (userId !== NAMKONG_SENDER_ID) {
+      return reply.code(404).send({ error: 'Not found' });
+    }
+    const cards = db.prepare(`
+      SELECT id, senderId, targetId, cardKey, message, status, createdAt, seenAt
+      FROM namkong_cards
+      ORDER BY id DESC
+      LIMIT 20
+    `).all();
+    return { cards };
+  });
+
+  app.get('/api/mood/cards/pending', guard, async (request) => {
+    const userId = (request as any).user.userId as number;
+    const card = db.prepare(`
+      SELECT id, senderId, targetId, cardKey, message, status, createdAt, seenAt
+      FROM namkong_cards
+      WHERE targetId = ? AND status = 'pending'
+      ORDER BY id ASC
+      LIMIT 1
+    `).get(userId);
+    return { card: card || null };
+  });
+
+  app.post('/api/mood/cards/:id/seen', guard, async (request, reply) => {
+    const userId = (request as any).user.userId as number;
+    const id = parseInt((request.params as { id: string }).id, 10);
+    if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ error: 'Invalid id' });
+    const row = db.prepare('SELECT id, targetId, status FROM namkong_cards WHERE id = ?').get(id) as
+      | { id: number; targetId: number; status: string }
+      | undefined;
+    if (!row) return reply.code(404).send({ error: 'Not found' });
+    if (row.targetId !== userId && userId !== NAMKONG_SENDER_ID) {
+      return reply.code(404).send({ error: 'Not found' });
+    }
+    const seenAt = nowSgtSql();
+    db.prepare(`
+      UPDATE namkong_cards
+      SET status = 'seen', seenAt = COALESCE(seenAt, ?)
+      WHERE id = ?
+    `).run(seenAt, id);
+    const card = db.prepare(`
+      SELECT id, senderId, targetId, cardKey, message, status, createdAt, seenAt
+      FROM namkong_cards WHERE id = ?
+    `).get(id);
+    console.log(`[Namkong] seen id=${id} by=${userId}`);
+    return { card };
   });
 }

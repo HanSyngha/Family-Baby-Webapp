@@ -12,6 +12,11 @@ object MoodLockPrefs {
     private const val KEY_LAST_SHOWN = "lastShownAt"
     private const val KEY_LAST_ANSWERED = "lastAnsweredAt"
     private const val KEY_PENDING = "pendingMoods"
+    private const val KEY_PENDING_CARD = "pendingNamkongCard"
+    private const val KEY_SEEN_CARDS = "pendingSeenCardIds"
+    private const val KEY_LAST_CARD_FETCH = "lastCardFetchAt"
+
+    data class PendingCard(val id: Int, val cardKey: String, val message: String)
 
     private fun p(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
 
@@ -58,5 +63,52 @@ object MoodLockPrefs {
         if (arr.length() == 0) return emptyList()
         p(ctx).edit().putString(KEY_PENDING, "[]").apply()
         return List(arr.length()) { arr.getJSONObject(it) }
+    }
+
+    fun lastCardFetchAt(ctx: Context): Long = p(ctx).getLong(KEY_LAST_CARD_FETCH, 0L)
+
+    fun markCardFetched(ctx: Context, nowMs: Long = System.currentTimeMillis()) {
+        p(ctx).edit().putLong(KEY_LAST_CARD_FETCH, nowMs).apply()
+    }
+
+    fun pendingCard(ctx: Context): PendingCard? {
+        val raw = p(ctx).getString(KEY_PENDING_CARD, null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            val id = o.optInt("id", -1)
+            val key = o.optString("cardKey", "")
+            val msg = o.optString("message", "")
+            if (id <= 0 || key.isEmpty() || msg.isEmpty()) null else PendingCard(id, key, msg)
+        }.getOrNull()
+    }
+
+    fun setPendingCard(ctx: Context, card: PendingCard) {
+        val o = JSONObject()
+            .put("id", card.id)
+            .put("cardKey", card.cardKey)
+            .put("message", card.message)
+        p(ctx).edit().putString(KEY_PENDING_CARD, o.toString()).apply()
+    }
+
+    fun clearPendingCard(ctx: Context) {
+        p(ctx).edit().remove(KEY_PENDING_CARD).apply()
+    }
+
+    fun enqueueSeenCardId(ctx: Context, cardId: Int) {
+        if (cardId <= 0) return
+        val arr = runCatching { JSONArray(p(ctx).getString(KEY_SEEN_CARDS, "[]")) }.getOrDefault(JSONArray())
+        for (i in 0 until arr.length()) {
+            if (arr.optInt(i) == cardId) return
+        }
+        arr.put(cardId)
+        p(ctx).edit().putString(KEY_SEEN_CARDS, arr.toString()).apply()
+    }
+
+    fun drainSeenCardIds(ctx: Context): List<Int> {
+        val raw = p(ctx).getString(KEY_SEEN_CARDS, "[]") ?: "[]"
+        val arr = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
+        if (arr.length() == 0) return emptyList()
+        p(ctx).edit().putString(KEY_SEEN_CARDS, "[]").apply()
+        return List(arr.length()) { arr.optInt(it, -1) }.filter { it > 0 }
     }
 }

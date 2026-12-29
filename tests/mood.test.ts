@@ -103,3 +103,69 @@ test('기분 등록 · 오프라인 위치 변환 · 날짜 조회 · 수정 · 
   });
   assert.equal(del.statusCode, 200);
 });
+
+test('남콩 카드는 승하(1)만 보내고, 하람(3)의 pending 조회 → 확인 처리로 1회 소진된다', async () => {
+  // 권한 확인: 하람·제3자는 발송/이력 불가
+  assert.equal(
+    (await app.inject({ method: 'POST', url: '/api/mood/cards', headers: authHeader(MOM), payload: { cardKey: 'apology' } })).statusCode,
+    404,
+  );
+  assert.equal(
+    (await app.inject({ method: 'GET', url: '/api/mood/cards', headers: authHeader(MOM) })).statusCode,
+    404,
+  );
+  const otherSend = (await app.inject({
+    method: 'POST',
+    url: '/api/mood/cards',
+    headers: authHeader(OTHER, 'member'),
+    payload: { cardKey: 'heart' },
+  })).statusCode;
+  assert.equal(otherSend === 403 || otherSend === 404, true);
+
+  // 잘못된 카드 키 거절
+  assert.equal(
+    (await app.inject({ method: 'POST', url: '/api/mood/cards', headers: authHeader(DAD), payload: { cardKey: 'invalid' } })).statusCode,
+    400,
+  );
+
+  // 승하가 그랜절 발송
+  const sent = await app.inject({
+    method: 'POST',
+    url: '/api/mood/cards',
+    headers: authHeader(DAD),
+    payload: { cardKey: 'bow' },
+  });
+  assert.equal(sent.statusCode, 201);
+  const card = sent.json().card;
+  assert.equal(card.senderId, DAD);
+  assert.equal(card.targetId, MOM);
+  assert.equal(card.status, 'pending');
+  assert.equal(card.message, '남콩 님께서 엉덩이를 하늘 높이 들어 머리의 상대적 낮음을 표현하셨습니다');
+
+  // 하람 pending 조회 → 카드 반환
+  const p1 = await app.inject({ method: 'GET', url: '/api/mood/cards/pending', headers: authHeader(MOM) });
+  assert.equal(p1.statusCode, 200);
+  assert.equal(p1.json().card?.id, card.id);
+
+  // 승하 pending 조회 → null (타깃이 아님)
+  const pdad = await app.inject({ method: 'GET', url: '/api/mood/cards/pending', headers: authHeader(DAD) });
+  assert.equal(pdad.statusCode, 200);
+  assert.equal(pdad.json().card, null);
+
+  // 하람 확인(seen) 처리
+  const seen = await app.inject({ method: 'POST', url: `/api/mood/cards/${card.id}/seen`, headers: authHeader(MOM) });
+  assert.equal(seen.statusCode, 200);
+  assert.equal(seen.json().card.status, 'seen');
+  assert.ok(seen.json().card.seenAt);
+
+  // 다시 pending 조회 → null
+  const p2 = await app.inject({ method: 'GET', url: '/api/mood/cards/pending', headers: authHeader(MOM) });
+  assert.equal(p2.statusCode, 200);
+  assert.equal(p2.json().card, null);
+
+  // 승하 보낸 목록에 seen 상태로 표시
+  const list = await app.inject({ method: 'GET', url: '/api/mood/cards', headers: authHeader(DAD) });
+  assert.equal(list.statusCode, 200);
+  assert.equal(list.json().cards[0].id, card.id);
+  assert.equal(list.json().cards[0].status, 'seen');
+});

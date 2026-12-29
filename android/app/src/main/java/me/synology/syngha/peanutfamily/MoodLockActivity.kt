@@ -5,6 +5,8 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
@@ -14,6 +16,7 @@ import android.os.Looper
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
@@ -30,7 +33,12 @@ import java.util.concurrent.Executors
 class MoodLockActivity : AppCompatActivity() {
 
     private var preview = false
+    private var showMood = true
+    private var cardId = -1
+    private var cardKey: String? = null
+    private var cardMessage: String? = null
     private var answered = false
+    private var cardHandled = false
     private val io = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var clockView: TextView
@@ -45,10 +53,33 @@ class MoodLockActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_PREVIEW = "mood_preview"
+        private const val EXTRA_SHOW_MOOD = "mood_show_picker"
+        private const val EXTRA_CARD_ID = "namkong_card_id"
+        private const val EXTRA_CARD_KEY = "namkong_card_key"
+        private const val EXTRA_CARD_MESSAGE = "namkong_card_message"
 
-        fun intentFor(ctx: Context, preview: Boolean): Intent =
+        private val CARD_MESSAGES = mapOf(
+            "apology" to "남콩 님께서 사과를 보내셨습니다",
+            "heart" to "남콩 님께서 하트를 보내셨습니다",
+            "spine" to "남콩 님께서 등꼴을 내 놓았습니다",
+            "bow" to "남콩 님께서 엉덩이를 하늘 높이 들어 머리의 상대적 낮음을 표현하셨습니다"
+        )
+
+        fun intentFor(
+            ctx: Context,
+            preview: Boolean,
+            showMood: Boolean = true,
+            cardId: Int = -1,
+            cardKey: String? = null,
+            cardMessage: String? = null
+        ): Intent =
             Intent(ctx, MoodLockActivity::class.java).apply {
                 putExtra(EXTRA_PREVIEW, preview)
+                putExtra(EXTRA_SHOW_MOOD, showMood)
+                putExtra(EXTRA_CARD_ID, cardId)
+                if (!cardKey.isNullOrEmpty()) putExtra(EXTRA_CARD_KEY, cardKey)
+                val resolvedMsg = cardMessage ?: cardKey?.let { CARD_MESSAGES[it] }
+                if (!resolvedMsg.isNullOrEmpty()) putExtra(EXTRA_CARD_MESSAGE, resolvedMsg)
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -60,6 +91,11 @@ class MoodLockActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         preview = intent?.getBooleanExtra(EXTRA_PREVIEW, false) ?: false
+        showMood = intent?.getBooleanExtra(EXTRA_SHOW_MOOD, true) ?: true
+        cardId = intent?.getIntExtra(EXTRA_CARD_ID, -1) ?: -1
+        cardKey = intent?.getStringExtra(EXTRA_CARD_KEY)
+        cardMessage = intent?.getStringExtra(EXTRA_CARD_MESSAGE)
+            ?: cardKey?.let { CARD_MESSAGES[it] }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
@@ -77,13 +113,17 @@ class MoodLockActivity : AppCompatActivity() {
         dateView = findViewById(R.id.mood_date)
         val hintView = findViewById<TextView>(R.id.mood_hint)
         if (preview) {
-            hintView.text = "미리보기 모드 · 저장되지 않아요 (아무 땅콩이나 눌러 닫기)"
+            hintView.text = "미리보기 모드 · 저장되지 않아요 (아무 버튼이나 눌러 닫기)"
+        } else if (!showMood && !cardKey.isNullOrEmpty()) {
+            hintView.text = "위 [확인했어요]를 누르거나 기분을 남겨 닫을 수 있어요"
         }
+
+        setupNamkongCard()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (preview) finishAndRemoveTask()
-                // 실제 잠금화면 모드에서는 땅콩 캐릭터를 눌러야 닫힘
+                // 실제 잠금화면 모드에서는 버튼/땅콩을 눌러야 닫힘
             }
         })
 
@@ -110,12 +150,95 @@ class MoodLockActivity : AppCompatActivity() {
         dateView.text = SimpleDateFormat("M월 d일 E요일", Locale.KOREA).format(now)
     }
 
+    private fun setupNamkongCard() {
+        val key = cardKey
+        if (key.isNullOrEmpty()) return
+        val resId = when (key) {
+            "apology" -> R.drawable.namkong_apology
+            "heart" -> R.drawable.namkong_heart
+            "spine" -> R.drawable.namkong_spine
+            "bow" -> R.drawable.namkong_bow
+            else -> return
+        }
+        val box = findViewById<View>(R.id.namkong_card_box)
+        val img = findViewById<ImageView>(R.id.namkong_gif)
+        val msg = findViewById<TextView>(R.id.namkong_message)
+        val okBtn = findViewById<View>(R.id.namkong_ok_btn)
+
+        box.visibility = View.VISIBLE
+        msg.text = cardMessage ?: CARD_MESSAGES[key].orEmpty()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val loaded = runCatching {
+                val src = ImageDecoder.createSource(resources, resId)
+                val drawable = ImageDecoder.decodeDrawable(src)
+                img.setImageDrawable(drawable)
+                if (drawable is AnimatedImageDrawable) drawable.start()
+                true
+            }.getOrDefault(false)
+            if (!loaded) img.setImageResource(resId)
+        } else {
+            img.setImageResource(resId)
+        }
+
+        if (!showMood || preview) {
+            okBtn.visibility = View.VISIBLE
+            okBtn.setOnClickListener { v ->
+                if (answered) return@setOnClickListener
+                answered = true
+                runCatching { v.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
+                consumeCardIfNeeded()
+                dismissKeyguardAndFinish()
+            }
+        }
+    }
+
+    private fun consumeCardIfNeeded() {
+        if (preview || cardHandled || cardId <= 0) return
+        cardHandled = true
+        val idToMark = cardId
+        val appCtx = applicationContext
+        MoodLockPrefs.clearPendingCard(appCtx)
+        io.execute {
+            runCatching {
+                val refresh = BackupPrefs.refreshToken(appCtx)
+                if (refresh == null) {
+                    MoodLockPrefs.enqueueSeenCardId(appCtx, idToMark)
+                    return@runCatching
+                }
+                val api = BackupApi(BackupPrefs.baseUrl(appCtx), appCtx.contentResolver)
+                val access = api.refreshAccessToken(refresh)
+                if (access == null) {
+                    MoodLockPrefs.enqueueSeenCardId(appCtx, idToMark)
+                    return@runCatching
+                }
+                val code = api.markNamkongCardSeen(access, idToMark)
+                if (code !in 200..299 && code != 400 && code != 404) {
+                    MoodLockPrefs.enqueueSeenCardId(appCtx, idToMark)
+                }
+            }
+        }
+    }
+
+    private fun dismissKeyguardAndFinish() {
+        if (!preview) {
+            runCatching {
+                val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km != null) {
+                    km.requestDismissKeyguard(this, null)
+                }
+            }
+        }
+        finishAndRemoveTask()
+    }
+
     private fun onMoodPicked(view: View, moodKey: String) {
         if (answered) return
         answered = true
         runCatching { view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
 
         if (!preview) {
+            consumeCardIfNeeded()
             val now = Date()
             val recordedAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(now)
             val coords = getLastCoordsBestEffort()
@@ -141,16 +264,9 @@ class MoodLockActivity : AppCompatActivity() {
                     }
                 }
             }
-
-            runCatching {
-                val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km != null) {
-                    km.requestDismissKeyguard(this, null)
-                }
-            }
         }
 
-        finishAndRemoveTask()
+        dismissKeyguardAndFinish()
     }
 
     private fun getLastCoordsBestEffort(): Pair<Double, Double>? {

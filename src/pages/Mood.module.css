@@ -159,6 +159,179 @@
   gap: 12px;
 }
 
+.namkongCard {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-xl);
+  padding: 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.namkongHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.namkongTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--color-text);
+}
+
+.namkongDesc {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  line-height: 1.35;
+  word-break: keep-all;
+}
+
+.namkongGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 300px) {
+  .namkongGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.namkongItem {
+  min-width: 0;
+  border: 1.5px solid transparent;
+  border-radius: 16px;
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.namkongGif {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  border-radius: 12px;
+  background: #FFF9F0;
+}
+
+.namkongLabel {
+  font-size: 14px;
+  font-weight: 800;
+  color: #2A190F;
+}
+
+.namkongMsg {
+  font-size: 11.5px;
+  color: #5C4332;
+  line-height: 1.35;
+  word-break: keep-all;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.namkongActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.namkongSendBtn,
+.namkongPreviewBtn {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-lg);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  flex: 1 1 72px;
+}
+
+.namkongSendBtn {
+  border: none;
+  background: #2A190F;
+  color: #FFF9F0;
+}
+
+.namkongSendBtn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.namkongPreviewBtn {
+  border: 1px solid rgba(42, 25, 15, 0.2);
+  background: rgba(255, 255, 255, 0.72);
+  color: #2A190F;
+}
+
+.namkongHistory {
+  border-top: 1px solid var(--color-border-light);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.namkongHistoryTitle {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+}
+
+.namkongHistoryList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.namkongHistoryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--color-text);
+}
+
+.namkongHistoryLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.namkongBadge {
+  padding: 3px 8px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.namkongBadgePending {
+  background: #FEF3C7;
+  color: #92400E;
+}
+
+.namkongBadgeSeen {
+  background: #DCFCE7;
+  color: #166534;
+}
+
 .lockRow {
   display: flex;
   align-items: center;

@@ -1016,6 +1016,19 @@ try {
     );
     CREATE INDEX IF NOT EXISTS idx_mood_recorded ON mood_logs(recordedAt DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_mood_user_recorded ON mood_logs(userId, recordedAt DESC);
+
+    -- 남콩 카드 (한승하 id=1 전용 발송 → 하람 id=3 다음 잠금화면 1회 GIF 표시)
+    CREATE TABLE IF NOT EXISTS namkong_cards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      senderId INTEGER NOT NULL,
+      targetId INTEGER NOT NULL,
+      cardKey TEXT NOT NULL CHECK (cardKey IN ('apology', 'heart', 'spine', 'bow')),
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'seen')),
+      createdAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours')),
+      seenAt TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_namkong_target_status ON namkong_cards(targetId, status, id ASC);
   `);
 } catch (e) { console.error('[DB] mood schema error:', e); }
 

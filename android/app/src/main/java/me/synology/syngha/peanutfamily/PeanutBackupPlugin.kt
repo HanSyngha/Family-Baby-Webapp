@@ -407,4 +407,22 @@ class PeanutBackupPlugin : Plugin() {
         }
         call.resolve()
     }
+
+    /** 남콩 카드 잠금화면 GIF 미리보기(저장되지 않음). */
+    @PluginMethod
+    fun previewNamkongCard(call: PluginCall) {
+        val cardKey = call.getString("cardKey") ?: "apology"
+        runCatching {
+            context.startActivity(
+                MoodLockActivity.intentFor(
+                    context,
+                    preview = true,
+                    showMood = false,
+                    cardId = -1,
+                    cardKey = cardKey
+                )
+            )
+        }
+        call.resolve()
+    }
 }

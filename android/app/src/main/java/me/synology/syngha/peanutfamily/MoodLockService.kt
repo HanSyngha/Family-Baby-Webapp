@@ -28,18 +28,38 @@ class MoodLockService : Service() {
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action != Intent.ACTION_SCREEN_ON) return
-            flushPendingAsync(context.applicationContext)
-            if (!MoodLockPrefs.enabled(context)) return
-            if (!Settings.canDrawOverlays(context)) return
-            val now = System.currentTimeMillis()
-            // 15초 디바운스 (연속 켜기 방지)
-            if (now - MoodLockPrefs.lastShownAt(context) < 15_000L) return
-            val cooldownMs = MoodLockPrefs.cooldownMinutes(context) * 60_000L
-            if (cooldownMs > 0L && now - MoodLockPrefs.lastAnsweredAt(context) < cooldownMs) return
-            MoodLockPrefs.markShown(context, now)
-            runCatching {
-                context.startActivity(MoodLockActivity.intentFor(context, preview = false))
+            val appCtx = context.applicationContext
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    syncAsync(appCtx, forceCardFetch = true)
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    syncAsync(appCtx, forceCardFetch = false)
+                    if (!MoodLockPrefs.enabled(context)) return
+                    if (!Settings.canDrawOverlays(context)) return
+                    val now = System.currentTimeMillis()
+                    // 15초 디바운스 (연속 켜기 방지)
+                    if (now - MoodLockPrefs.lastShownAt(context) < 15_000L) return
+
+                    val card = MoodLockPrefs.pendingCard(context)
+                    val cooldownMs = MoodLockPrefs.cooldownMinutes(context) * 60_000L
+                    val moodDue = cooldownMs <= 0L || now - MoodLockPrefs.lastAnsweredAt(context) >= cooldownMs
+                    if (!moodDue && card == null) return
+
+                    MoodLockPrefs.markShown(context, now)
+                    runCatching {
+                        context.startActivity(
+                            MoodLockActivity.intentFor(
+                                context,
+                                preview = false,
+                                showMood = moodDue,
+                                cardId = card?.id ?: -1,
+                                cardKey = card?.cardKey,
+                                cardMessage = card?.message
+                            )
+                        )
+                    }
+                }
             }
         }
     }
@@ -74,9 +94,13 @@ class MoodLockService : Service() {
         } else {
             startForeground(NOTIF_ID, notif)
         }
-        registerReceiver(screenReceiver, IntentFilter(Intent.ACTION_SCREEN_ON))
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        registerReceiver(screenReceiver, filter)
         receiverRegistered = true
-        flushPendingAsync(applicationContext)
+        syncAsync(applicationContext, forceCardFetch = true)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -84,7 +108,7 @@ class MoodLockService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        flushPendingAsync(applicationContext)
+        syncAsync(applicationContext, forceCardFetch = true)
         return START_STICKY
     }
 
@@ -97,36 +121,26 @@ class MoodLockService : Service() {
         super.onDestroy()
     }
 
-    private fun flushPendingAsync(ctx: Context) {
+    private fun syncAsync(ctx: Context, forceCardFetch: Boolean) {
         io.execute {
             runCatching {
                 val pending = MoodLockPrefs.drainPending(ctx)
-                if (pending.isEmpty()) return@runCatching
+                val seenIds = MoodLockPrefs.drainSeenCardIds(ctx)
+                val now = System.currentTimeMillis()
+                val shouldFetchCard = forceCardFetch || (now - MoodLockPrefs.lastCardFetchAt(ctx) > 3 * 60_000L)
+                if (pending.isEmpty() && seenIds.isEmpty() && !shouldFetchCard) return@runCatching
+
                 val refresh = BackupPrefs.refreshToken(ctx)
                 if (refresh == null) {
-                    for (it in pending) {
-                        MoodLockPrefs.enqueuePending(
-                            ctx,
-                            it.optString("mood", "happy"),
-                            it.optString("recordedAt", ""),
-                            if (it.has("lat")) it.optDouble("lat") else null,
-                            if (it.has("lng")) it.optDouble("lng") else null
-                        )
-                    }
+                    requeueMoods(ctx, pending)
+                    for (id in seenIds) MoodLockPrefs.enqueueSeenCardId(ctx, id)
                     return@runCatching
                 }
                 val api = BackupApi(BackupPrefs.baseUrl(ctx), ctx.contentResolver)
                 val access = api.refreshAccessToken(refresh)
                 if (access == null) {
-                    for (it in pending) {
-                        MoodLockPrefs.enqueuePending(
-                            ctx,
-                            it.optString("mood", "happy"),
-                            it.optString("recordedAt", ""),
-                            if (it.has("lat")) it.optDouble("lat") else null,
-                            if (it.has("lng")) it.optDouble("lng") else null
-                        )
-                    }
+                    requeueMoods(ctx, pending)
+                    for (id in seenIds) MoodLockPrefs.enqueueSeenCardId(ctx, id)
                     return@runCatching
                 }
                 for (it in pending) {
@@ -140,7 +154,40 @@ class MoodLockService : Service() {
                         MoodLockPrefs.enqueuePending(ctx, mood, recordedAt, lat, lng)
                     }
                 }
+                val seenFailed = mutableSetOf<Int>()
+                for (id in seenIds) {
+                    val code = api.markNamkongCardSeen(access, id)
+                    if (code !in 200..299 && code != 400 && code != 404) {
+                        MoodLockPrefs.enqueueSeenCardId(ctx, id)
+                        seenFailed.add(id)
+                    }
+                }
+                if (shouldFetchCard) {
+                    MoodLockPrefs.markCardFetched(ctx, now)
+                    val fetched = api.fetchPendingNamkongCard(access)
+                    val justSeen = seenIds.toSet() + seenFailed
+                    if (fetched != null && fetched.id !in justSeen) {
+                        MoodLockPrefs.setPendingCard(
+                            ctx,
+                            MoodLockPrefs.PendingCard(fetched.id, fetched.cardKey, fetched.message)
+                        )
+                    } else if (fetched == null) {
+                        MoodLockPrefs.clearPendingCard(ctx)
+                    }
+                }
             }
+        }
+    }
+
+    private fun requeueMoods(ctx: Context, pending: List<org.json.JSONObject>) {
+        for (it in pending) {
+            MoodLockPrefs.enqueuePending(
+                ctx,
+                it.optString("mood", "happy"),
+                it.optString("recordedAt", ""),
+                if (it.has("lat")) it.optDouble("lat") else null,
+                if (it.has("lng")) it.optDouble("lng") else null
+            )
         }
     }
 
