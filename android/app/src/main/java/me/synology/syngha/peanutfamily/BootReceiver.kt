@@ -4,10 +4,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-/** 재부팅 후 백업 주기 작업 재등록. */
+/** 재부팅·앱 업데이트 후 백업 주기 작업 및 땅콩 기분 잠금화면 서비스 재등록. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+        val action = intent.action
+        if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             if (BackupPrefs.enabled(context)) {
                 BackupScheduler.schedule(context)
             }

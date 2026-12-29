@@ -358,10 +358,14 @@ class PeanutBackupPlugin : Plugin() {
     /** 땅콩 기분 잠금화면 상태 조회. */
     @PluginMethod
     fun getMoodLockStatus(call: PluginCall) {
+        if (MoodLockPrefs.enabled(context)) {
+            MoodLockService.start(context)
+        }
         val ret = JSObject()
         ret.put("enabled", MoodLockPrefs.enabled(context))
         ret.put("cooldownMinutes", MoodLockPrefs.cooldownMinutes(context))
         ret.put("hasOverlayPermission", Settings.canDrawOverlays(context))
+        ret.put("hasFullScreenIntentPermission", MoodLockService.canUseFullScreenIntent(context))
         ret.put("lastShownAt", MoodLockPrefs.lastShownAt(context))
         ret.put("lastAnsweredAt", MoodLockPrefs.lastAnsweredAt(context))
         call.resolve(ret)
@@ -382,6 +386,7 @@ class PeanutBackupPlugin : Plugin() {
         ret.put("enabled", MoodLockPrefs.enabled(context))
         ret.put("cooldownMinutes", MoodLockPrefs.cooldownMinutes(context))
         ret.put("hasOverlayPermission", Settings.canDrawOverlays(context))
+        ret.put("hasFullScreenIntentPermission", MoodLockService.canUseFullScreenIntent(context))
         ret.put("lastShownAt", MoodLockPrefs.lastShownAt(context))
         ret.put("lastAnsweredAt", MoodLockPrefs.lastAnsweredAt(context))
         call.resolve(ret)
@@ -395,6 +400,28 @@ class PeanutBackupPlugin : Plugin() {
             val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$pkg"))
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(i)
+        }
+        call.resolve()
+    }
+
+    /** '전체 화면 알림 허용' 권한 설정 화면 열기(Android 14+). */
+    @PluginMethod
+    fun openFullScreenIntentSettings(call: PluginCall) {
+        val pkg = context.packageName
+        val opened = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching {
+                val i = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$pkg"))
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(i)
+                true
+            }.getOrDefault(false)
+        } else false
+        if (!opened) {
+            runCatching {
+                val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(i)
+            }
         }
         call.resolve()
     }

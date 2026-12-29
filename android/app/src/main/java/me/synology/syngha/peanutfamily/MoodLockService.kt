@@ -1,5 +1,6 @@
 package me.synology.syngha.peanutfamily
 
+import android.app.ActivityOptions
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,8 +21,10 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * 화면이 꺼질 때(ACTION_SCREEN_OFF) 미리 띄워 두고, 켜질 때(ACTION_SCREEN_ON) 미응답 시 즉시 다시 띄우는 저소음 Foreground Service.
- * 오프라인 상태에서 저장된 기분 대기열·남콩 카드 확인 큐도 함께 서버와 동기화한다.
+ * Android 14~16+에서도 매번 안정적으로 잠금화면을 띄우는 Foreground Service (specialUse).
+ * - Full-Screen Intent(무음 고우선 알림)를 우선 사용해 백그라운드 실행 차단(BAL)을 우회하고,
+ *   overlay 권한이 있으면 PendingIntent BAL 허용 옵션으로도 함께 띄운다.
+ * - 오프라인 상태에서 저장된 기분 대기열·남콩 카드 확인 큐·화해쏭 음원도 함께 동기화한다.
  */
 class MoodLockService : Service() {
 
@@ -46,28 +49,29 @@ class MoodLockService : Service() {
 
     private fun launchIfNeeded(context: Context, fromScreenOff: Boolean) {
         if (!MoodLockPrefs.enabled(context)) return
-        if (!Settings.canDrawOverlays(context)) return
+        val hasOverlay = Settings.canDrawOverlays(context)
+        val hasFsi = canUseFullScreenIntent(context)
+        if (!hasOverlay && !hasFsi) return
+
         val now = System.currentTimeMillis()
         val card = MoodLockPrefs.pendingCard(context)
         val cooldownMs = MoodLockPrefs.cooldownMinutes(context) * 60_000L
         val moodDue = cooldownMs <= 0L || now - MoodLockPrefs.lastAnsweredAt(context) >= cooldownMs
         if (!moodDue && card == null) return
 
+        val intent = MoodLockActivity.intentFor(
+            context,
+            preview = false,
+            showMood = moodDue,
+            cardId = card?.id ?: -1,
+            cardKey = card?.cardKey,
+            cardMessage = card?.message,
+            withSong = card?.withSong ?: false
+        )
+
         if (MoodLockActivity.isActive) {
             if (card != null && MoodLockActivity.activeCardId != card.id) {
-                runCatching {
-                    context.startActivity(
-                        MoodLockActivity.intentFor(
-                            context,
-                            preview = false,
-                            showMood = moodDue,
-                            cardId = card.id,
-                            cardKey = card.cardKey,
-                            cardMessage = card.message,
-                            withSong = card.withSong
-                        )
-                    )
-                }
+                dispatchLaunch(context, intent, hasOverlay, hasFsi, fromScreenOff)
             }
             return
         }
@@ -76,24 +80,83 @@ class MoodLockService : Service() {
         if (!fromScreenOff && now - MoodLockPrefs.lastShownAt(context) < 2_000L) return
 
         MoodLockPrefs.markShown(context, now)
-        runCatching {
-            context.startActivity(
-                MoodLockActivity.intentFor(
-                    context,
-                    preview = false,
-                    showMood = moodDue,
-                    cardId = card?.id ?: -1,
-                    cardKey = card?.cardKey,
-                    cardMessage = card?.message,
-                    withSong = card?.withSong ?: false
-                )
-            )
+        dispatchLaunch(context, intent, hasOverlay, hasFsi, fromScreenOff)
+    }
+
+    private fun dispatchLaunch(
+        context: Context,
+        intent: Intent,
+        hasOverlay: Boolean,
+        hasFsi: Boolean,
+        fromScreenOff: Boolean
+    ) {
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pendingIntent = PendingIntent.getActivity(context, 8201, intent, piFlags)
+
+        // 1) Android 14+ BAL 우회 공식 경로: 무음 Full-Screen Intent 알림
+        if (hasFsi && !fromScreenOff) {
+            runCatching {
+                ensureChannel()
+                val notif = NotificationCompat.Builder(context, CHANNEL_FSI_ID)
+                    .setSmallIcon(R.drawable.ic_stat_peanut)
+                    .setContentTitle("땅콩 기분 체크")
+                    .setContentText("눌러서 오늘의 기분을 알려주세요")
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_ALARM)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setSilent(true)
+                    .setAutoCancel(true)
+                    .setTimeoutAfter(15_000L)
+                    .setContentIntent(pendingIntent)
+                    .setFullScreenIntent(pendingIntent, true)
+                    .build()
+                val nm = context.getSystemService(NotificationManager::class.java)
+                nm.notify(FSI_NOTIF_ID, notif)
+            }
+        }
+
+        // 2) Overlay 권한이 있으면 PendingIntent BAL opt-in(API 34+) 또는 직접 startActivity 시도
+        if (hasOverlay) {
+            val sent = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val opts = ActivityOptions.makeBasic().apply {
+                        setPendingIntentBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                    }
+                    pendingIntent.send(context, 0, null, null, null, null, opts.toBundle())
+                } else {
+                    context.startActivity(intent)
+                }
+                true
+            }.getOrDefault(false)
+            if (!sent) {
+                runCatching { context.startActivity(intent) }
+            }
         }
     }
 
     companion object {
         private const val CHANNEL_ID = "peanut_mood_lock"
+        private const val CHANNEL_FSI_ID = "peanut_mood_fsi"
         private const val NOTIF_ID = 81
+        private const val FSI_NOTIF_ID = 82
+
+        fun canUseFullScreenIntent(ctx: Context): Boolean {
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                runCatching {
+                    ctx.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() ?: false
+                }.getOrDefault(false)
+            } else {
+                true
+            }
+        }
+
+        fun cancelFullScreenNotification(ctx: Context) {
+            runCatching {
+                ctx.getSystemService(NotificationManager::class.java)?.cancel(FSI_NOTIF_ID)
+            }
+        }
 
         fun start(ctx: Context) {
             if (!MoodLockPrefs.enabled(ctx)) return
@@ -104,6 +167,7 @@ class MoodLockService : Service() {
         }
 
         fun stop(ctx: Context) {
+            cancelFullScreenNotification(ctx)
             runCatching {
                 ctx.stopService(Intent(ctx, MoodLockService::class.java))
             }
@@ -116,10 +180,16 @@ class MoodLockService : Service() {
         super.onCreate()
         ensureChannel()
         val notif = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIF_ID, notif)
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            }
+            else -> {
+                startForeground(NOTIF_ID, notif)
+            }
         }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -236,6 +306,16 @@ class MoodLockService : Service() {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "땅콩 기분 잠금화면", NotificationManager.IMPORTANCE_MIN).apply {
                     setShowBadge(false)
+                }
+            )
+        }
+        if (nm.getNotificationChannel(CHANNEL_FSI_ID) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_FSI_ID, "땅콩 기분 전체 화면 알림", NotificationManager.IMPORTANCE_HIGH).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                    setShowBadge(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
             )
         }

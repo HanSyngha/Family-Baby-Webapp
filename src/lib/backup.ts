@@ -55,6 +55,7 @@ export interface MoodLockStatus {
   enabled: boolean;
   cooldownMinutes: number;
   hasOverlayPermission: boolean;
+  hasFullScreenIntentPermission?: boolean;
   lastShownAt: number;
   lastAnsweredAt: number;
 }
@@ -79,6 +80,7 @@ interface PeanutBackupPlugin {
   getMoodLockStatus(): Promise<MoodLockStatus>;
   setMoodLockConfig(opts: { enabled: boolean; cooldownMinutes: number }): Promise<MoodLockStatus>;
   openOverlaySettings(): Promise<void>;
+  openFullScreenIntentSettings(): Promise<void>;
   previewMoodLock(): Promise<void>;
   /** 앱 2.16+. 남콩 카드 잠금화면 GIF 미리보기(저장되지 않음). */
   previewNamkongCard(opts: { cardKey: string; withSong?: boolean }): Promise<void>;

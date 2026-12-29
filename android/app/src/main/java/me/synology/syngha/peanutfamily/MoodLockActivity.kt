@@ -88,6 +88,13 @@ class MoodLockActivity : AppCompatActivity() {
             "bow" to "남콩 님께서 엉덩이를 하늘 높이 들어 머리의 상대적 낮음을 표현하셨습니다"
         )
 
+        private val CARD_BUTTON_LABELS = mapOf(
+            "apology" to "🍎 남콩의 사과 받기",
+            "heart" to "💗 남콩의 하트 받기",
+            "spine" to "🦴 남콩의 등골 빨아먹기",
+            "bow" to "🙇 남콩의 그랜절 받아주기"
+        )
+
         fun intentFor(
             ctx: Context,
             preview: Boolean,
@@ -174,6 +181,7 @@ class MoodLockActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        MoodLockService.cancelFullScreenNotification(this)
         updateClock()
         applyImmersiveMode()
         maybeStartSongOnScreenOn()
@@ -236,13 +244,15 @@ class MoodLockActivity : AppCompatActivity() {
         val box = findViewById<View>(R.id.namkong_card_box)
         val img = findViewById<ImageView>(R.id.namkong_gif)
         val msg = findViewById<TextView>(R.id.namkong_message)
-        val okBtn = findViewById<View>(R.id.namkong_ok_btn)
+        val okBtn = findViewById<Button>(R.id.namkong_ok_btn)
+        val moodSection = findViewById<View>(R.id.mood_picker_section)
 
         val key = cardKey
         if (key.isNullOrEmpty()) {
             box.visibility = View.GONE
             okBtn.visibility = View.GONE
             songBtn.visibility = View.GONE
+            moodSection.visibility = View.VISIBLE
             activeCardId = -1
             return
         }
@@ -255,11 +265,14 @@ class MoodLockActivity : AppCompatActivity() {
                 box.visibility = View.GONE
                 okBtn.visibility = View.GONE
                 songBtn.visibility = View.GONE
+                moodSection.visibility = View.VISIBLE
                 activeCardId = -1
                 return
             }
         }
 
+        // 남콩 카드가 도착한 경우 기분 선택 구역을 숨기고 카드 + 전용 버튼만 보여준다.
+        moodSection.visibility = View.GONE
         box.visibility = View.VISIBLE
         msg.text = cardMessage ?: CARD_MESSAGES[key].orEmpty()
 
@@ -293,19 +306,15 @@ class MoodLockActivity : AppCompatActivity() {
             songBtn.setOnClickListener(null)
         }
 
-        if (!showMood || preview) {
-            okBtn.visibility = View.VISIBLE
-            okBtn.setOnClickListener { v ->
-                if (answered) return@setOnClickListener
-                answered = true
-                stopSong()
-                runCatching { v.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
-                consumeCardIfNeeded()
-                dismissKeyguardAndFinish()
-            }
-        } else {
-            okBtn.visibility = View.GONE
-            okBtn.setOnClickListener(null)
+        okBtn.text = CARD_BUTTON_LABELS[key] ?: "확인했어요"
+        okBtn.visibility = View.VISIBLE
+        okBtn.setOnClickListener { v ->
+            if (answered) return@setOnClickListener
+            answered = true
+            stopSong()
+            runCatching { v.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
+            consumeCardIfNeeded()
+            dismissKeyguardAndFinish()
         }
     }
 
@@ -484,6 +493,7 @@ class MoodLockActivity : AppCompatActivity() {
     override fun onDestroy() {
         isActive = false
         activeCardId = -1
+        MoodLockService.cancelFullScreenNotification(this)
         stopSong()
         handler.removeCallbacks(tick)
         io.shutdown()

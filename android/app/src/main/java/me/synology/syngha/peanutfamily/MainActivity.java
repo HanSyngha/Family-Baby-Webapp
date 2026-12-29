@@ -27,6 +27,9 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PeanutBackupPlugin.class);
         super.onCreate(savedInstanceState);
         createDefaultNotificationChannel();
+        if (MoodLockPrefs.INSTANCE.enabled(this)) {
+            MoodLockService.Companion.start(this);
+        }
 
         WebView webView = getBridge().getWebView();
 

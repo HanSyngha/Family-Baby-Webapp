@@ -42,10 +42,10 @@ function formatNamkongCard(row: any) {
 }
 
 export const NAMKONG_CARDS = [
-  { key: 'apology', label: '사과 보내기', message: '남콩 님께서 사과를 보내셨습니다' },
-  { key: 'heart', label: '하트 보내기', message: '남콩 님께서 하트를 보내셨습니다' },
-  { key: 'spine', label: '등꼴 나눠주기', message: '남콩 님께서 등꼴을 내 놓았습니다' },
-  { key: 'bow', label: '그랜절', message: '남콩 님께서 엉덩이를 하늘 높이 들어 머리의 상대적 낮음을 표현하셨습니다' },
+  { key: 'apology', label: '사과 보내기', buttonLabel: '남콩의 사과 받기', message: '남콩 님께서 사과를 보내셨습니다' },
+  { key: 'heart', label: '하트 보내기', buttonLabel: '남콩의 하트 받기', message: '남콩 님께서 하트를 보내셨습니다' },
+  { key: 'spine', label: '등꼴 나눠주기', buttonLabel: '남콩의 등골 빨아먹기', message: '남콩 님께서 등꼴을 내 놓았습니다' },
+  { key: 'bow', label: '그랜절', buttonLabel: '남콩의 그랜절 받아주기', message: '남콩 님께서 엉덩이를 하늘 높이 들어 머리의 상대적 낮음을 표현하셨습니다' },
 ] as const;
 
 export type NamkongCardKey = (typeof NAMKONG_CARDS)[number]['key'];
@@ -334,11 +334,11 @@ export function registerMoodRoutes(app: FastifyInstance) {
     `).run(seenAt, id);
     let notified = 0;
     if (wasPending && userId === row.targetId) {
-      const label = NAMKONG_CARD_BY_KEY.get(row.cardKey)?.label || row.cardKey;
+      const btnLabel = NAMKONG_CARD_BY_KEY.get(row.cardKey)?.buttonLabel || row.cardKey;
       await sendPushToUser(
         row.senderId,
         '💌 남콩 카드 확인됨',
-        `땅콩님이 「${label}」 카드를 확인했어요`,
+        `땅콩님이 「${btnLabel}」를 눌렀어요`,
         '/mood',
         `namkong-seen-${id}`,
       ).catch(() => {});

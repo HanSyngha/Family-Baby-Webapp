@@ -202,8 +202,8 @@ export default function Mood({ user }: { user: User }) {
         cooldownMinutes: lockStatus.cooldownMinutes,
       });
       setLockStatus(next);
-      if (next.enabled && !next.hasOverlayPermission) {
-        setNotice('잠금화면을 띄우려면 아래 [다른 앱 위에 표시] 권한을 켜 주세요.');
+      if (next.enabled && (!next.hasOverlayPermission || next.hasFullScreenIntentPermission === false)) {
+        setNotice('매번 안정적으로 띄우려면 아래 [다른 앱 위에 표시]와 [전체 화면 알림] 권한을 모두 켜 주세요.');
       }
     } catch {
       setNotice('설정을 저장하지 못했어요.');
@@ -470,6 +470,15 @@ export default function Mood({ user }: { user: User }) {
             >
               {lockStatus.hasOverlayPermission ? '다른 앱 위에 표시 허용됨' : '다른 앱 위에 표시 허용하기'}
             </button>
+            {backupHas('openFullScreenIntentSettings') && (
+              <button
+                type="button"
+                className={`${styles.actionBtn} ${lockStatus.hasFullScreenIntentPermission === false ? styles.actionWarn : ''}`}
+                onClick={() => void backup.openFullScreenIntentSettings()}
+              >
+                {lockStatus.hasFullScreenIntentPermission === false ? '전체 화면 알림 허용하기' : '전체 화면 알림 허용됨'}
+              </button>
+            )}
             <button
               type="button"
               className={styles.actionBtn}
