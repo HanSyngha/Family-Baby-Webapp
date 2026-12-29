@@ -122,7 +122,7 @@ export function registerMartRoutes(app: FastifyInstance) {
     const pendingCount = (db.prepare("SELECT COUNT(*) AS c FROM mart_receipts WHERE status = 'pending'").get() as { c: number }).c;
     const receiptCount = (db.prepare('SELECT COUNT(*) AS c FROM mart_receipts').get() as { c: number }).c;
     const itemCount = (db.prepare('SELECT COUNT(*) AS c FROM mart_items').get() as { c: number }).c;
-    const storeCount = (db.prepare("SELECT COUNT(DISTINCT storeName) AS c FROM mart_items WHERE storeName != ''").get() as { c: number }).c;
+    const storeCount = (db.prepare("SELECT COUNT(DISTINCT storeName || '|' || COALESCE(branch, '')) AS c FROM mart_items WHERE storeName != ''").get() as { c: number }).c;
     return { pendingCount, receiptCount, itemCount, storeCount };
   });
 
@@ -131,7 +131,7 @@ export function registerMartRoutes(app: FastifyInstance) {
     const where = status && ['pending', 'done', 'error'].includes(status) ? 'WHERE r.status = ?' : '';
     const params = where ? [status] : [];
     const receipts = db.prepare(`
-      SELECT r.id, r.uploaderId, r.mimeType, r.size, r.status, r.storeName, r.purchasedAt,
+      SELECT r.id, r.uploaderId, r.mimeType, r.size, r.status, r.storeName, r.branch, r.address, r.paymentMethod, r.purchasedAt,
              r.totalCents, r.memo, r.errorMessage, r.analyzedAt, r.createdAt,
              (SELECT COUNT(*) FROM mart_items mi WHERE mi.receiptId = r.id) AS itemCount
       FROM mart_receipts r
@@ -145,13 +145,13 @@ export function registerMartRoutes(app: FastifyInstance) {
     const id = parseInt((request.params as { id: string }).id, 10);
     if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ error: 'Invalid id' });
     const receipt = db.prepare(`
-      SELECT id, uploaderId, mimeType, size, status, storeName, purchasedAt,
+      SELECT id, uploaderId, mimeType, size, status, storeName, branch, address, paymentMethod, purchasedAt,
              totalCents, memo, errorMessage, analyzedAt, createdAt
       FROM mart_receipts WHERE id = ?
     `).get(id) as any;
     if (!receipt) return reply.code(404).send({ error: 'Not found' });
     const items = db.prepare(`
-      SELECT id, receiptId, itemName, rawName, category, storeName, purchasedAt,
+      SELECT id, receiptId, itemName, rawName, category, storeName, branch, purchasedAt,
              priceCents, quantity, unitQty, unitType, unitLabel, unitPriceCents, memo, createdAt
       FROM mart_items WHERE receiptId = ? ORDER BY id ASC
     `).all(id);
@@ -239,12 +239,15 @@ export function registerMartRoutes(app: FastifyInstance) {
   app.put('/api/mart/receipts/:id/analysis', guard, async (request, reply) => {
     const id = parseInt((request.params as { id: string }).id, 10);
     if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ error: 'Invalid id' });
-    const cur = db.prepare('SELECT id, storeName, purchasedAt, memo FROM mart_receipts WHERE id = ?').get(id) as any;
+    const cur = db.prepare('SELECT id, storeName, branch, address, paymentMethod, purchasedAt, memo FROM mart_receipts WHERE id = ?').get(id) as any;
     if (!cur) return reply.code(404).send({ error: 'Not found' });
 
     const body = (request.body || {}) as {
       status?: string;
       storeName?: string | null;
+      branch?: string | null;
+      address?: string | null;
+      paymentMethod?: string | null;
       purchasedAt?: string | null;
       totalCents?: number | null;
       memo?: string | null;
@@ -261,6 +264,15 @@ export function registerMartRoutes(app: FastifyInstance) {
     }
 
     const storeName = normalizeName(String(body.storeName ?? cur.storeName ?? '')).slice(0, 100);
+    const branch = body.branch !== undefined
+      ? (normalizeName(String(body.branch ?? '')).slice(0, 100) || null)
+      : (cur.branch || null);
+    const address = body.address !== undefined
+      ? (normalizeName(String(body.address ?? '')).slice(0, 240) || null)
+      : (cur.address || null);
+    const paymentMethod = body.paymentMethod !== undefined
+      ? (normalizeName(String(body.paymentMethod ?? '')).slice(0, 60) || null)
+      : (cur.paymentMethod || null);
     const rawDate = String(body.purchasedAt ?? cur.purchasedAt ?? '').trim();
     const purchasedAt = VALID_DATE_RE.test(rawDate) ? rawDate : (cur.purchasedAt || '');
     const totalCents = body.totalCents !== undefined ? parsePositiveIntOrNull(body.totalCents) : null;
@@ -271,19 +283,19 @@ export function registerMartRoutes(app: FastifyInstance) {
     const del = db.prepare('DELETE FROM mart_items WHERE receiptId = ?');
     const ins = db.prepare(`
       INSERT INTO mart_items (
-        receiptId, itemName, rawName, category, storeName, purchasedAt,
+        receiptId, itemName, rawName, category, storeName, branch, purchasedAt,
         priceCents, quantity, unitQty, unitType, unitLabel, unitPriceCents, memo
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     let inserted = 0;
     db.transaction(() => {
       db.prepare(`
         UPDATE mart_receipts
-        SET status = ?, storeName = ?, purchasedAt = ?, totalCents = ?, memo = ?,
+        SET status = ?, storeName = ?, branch = ?, address = ?, paymentMethod = ?, purchasedAt = ?, totalCents = ?, memo = ?,
             errorMessage = NULL, analyzedAt = datetime('now', '+9 hours')
         WHERE id = ?
-      `).run(status, storeName || null, purchasedAt || null, totalCents, memo, id);
+      `).run(status, storeName || null, branch, address, paymentMethod, purchasedAt || null, totalCents, memo, id);
 
       if (Array.isArray(body.items)) {
         del.run(id);
@@ -294,6 +306,9 @@ export function registerMartRoutes(app: FastifyInstance) {
           const rawName = String(it?.rawName || '').trim().slice(0, 120);
           const category = normalizeName(String(it?.category || '기타')).slice(0, 30) || '기타';
           const itemStore = normalizeName(String(it?.storeName || storeName || '')).slice(0, 100);
+          const itemBranch = it?.branch !== undefined
+            ? (normalizeName(String(it.branch ?? '')).slice(0, 100) || null)
+            : branch;
           const itemDate = VALID_DATE_RE.test(String(it?.purchasedAt || '').trim())
             ? String(it.purchasedAt).trim()
             : purchasedAt;
@@ -308,7 +323,7 @@ export function registerMartRoutes(app: FastifyInstance) {
           const itemMemo = String(it?.memo || '').trim().slice(0, 200);
 
           ins.run(
-            id, itemName, rawName, category, itemStore, itemDate,
+            id, itemName, rawName, category, itemStore, itemBranch, itemDate,
             priceCents, quantity, unitQty, unitType, unitLabel, unitPriceCents, itemMemo,
           );
           inserted++;
@@ -318,7 +333,7 @@ export function registerMartRoutes(app: FastifyInstance) {
 
     console.log(`[Mart] receipt analyzed id=${id} status=${status} items=${inserted}`);
     const receipt = db.prepare(`
-      SELECT id, uploaderId, mimeType, size, status, storeName, purchasedAt,
+      SELECT id, uploaderId, mimeType, size, status, storeName, branch, address, paymentMethod, purchasedAt,
              totalCents, memo, errorMessage, analyzedAt, createdAt,
              (SELECT COUNT(*) FROM mart_items mi WHERE mi.receiptId = mart_receipts.id) AS itemCount
       FROM mart_receipts WHERE id = ?
@@ -343,12 +358,14 @@ export function registerMartRoutes(app: FastifyInstance) {
 
   app.get('/api/mart/stores', guard, async () => {
     const stores = db.prepare(`
-      SELECT storeName, COUNT(*) AS itemCount, COUNT(DISTINCT receiptId) AS receiptCount,
-             MAX(purchasedAt) AS latestDate
-      FROM mart_items
-      WHERE storeName != ''
-      GROUP BY storeName
-      ORDER BY MAX(purchasedAt) DESC, itemCount DESC
+      SELECT mi.storeName, mi.branch, MAX(r.address) AS address,
+             COUNT(*) AS itemCount, COUNT(DISTINCT mi.receiptId) AS receiptCount,
+             MAX(mi.purchasedAt) AS latestDate
+      FROM mart_items mi
+      LEFT JOIN mart_receipts r ON r.id = mi.receiptId
+      WHERE mi.storeName != ''
+      GROUP BY mi.storeName, COALESCE(mi.branch, '')
+      ORDER BY MAX(mi.purchasedAt) DESC, itemCount DESC
     `).all();
     return { stores };
   });
@@ -374,15 +391,19 @@ export function registerMartRoutes(app: FastifyInstance) {
     }
     const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
     const rows = db.prepare(`
-      SELECT id, receiptId, itemName, rawName, category, storeName, purchasedAt,
+      SELECT id, receiptId, itemName, rawName, category, storeName, branch, purchasedAt,
              priceCents, quantity, unitQty, unitType, unitLabel, unitPriceCents, memo, createdAt
       FROM mart_items
       ${where}
       ORDER BY COALESCE(NULLIF(purchasedAt, ''), substr(createdAt, 1, 10)) DESC, id DESC
     `).all(...params) as any[];
 
+    const storeLabel = (st: string, br: string | null) => (br ? `${st} (${br})` : st);
+
     type StoreEntry = {
       storeName: string;
+      branch: string | null;
+      displayName: string;
       latestPriceCents: number;
       minPriceCents: number;
       latestDate: string;
@@ -412,6 +433,8 @@ export function registerMartRoutes(app: FastifyInstance) {
       const key = normalizeName(r.itemName).toLowerCase();
       const dateStr = r.purchasedAt || String(r.createdAt || '').slice(0, 10);
       const st = r.storeName || '미상';
+      const br: string | null = r.branch ? String(r.branch).trim() || null : null;
+      const label = storeLabel(st, br);
       let g = groups.get(key);
       if (!g) {
         g = {
@@ -419,13 +442,13 @@ export function registerMartRoutes(app: FastifyInstance) {
           category: r.category,
           count: 0,
           minPriceCents: r.priceCents,
-          minStore: st,
+          minStore: label,
           latestPriceCents: r.priceCents,
-          latestStore: st,
+          latestStore: label,
           latestDate: dateStr,
           unitLabel: r.unitLabel || null,
           minUnitPriceCents: r.unitPriceCents ?? null,
-          minUnitStore: r.unitPriceCents != null ? st : null,
+          minUnitStore: r.unitPriceCents != null ? label : null,
           stores: new Map(),
           history: [],
         };
@@ -434,17 +457,19 @@ export function registerMartRoutes(app: FastifyInstance) {
       g.count++;
       if (r.priceCents < g.minPriceCents) {
         g.minPriceCents = r.priceCents;
-        g.minStore = st;
+        g.minStore = label;
       }
       if (r.unitPriceCents != null && (g.minUnitPriceCents === null || r.unitPriceCents < g.minUnitPriceCents)) {
         g.minUnitPriceCents = r.unitPriceCents;
-        g.minUnitStore = st;
+        g.minUnitStore = label;
         g.unitLabel = r.unitLabel || g.unitLabel;
       }
-      let se = g.stores.get(st);
+      let se = g.stores.get(label);
       if (!se) {
         se = {
           storeName: st,
+          branch: br,
+          displayName: label,
           latestPriceCents: r.priceCents,
           minPriceCents: r.priceCents,
           latestDate: dateStr,
@@ -453,7 +478,7 @@ export function registerMartRoutes(app: FastifyInstance) {
           minUnitPriceCents: r.unitPriceCents ?? null,
           count: 0,
         };
-        g.stores.set(st, se);
+        g.stores.set(label, se);
       }
       se.count++;
       if (r.priceCents < se.minPriceCents) se.minPriceCents = r.priceCents;
@@ -467,6 +492,7 @@ export function registerMartRoutes(app: FastifyInstance) {
           receiptId: r.receiptId,
           rawName: r.rawName,
           storeName: st,
+          branch: br,
           purchasedAt: dateStr,
           priceCents: r.priceCents,
           quantity: r.quantity,

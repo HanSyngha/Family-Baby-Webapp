@@ -993,6 +993,10 @@ try {
     CREATE INDEX IF NOT EXISTS idx_mart_items_store ON mart_items(storeName);
   `);
 } catch (e) { console.error('[DB] mart schema error:', e); }
+try { db.exec('ALTER TABLE mart_receipts ADD COLUMN branch TEXT'); } catch {}
+try { db.exec('ALTER TABLE mart_receipts ADD COLUMN address TEXT'); } catch {}
+try { db.exec('ALTER TABLE mart_receipts ADD COLUMN paymentMethod TEXT'); } catch {}
+try { db.exec('ALTER TABLE mart_items ADD COLUMN branch TEXT'); } catch {}
 
 // ============================================================
 // 킹 (한승하 전용, 음성 녹음 + 날짜 + 위치)

@@ -2119,6 +2119,9 @@ export interface MartReceipt {
   size: number;
   status: 'pending' | 'done' | 'error';
   storeName: string | null;
+  branch?: string | null;
+  address?: string | null;
+  paymentMethod?: string | null;
   purchasedAt: string | null;
   totalCents: number | null;
   memo: string;
@@ -2135,6 +2138,7 @@ export interface MartItem {
   rawName: string;
   category: string;
   storeName: string;
+  branch?: string | null;
   purchasedAt: string;
   priceCents: number;
   quantity: number;
@@ -2148,6 +2152,8 @@ export interface MartItem {
 
 export interface MartCompareStore {
   storeName: string;
+  branch?: string | null;
+  displayName?: string;
   latestPriceCents: number;
   minPriceCents: number;
   latestDate: string;

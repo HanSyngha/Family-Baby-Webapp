@@ -93,30 +93,59 @@ test('마트 영수증 업로드 · 분석 · 단위당 가격 비교 · 삭제�
     method: 'PUT', url: `/api/mart/receipts/${id1}/analysis`,
     headers: authHeader(DAD),
     payload: {
-      storeName: 'CS Fresh', purchasedAt: '2026-12-27', totalCents: 400,
+      storeName: 'CS Fresh', branch: 'Holland Village', address: '211 Holland Ave', paymentMethod: 'VISA 컨택리스',
+      purchasedAt: '2026-12-27', totalCents: 400,
       items: [{ itemName: '양배추', rawName: 'CABBAGE', category: '채소·과일', priceCents: 400, unitQty: 1000, unitType: 'g' }],
     },
   });
   assert.equal(a1.statusCode, 200);
+  assert.equal(a1.json().receipt.branch, 'Holland Village');
+  assert.equal(a1.json().receipt.address, '211 Holland Ave');
+  assert.equal(a1.json().receipt.paymentMethod, 'VISA 컨택리스');
+  assert.equal(a1.json().items[0].branch, 'Holland Village');
   assert.equal(a1.json().items[0].unitLabel, '100g');
   assert.equal(a1.json().items[0].unitPriceCents, 40);
 
-  // FairPrice: 양배추 500g S$1.50 (100g당 S$0.30) → 더 저렴
+  // FairPrice (Buona Vista CC): 양배추 500g S$1.50 (100g당 S$0.30) → 더 저렴
   const a2 = await app.inject({
     method: 'PUT', url: `/api/mart/receipts/${id2}/analysis`,
     headers: authHeader(DAD),
     payload: {
-      storeName: 'FairPrice', purchasedAt: '2026-12-28', totalCents: 150,
+      storeName: 'FairPrice', branch: 'Buona Vista CC', address: '36 Holland Drive', paymentMethod: 'MASTER 컨택리스',
+      purchasedAt: '2026-12-28', totalCents: 150,
       items: [{ itemName: '양배추', rawName: 'LOCAL CABBAGE', category: '채소·과일', priceCents: 150, unitQty: 500, unitType: 'g' }],
     },
   });
   assert.equal(a2.statusCode, 200);
 
+  // 같은 체인 다른 지점(FairPrice Orchard) 추가 → 지점별로 분리 비교되는지 확인
+  const mp3 = buildMultipart({ storeName: 'FairPrice', purchasedAt: '2026-12-29' }, {
+    field: 'file', name: 'r3.jpg', type: 'image/jpeg', data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 7, 8, 9]),
+  });
+  const id3 = (await app.inject({
+    method: 'POST', url: '/api/mart/receipts', payload: mp3.payload,
+    headers: { ...authHeader(DAD), 'content-type': mp3.contentType },
+  })).json().receipt.id;
+  await app.inject({
+    method: 'PUT', url: `/api/mart/receipts/${id3}/analysis`,
+    headers: authHeader(DAD),
+    payload: {
+      storeName: 'FairPrice', branch: 'Orchard', purchasedAt: '2026-12-29', totalCents: 200,
+      items: [{ itemName: '양배추', rawName: 'LOCAL CABBAGE', category: '채소·과일', priceCents: 200, unitQty: 500, unitType: 'g' }],
+    },
+  });
+
   const cmp = (await app.inject({ method: 'GET', url: '/api/mart/compare?q=' + encodeURIComponent('양배추'), headers: authHeader(MOM) })).json();
   assert.equal(cmp.items.length, 1);
-  assert.equal(cmp.items[0].minUnitStore, 'FairPrice');
+  assert.equal(cmp.items[0].minUnitStore, 'FairPrice (Buona Vista CC)');
   assert.equal(cmp.items[0].minUnitPriceCents, 30);
-  assert.equal(cmp.items[0].stores.length, 2);
+  assert.equal(cmp.items[0].stores.length, 3);
+  assert.equal(cmp.items[0].stores[0].branch, 'Buona Vista CC');
+  assert.equal(cmp.items[0].stores[0].displayName, 'FairPrice (Buona Vista CC)');
+
+  const storesRes = (await app.inject({ method: 'GET', url: '/api/mart/stores', headers: authHeader(DAD) })).json();
+  assert.equal(storesRes.stores.length, 3);
+  assert.equal(storesRes.stores.find((s: any) => s.branch === 'Buona Vista CC').address, '36 Holland Drive');
 
   const imgRes = await app.inject({ method: 'GET', url: `/api/mart/receipts/${id1}/image`, headers: authHeader(MOM) });
   assert.equal(imgRes.statusCode, 200);

@@ -266,9 +266,11 @@ export default function Mart() {
                     {open && (
                       <div className={styles.storeTable}>
                         {item.stores.map(st => (
-                          <div key={st.storeName} className={styles.storeRow}>
+                          <div key={`${st.storeName}|${st.branch || ''}`} className={styles.storeRow}>
                             <div>
-                              <div className={styles.storeName}>{st.storeName}</div>
+                              <div className={styles.storeName}>
+                                {st.displayName || (st.branch ? `${st.storeName} (${st.branch})` : st.storeName)}
+                              </div>
                               <div className={styles.storeDate}>최근 {st.latestDate} · {st.count}회</div>
                             </div>
                             <div className={styles.storePrices}>
@@ -317,10 +319,15 @@ export default function Mart() {
                     onClick={() => void openDetail(r.id)}
                   >
                     <div className={styles.cardMain}>
-                      <div className={styles.itemName}>{r.storeName || `영수증 #${r.id}`}</div>
+                      <div className={styles.itemName}>
+                        {r.storeName
+                          ? (r.branch ? `${r.storeName} · ${r.branch}` : r.storeName)
+                          : `영수증 #${r.id}`}
+                      </div>
                       <div className={styles.metaRow}>
                         {statusBadge(r.status)}
                         <span>{r.purchasedAt || r.createdAt.slice(0, 10)}</span>
+                        {r.paymentMethod && <span>{r.paymentMethod}</span>}
                         {r.status === 'done' && <span>{r.itemCount}개 품목</span>}
                       </div>
                     </div>
@@ -341,7 +348,11 @@ export default function Mart() {
           <div className={styles.modal} role="dialog" aria-modal="true" aria-label="영수증 상세" onClick={e => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <h2 className={styles.modalTitle}>
-                {detail ? (detail.receipt.storeName || `영수증 #${detail.receipt.id}`) : '불러오는 중…'}
+                {detail
+                  ? (detail.receipt.storeName
+                    ? (detail.receipt.branch ? `${detail.receipt.storeName} · ${detail.receipt.branch}` : detail.receipt.storeName)
+                    : `영수증 #${detail.receipt.id}`)
+                  : '불러오는 중…'}
               </h2>
               <button type="button" className={styles.closeBtn} aria-label="닫기" onClick={() => setDetail(null)}>×</button>
             </div>
@@ -352,6 +363,17 @@ export default function Mart() {
                   <span>{detail.receipt.purchasedAt || detail.receipt.createdAt.slice(0, 10)}</span>
                   {detail.receipt.totalCents != null && <strong>합계 {fmtSgd(detail.receipt.totalCents)}</strong>}
                 </div>
+                {(detail.receipt.branch || detail.receipt.address) && (
+                  <div className={styles.storeDate}>
+                    📍 {[detail.receipt.branch, detail.receipt.address].filter(Boolean).join(' · ')}
+                  </div>
+                )}
+                {detail.receipt.paymentMethod && (
+                  <div className={styles.storeDate}>💳 {detail.receipt.paymentMethod}</div>
+                )}
+                {detail.receipt.memo && (
+                  <div className={styles.storeDate}>{detail.receipt.memo}</div>
+                )}
                 <img
                   src={api.martReceiptImageUrl(detail.receipt.id)}
                   alt="영수증 사진"
