@@ -7,6 +7,7 @@ import { ADMIN_USER_IDS } from '../admins.js';
 import db from '../db.js';
 import { resolveAutoName } from '../geo-places.js';
 import { sendPushToUser } from '../push.js';
+import { sendFcmDataToUser } from '../fcm.js';
 
 /**
  * 땅콩 기분 (승하·하람 공용 — 그 외 계정은 모든 /api/mood/* 거절).
@@ -284,7 +285,14 @@ export function registerMoodRoutes(app: FastifyInstance) {
       SELECT id, senderId, targetId, cardKey, message, withSong, status, createdAt, seenAt
       FROM namkong_cards WHERE id = ?
     `).get(id);
-    console.log(`[Namkong] sent id=${id} key=${meta.key} withSong=${withSong} to=${NAMKONG_TARGET_ID}`);
+    const fcm = await sendFcmDataToUser(NAMKONG_TARGET_ID, {
+      type: 'namkong_card',
+      cardId: String(id),
+      cardKey: meta.key,
+      message: meta.message,
+      withSong: withSong ? '1' : '0',
+    }).catch(() => ({ sent: 0, failed: 0, total: 0 }));
+    console.log(`[Namkong] sent id=${id} key=${meta.key} withSong=${withSong} to=${NAMKONG_TARGET_ID} fcm=${fcm.sent}/${fcm.total}`);
     return reply.code(201).send({ card: formatNamkongCard(row) });
   });
 

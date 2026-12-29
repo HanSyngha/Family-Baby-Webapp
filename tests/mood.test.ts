@@ -16,6 +16,7 @@ process.env.NAMKONG_SONG_PATH = path.join(dir, 'namkong-song.m4a');
 
 const { default: db } = await import('../server/db.js');
 const { registerMoodRoutes } = await import('../server/routes/mood.js');
+const { buildFcmDataMessage } = await import('../server/fcm.js');
 
 const app = Fastify();
 await app.register(cookie);
@@ -208,4 +209,24 @@ test('남콩 화해쏭 음원: 승하(1)만 업로드, 승하·하람 스트리�
 
   const denied = (await app.inject({ method: 'GET', url: '/api/mood/song', headers: authHeader(OTHER, 'member') })).statusCode;
   assert.equal(denied === 403 || denied === 404, true);
+});
+
+test('buildFcmDataMessage는 notification 없이 HIGH 우선순위 data-only 페이로드를 만든다', () => {
+  const payload = buildFcmDataMessage('tok-123', {
+    type: 'namkong_card',
+    cardId: '42',
+    cardKey: 'apology',
+    message: '남콩 님께서 사과를 보내셨습니다',
+    withSong: '1',
+  });
+  assert.equal(payload.message.token, 'tok-123');
+  assert.equal((payload.message as any).notification, undefined);
+  assert.equal(payload.message.android.priority, 'HIGH');
+  assert.deepEqual(payload.message.data, {
+    type: 'namkong_card',
+    cardId: '42',
+    cardKey: 'apology',
+    message: '남콩 님께서 사과를 보내셨습니다',
+    withSong: '1',
+  });
 });

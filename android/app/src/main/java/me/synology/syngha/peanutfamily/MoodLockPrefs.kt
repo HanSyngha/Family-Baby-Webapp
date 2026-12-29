@@ -13,6 +13,7 @@ object MoodLockPrefs {
     private const val KEY_LAST_ANSWERED = "lastAnsweredAt"
     private const val KEY_PENDING = "pendingMoods"
     private const val KEY_PENDING_CARD = "pendingNamkongCard"
+    private const val KEY_LAST_CONSUMED_CARD_ID = "lastConsumedCardId"
     private const val KEY_SEEN_CARDS = "pendingSeenCardIds"
     private const val KEY_LAST_CARD_FETCH = "lastCardFetchAt"
 
@@ -83,13 +84,22 @@ object MoodLockPrefs {
         }.getOrNull()
     }
 
+    fun lastConsumedCardId(ctx: Context): Int = p(ctx).getInt(KEY_LAST_CONSUMED_CARD_ID, -1)
+
     fun setPendingCard(ctx: Context, card: PendingCard) {
+        if (card.id == lastConsumedCardId(ctx)) return
         val o = JSONObject()
             .put("id", card.id)
             .put("cardKey", card.cardKey)
             .put("message", card.message)
             .put("withSong", card.withSong)
         p(ctx).edit().putString(KEY_PENDING_CARD, o.toString()).apply()
+    }
+
+    fun markCardConsumed(ctx: Context, cardId: Int) {
+        val editor = p(ctx).edit().remove(KEY_PENDING_CARD)
+        if (cardId > 0) editor.putInt(KEY_LAST_CONSUMED_CARD_ID, cardId)
+        editor.apply()
     }
 
     fun clearPendingCard(ctx: Context) {

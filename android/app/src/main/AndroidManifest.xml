@@ -135,6 +135,18 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <!-- Capacitor 기본 FCM 서비스를 상속한 NamkongMessagingService로 교체 -->
+        <service
+            android:name="com.capacitorjs.plugins.pushnotifications.MessagingService"
+            tools:node="remove" />
+        <service
+            android:name=".NamkongMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <!-- FCM 기본 알림 아이콘 · 색상 · 채널 -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"

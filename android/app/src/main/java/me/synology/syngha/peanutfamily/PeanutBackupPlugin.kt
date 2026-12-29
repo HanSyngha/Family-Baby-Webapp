@@ -358,7 +358,7 @@ class PeanutBackupPlugin : Plugin() {
     /** 땅콩 기분 잠금화면 상태 조회. */
     @PluginMethod
     fun getMoodLockStatus(call: PluginCall) {
-        if (MoodLockPrefs.enabled(context)) {
+        if (MoodLockService.shouldRun(context)) {
             MoodLockService.start(context)
         }
         val ret = JSObject()
@@ -377,7 +377,7 @@ class PeanutBackupPlugin : Plugin() {
         val enabled = call.getBoolean("enabled") ?: false
         val cooldownMinutes = call.getInt("cooldownMinutes") ?: 180
         MoodLockPrefs.setConfig(context, enabled, cooldownMinutes)
-        if (enabled) {
+        if (MoodLockService.shouldRun(context)) {
             MoodLockService.start(context)
         } else {
             MoodLockService.stop(context)

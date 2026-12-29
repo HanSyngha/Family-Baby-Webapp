@@ -29,6 +29,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.io.File
+import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -80,6 +81,20 @@ class MoodLockActivity : AppCompatActivity() {
         var isActive: Boolean = false
         @Volatile
         var activeCardId: Int = -1
+        @Volatile
+        private var activeInstance: WeakReference<MoodLockActivity>? = null
+
+        fun deliverCardIfActive(card: MoodLockPrefs.PendingCard): Boolean {
+            val act = activeInstance?.get() ?: return false
+            if (!isActive || act.isFinishing || act.isDestroyed || act.preview) return false
+            if (activeCardId == card.id) return true
+            act.handler.post {
+                if (!act.isFinishing && !act.isDestroyed && !act.preview) {
+                    act.applyIncomingCard(card)
+                }
+            }
+            return true
+        }
 
         private val CARD_MESSAGES = mapOf(
             "apology" to "남콩 님께서 사과를 보내셨습니다",
@@ -131,6 +146,7 @@ class MoodLockActivity : AppCompatActivity() {
         }
 
         setContentView(R.layout.activity_mood_lock)
+        activeInstance = WeakReference(this)
         clockView = findViewById(R.id.mood_clock)
         dateView = findViewById(R.id.mood_date)
         hintView = findViewById(R.id.mood_hint)
@@ -177,6 +193,7 @@ class MoodLockActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         isActive = true
+        activeInstance = WeakReference(this)
     }
 
     override fun onResume() {
@@ -393,29 +410,50 @@ class MoodLockActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyIncomingCard(card: MoodLockPrefs.PendingCard) {
+        stopSong()
+        showMood = false
+        cardId = card.id
+        cardKey = card.cardKey
+        cardMessage = card.message
+        withSong = card.withSong
+        songMutedByUser = false
+        answered = false
+        cardHandled = false
+        activeCardId = card.id
+        hintView.text = "위 버튼을 눌러 카드를 확인해 주세요"
+        setupNamkongCard()
+        applyImmersiveMode()
+        maybeStartSongOnScreenOn()
+    }
+
     private fun consumeCardIfNeeded() {
         if (preview || cardHandled || cardId <= 0) return
         cardHandled = true
         val idToMark = cardId
         val appCtx = applicationContext
-        MoodLockPrefs.clearPendingCard(appCtx)
+        MoodLockPrefs.markCardConsumed(appCtx, idToMark)
         io.execute {
-            runCatching {
-                val refresh = BackupPrefs.refreshToken(appCtx)
-                if (refresh == null) {
-                    MoodLockPrefs.enqueueSeenCardId(appCtx, idToMark)
-                    return@runCatching
+            try {
+                runCatching {
+                    val refresh = BackupPrefs.refreshToken(appCtx)
+                    if (refresh == null) {
+                        MoodLockPrefs.enqueueSeenCardId(appCtx, idToMark)
+                        return@runCatching
+                    }
+                    val api = BackupApi(BackupPrefs.baseUrl(appCtx), appCtx.contentResolver)
+                    val access = api.refreshAccessToken(refresh)
+                    if (access == null) {
+                        MoodLockPrefs.enqueueSeenCardId(appCtx, idToMark)
+                        return@runCatching
+                    }
+                    val code = api.markNamkongCardSeen(access, idToMark)
+                    if (code !in 200..299 && code != 400 && code != 404) {
+                        MoodLockPrefs.enqueueSeenCardId(appCtx, idToMark)
+                    }
                 }
-                val api = BackupApi(BackupPrefs.baseUrl(appCtx), appCtx.contentResolver)
-                val access = api.refreshAccessToken(refresh)
-                if (access == null) {
-                    MoodLockPrefs.enqueueSeenCardId(appCtx, idToMark)
-                    return@runCatching
-                }
-                val code = api.markNamkongCardSeen(access, idToMark)
-                if (code !in 200..299 && code != 400 && code != 404) {
-                    MoodLockPrefs.enqueueSeenCardId(appCtx, idToMark)
-                }
+            } finally {
+                MoodLockService.stopIfIdle(appCtx)
             }
         }
     }
@@ -493,6 +531,7 @@ class MoodLockActivity : AppCompatActivity() {
     override fun onDestroy() {
         isActive = false
         activeCardId = -1
+        if (activeInstance?.get() === this) activeInstance = null
         MoodLockService.cancelFullScreenNotification(this)
         stopSong()
         handler.removeCallbacks(tick)

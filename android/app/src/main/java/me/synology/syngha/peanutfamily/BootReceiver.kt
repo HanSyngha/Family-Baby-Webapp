@@ -12,7 +12,7 @@ class BootReceiver : BroadcastReceiver() {
             if (BackupPrefs.enabled(context)) {
                 BackupScheduler.schedule(context)
             }
-            if (MoodLockPrefs.enabled(context)) {
+            if (MoodLockService.shouldRun(context)) {
                 MoodLockService.start(context)
             }
         }

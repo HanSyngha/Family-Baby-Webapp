@@ -173,6 +173,21 @@ export function buildFcmMessage(
   };
 }
 
+export function buildFcmDataMessage(
+  token: string,
+  data: Record<string, string>,
+) {
+  return {
+    message: {
+      token,
+      data,
+      android: {
+        priority: 'HIGH' as const,
+      },
+    },
+  };
+}
+
 export function classifyFcmError(
   status: number,
   payload: FcmErrorPayload | null,
@@ -220,17 +235,13 @@ export function classifyFcmError(
   return { shouldDelete: false, reason };
 }
 
-async function sendOne(
+async function sendRawPayload(
   sa: ServiceAccount,
   accessToken: string,
   row: FcmTokenRow,
-  title: string,
-  body: string,
-  url: string,
-  tag: string,
+  bodyJson: string,
 ): Promise<boolean> {
   const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(sa.project_id)}/messages:send`;
-  const bodyJson = JSON.stringify(buildFcmMessage(row.token, title, body, url, tag));
 
   const post = (token: string) =>
     fetch(endpoint, {
@@ -265,6 +276,19 @@ async function sendOne(
     console.warn(`[FCM] network error token=${maskFcmToken(row.token)} user=${row.userId} msg=${err?.message || 'unknown'}`);
     return false;
   }
+}
+
+async function sendOne(
+  sa: ServiceAccount,
+  accessToken: string,
+  row: FcmTokenRow,
+  title: string,
+  body: string,
+  url: string,
+  tag: string,
+): Promise<boolean> {
+  const bodyJson = JSON.stringify(buildFcmMessage(row.token, title, body, url, tag));
+  return sendRawPayload(sa, accessToken, row, bodyJson);
 }
 
 export async function sendFcmToRows(
@@ -325,6 +349,48 @@ export function sendFcmToOthers(
   if (!serviceAccount) return Promise.resolve({ sent: 0, failed: 0, total: 0 });
   const rows = db.prepare('SELECT id, userId, token FROM fcm_tokens WHERE userId != ?').all(excludeUserId) as FcmTokenRow[];
   return sendFcmToRows(rows, title, body, url, tag);
+}
+
+export async function sendFcmDataToRows(
+  rows: FcmTokenRow[],
+  data: Record<string, string>,
+): Promise<FcmSendResult> {
+  if (!serviceAccount || rows.length === 0) {
+    return { sent: 0, failed: 0, total: 0 };
+  }
+
+  let accessToken: string;
+  try {
+    accessToken = await getAccessToken(serviceAccount);
+  } catch (err: any) {
+    const userCount = new Set(rows.map(r => r.userId)).size;
+    console.error(`[FCM] access token error (data) users=${userCount} ok=0 fail=${rows.length}: ${err?.message || 'unknown'}`);
+    return { sent: 0, failed: rows.length, total: rows.length };
+  }
+
+  const results = await Promise.all(
+    rows.map(row => sendRawPayload(serviceAccount, accessToken, row, JSON.stringify(buildFcmDataMessage(row.token, data)))),
+  );
+
+  let sent = 0;
+  let failed = 0;
+  for (const ok of results) {
+    if (ok) sent++;
+    else failed++;
+  }
+
+  const userCount = new Set(rows.map(r => r.userId)).size;
+  console.log(`[FCM] data users=${userCount} ok=${sent} fail=${failed}`);
+  return { sent, failed, total: rows.length };
+}
+
+export function sendFcmDataToUser(
+  userId: number,
+  data: Record<string, string>,
+): Promise<FcmSendResult> {
+  if (!serviceAccount) return Promise.resolve({ sent: 0, failed: 0, total: 0 });
+  const rows = db.prepare('SELECT id, userId, token FROM fcm_tokens WHERE userId = ?').all(userId) as FcmTokenRow[];
+  return sendFcmDataToRows(rows, data);
 }
 
 export function sendFcmToAll(

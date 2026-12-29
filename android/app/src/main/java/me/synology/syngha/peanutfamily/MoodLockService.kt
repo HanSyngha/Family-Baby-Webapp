@@ -40,47 +40,60 @@ class MoodLockService : Service() {
                     syncAsync(appCtx, forceCardFetch = true)
                 }
                 Intent.ACTION_SCREEN_ON -> {
-                    syncAsync(appCtx, forceCardFetch = false)
                     launchIfNeeded(context, fromScreenOff = false)
+                    syncAsync(appCtx, forceCardFetch = false)
                 }
             }
         }
     }
 
     private fun launchIfNeeded(context: Context, fromScreenOff: Boolean) {
-        if (!MoodLockPrefs.enabled(context)) return
+        val moodEnabled = MoodLockPrefs.enabled(context)
+        val card = MoodLockPrefs.pendingCard(context)
+        if (!moodEnabled && card == null) return
         val hasOverlay = Settings.canDrawOverlays(context)
         val hasFsi = canUseFullScreenIntent(context)
         if (!hasOverlay && !hasFsi) return
 
         val now = System.currentTimeMillis()
-        val card = MoodLockPrefs.pendingCard(context)
         val cooldownMs = MoodLockPrefs.cooldownMinutes(context) * 60_000L
-        val moodDue = cooldownMs <= 0L || now - MoodLockPrefs.lastAnsweredAt(context) >= cooldownMs
+        val moodDue = moodEnabled && (cooldownMs <= 0L || now - MoodLockPrefs.lastAnsweredAt(context) >= cooldownMs)
         if (!moodDue && card == null) return
+
+        if (MoodLockActivity.isActive) {
+            if (card != null && MoodLockActivity.activeCardId != card.id) {
+                if (MoodLockActivity.deliverCardIfActive(card)) return
+                val intent = MoodLockActivity.intentFor(
+                    context,
+                    preview = false,
+                    showMood = false,
+                    cardId = card.id,
+                    cardKey = card.cardKey,
+                    cardMessage = card.message,
+                    withSong = card.withSong
+                )
+                dispatchLaunch(context, intent, hasOverlay, hasFsi, fromScreenOff, isCard = true)
+            }
+            return
+        }
+
+        // 연속 브로드캐스트 중복 방지(2초). 단, 카드 대기 중이거나 선표시(fromScreenOff)는 건너뛰지 않는다.
+        if (!fromScreenOff && card == null && now - MoodLockPrefs.lastShownAt(context) < 2_000L) return
 
         val intent = MoodLockActivity.intentFor(
             context,
             preview = false,
-            showMood = moodDue,
+            showMood = if (card != null) false else moodDue,
             cardId = card?.id ?: -1,
             cardKey = card?.cardKey,
             cardMessage = card?.message,
             withSong = card?.withSong ?: false
         )
 
-        if (MoodLockActivity.isActive) {
-            if (card != null && MoodLockActivity.activeCardId != card.id) {
-                dispatchLaunch(context, intent, hasOverlay, hasFsi, fromScreenOff)
-            }
-            return
+        if (!fromScreenOff) {
+            MoodLockPrefs.markShown(context, now)
         }
-
-        // 연속 브로드캐스트 중복 방지(2초). 미응답 상태로 빠져나갔을 때는 다음에 켤 때 즉시 다시 뜬다.
-        if (!fromScreenOff && now - MoodLockPrefs.lastShownAt(context) < 2_000L) return
-
-        MoodLockPrefs.markShown(context, now)
-        dispatchLaunch(context, intent, hasOverlay, hasFsi, fromScreenOff)
+        dispatchLaunch(context, intent, hasOverlay, hasFsi, fromScreenOff, isCard = card != null)
     }
 
     private fun dispatchLaunch(
@@ -88,7 +101,8 @@ class MoodLockService : Service() {
         intent: Intent,
         hasOverlay: Boolean,
         hasFsi: Boolean,
-        fromScreenOff: Boolean
+        fromScreenOff: Boolean,
+        isCard: Boolean
     ) {
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pendingIntent = PendingIntent.getActivity(context, 8201, intent, piFlags)
@@ -97,10 +111,12 @@ class MoodLockService : Service() {
         if (hasFsi && !fromScreenOff) {
             runCatching {
                 ensureChannel()
+                val title = if (isCard) "💌 남콩 카드가 도착했어요" else "땅콩 기분 체크"
+                val text = if (isCard) "눌러서 확인해 보세요" else "눌러서 오늘의 기분을 알려주세요"
                 val notif = NotificationCompat.Builder(context, CHANNEL_FSI_ID)
                     .setSmallIcon(R.drawable.ic_stat_peanut)
-                    .setContentTitle("땅콩 기분 체크")
-                    .setContentText("눌러서 오늘의 기분을 알려주세요")
+                    .setContentTitle(title)
+                    .setContentText(text)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setCategory(NotificationCompat.CATEGORY_ALARM)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -141,6 +157,10 @@ class MoodLockService : Service() {
         private const val CHANNEL_FSI_ID = "peanut_mood_fsi"
         private const val NOTIF_ID = 81
         private const val FSI_NOTIF_ID = 82
+        const val ACTION_CARD_ARRIVED = "me.synology.syngha.peanutfamily.ACTION_CARD_ARRIVED"
+
+        fun shouldRun(ctx: Context): Boolean =
+            MoodLockPrefs.enabled(ctx) || MoodLockPrefs.pendingCard(ctx) != null
 
         fun canUseFullScreenIntent(ctx: Context): Boolean {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -159,11 +179,24 @@ class MoodLockService : Service() {
         }
 
         fun start(ctx: Context) {
-            if (!MoodLockPrefs.enabled(ctx)) return
+            if (!shouldRun(ctx)) return
             val intent = Intent(ctx, MoodLockService::class.java)
             runCatching {
                 ContextCompat.startForegroundService(ctx, intent)
             }
+        }
+
+        fun onCardArrived(ctx: Context) {
+            val intent = Intent(ctx, MoodLockService::class.java).apply {
+                action = ACTION_CARD_ARRIVED
+            }
+            runCatching {
+                ContextCompat.startForegroundService(ctx, intent)
+            }
+        }
+
+        fun stopIfIdle(ctx: Context) {
+            if (!shouldRun(ctx)) stop(ctx)
         }
 
         fun stop(ctx: Context) {
@@ -201,12 +234,45 @@ class MoodLockService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!MoodLockPrefs.enabled(this)) {
+        if (!shouldRun(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
+        runCatching {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.notify(NOTIF_ID, buildNotification())
+        }
+        if (intent?.action == ACTION_CARD_ARRIVED) {
+            val card = MoodLockPrefs.pendingCard(this)
+            if (card != null) {
+                if (card.withSong) {
+                    val appCtx = applicationContext
+                    io.execute { prefetchSongIfStale(appCtx) }
+                }
+                if (!MoodLockActivity.deliverCardIfActive(card)) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    if (pm != null && !pm.isInteractive) {
+                        launchIfNeeded(this, fromScreenOff = true)
+                    }
+                }
+            }
+            return START_STICKY
+        }
         syncAsync(applicationContext, forceCardFetch = true)
         return START_STICKY
+    }
+
+    private fun prefetchSongIfStale(ctx: Context) {
+        runCatching {
+            val songFile = File(ctx.filesDir, "namkong-song.m4a")
+            val now = System.currentTimeMillis()
+            val stale = !songFile.exists() || songFile.length() <= 0L || (now - songFile.lastModified() > 10 * 60_000L)
+            if (!stale) return@runCatching
+            val refresh = BackupPrefs.refreshToken(ctx) ?: return@runCatching
+            val api = BackupApi(BackupPrefs.baseUrl(ctx), ctx.contentResolver)
+            val access = api.refreshAccessToken(refresh) ?: return@runCatching
+            api.downloadNamkongSong(access, songFile)
+        }
     }
 
     override fun onDestroy() {
@@ -263,7 +329,7 @@ class MoodLockService : Service() {
                     MoodLockPrefs.markCardFetched(ctx, now)
                     val fetched = api.fetchPendingNamkongCard(access)
                     val justSeen = seenIds.toSet() + seenFailed
-                    if (fetched != null && fetched.id !in justSeen) {
+                    if (fetched != null && fetched.id !in justSeen && fetched.id != MoodLockPrefs.lastConsumedCardId(ctx)) {
                         if (fetched.withSong) {
                             val songFile = File(ctx.filesDir, "namkong-song.m4a")
                             val stale = !songFile.exists() || songFile.length() <= 0L || (now - songFile.lastModified() > 10 * 60_000L)
@@ -271,16 +337,17 @@ class MoodLockService : Service() {
                                 api.downloadNamkongSong(access, songFile)
                             }
                         }
-                        MoodLockPrefs.setPendingCard(
-                            ctx,
-                            MoodLockPrefs.PendingCard(fetched.id, fetched.cardKey, fetched.message, fetched.withSong)
-                        )
-                        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                        if (pm != null && !pm.isInteractive) {
-                            launchIfNeeded(ctx, fromScreenOff = true)
+                        val pendingCard = MoodLockPrefs.PendingCard(fetched.id, fetched.cardKey, fetched.message, fetched.withSong)
+                        MoodLockPrefs.setPendingCard(ctx, pendingCard)
+                        if (!MoodLockActivity.deliverCardIfActive(pendingCard)) {
+                            val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                            if (pm != null && !pm.isInteractive) {
+                                launchIfNeeded(ctx, fromScreenOff = true)
+                            }
                         }
                     } else if (fetched == null) {
                         MoodLockPrefs.clearPendingCard(ctx)
+                        stopIfIdle(ctx)
                     }
                 }
             }
@@ -331,10 +398,13 @@ class MoodLockService : Service() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val moodEnabled = MoodLockPrefs.enabled(this)
+        val title = if (moodEnabled) "땅콩 기분 체크 켜짐" else "땅콩패밀리 대기 중"
+        val text = if (moodEnabled) "눌러서 설정을 열거나 끌 수 있어요" else "새 소식이 도착하면 잠금화면에 띄워요"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_peanut)
-            .setContentTitle("땅콩 기분 체크 켜짐")
-            .setContentText("눌러서 설정을 열거나 끌 수 있어요")
+            .setContentTitle(title)
+            .setContentText(text)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setOngoing(true)
             .setSilent(true)

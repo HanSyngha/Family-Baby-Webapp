@@ -263,8 +263,8 @@ export default function Mood({ user }: { user: User }) {
       const label = NAMKONG_BY_KEY[cardKey].label;
       setNotice(
         sendWithSong
-          ? `「${label}」 카드를 화해쏭과 함께 예약했어요. 하람님 폰을 다음에 켤 때 1회 떠요.`
-          : `「${label}」 카드를 예약했어요. 하람님 폰을 다음에 켤 때 1회 떠요.`,
+          ? `「${label}」 카드를 화해쏭과 함께 보냈어요. 하람님 폰 다음 잠금화면에 바로 떠요.`
+          : `「${label}」 카드를 보냈어요. 하람님 폰 다음 잠금화면에 바로 떠요.`,
       );
       const c = await api.getNamkongCards();
       setSentCards(c.cards);
@@ -329,7 +329,7 @@ export default function Mood({ user }: { user: User }) {
           <div className={styles.namkongHead}>
             <div>
               <h2 className={styles.namkongTitle}>남콩 카드 보내기 (승하 전용)</h2>
-              <p className={styles.namkongDesc}>보내기를 누르면 하람님 폰 다음 잠금화면에 GIF와 함께 1회 떠요</p>
+              <p className={styles.namkongDesc}>보내기를 누르면 기분 체크 주기와 무관하게 하람님 폰 다음 잠금화면에 바로 1회 떠요</p>
             </div>
           </div>
 
@@ -430,7 +430,7 @@ export default function Mood({ user }: { user: User }) {
             <div className={styles.lockText}>
               <div className={styles.lockTitle}>잠금화면 기분 체크</div>
               <div className={styles.lockDesc}>
-                화면을 켤 때 땅콩 기분 선택창을 띄워요 (이 폰에서만 켜짐)
+                화면을 켤 때 땅콩 기분 선택창을 띄워요 (꺼도 남콩 카드는 바로 뜸)
               </div>
             </div>
             <button
