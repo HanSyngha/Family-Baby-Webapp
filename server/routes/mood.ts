@@ -3,6 +3,7 @@ import { authenticate } from '../auth.js';
 import { ADMIN_USER_IDS } from '../admins.js';
 import db from '../db.js';
 import { resolveAutoName } from '../geo-places.js';
+import { sendPushToUser } from '../push.js';
 
 /**
  * 땅콩 기분 (승하·하람 공용 — 그 외 계정은 모든 /api/mood/* 거절).
@@ -304,24 +305,37 @@ export function registerMoodRoutes(app: FastifyInstance) {
     const userId = (request as any).user.userId as number;
     const id = parseInt((request.params as { id: string }).id, 10);
     if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ error: 'Invalid id' });
-    const row = db.prepare('SELECT id, targetId, status FROM namkong_cards WHERE id = ?').get(id) as
-      | { id: number; targetId: number; status: string }
+    const row = db.prepare('SELECT id, senderId, targetId, cardKey, status FROM namkong_cards WHERE id = ?').get(id) as
+      | { id: number; senderId: number; targetId: number; cardKey: string; status: string }
       | undefined;
     if (!row) return reply.code(404).send({ error: 'Not found' });
     if (row.targetId !== userId && userId !== NAMKONG_SENDER_ID) {
       return reply.code(404).send({ error: 'Not found' });
     }
+    const wasPending = row.status === 'pending';
     const seenAt = nowSgtSql();
     db.prepare(`
       UPDATE namkong_cards
       SET status = 'seen', seenAt = COALESCE(seenAt, ?)
       WHERE id = ?
     `).run(seenAt, id);
+    let notified = 0;
+    if (wasPending && userId === row.targetId) {
+      const label = NAMKONG_CARD_BY_KEY.get(row.cardKey)?.label || row.cardKey;
+      await sendPushToUser(
+        row.senderId,
+        '💌 남콩 카드 확인됨',
+        `땅콩님이 「${label}」 카드를 확인했어요`,
+        '/mood',
+        `namkong-seen-${id}`,
+      ).catch(() => {});
+      notified = 1;
+    }
     const card = db.prepare(`
       SELECT id, senderId, targetId, cardKey, message, status, createdAt, seenAt
       FROM namkong_cards WHERE id = ?
     `).get(id);
-    console.log(`[Namkong] seen id=${id} by=${userId}`);
+    console.log(`[Namkong] seen id=${id} by=${userId} notified=${notified}`);
     return { card };
   });
 }

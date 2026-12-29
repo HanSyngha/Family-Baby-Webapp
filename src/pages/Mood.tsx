@@ -119,13 +119,14 @@ export default function Mood({ user }: { user: User }) {
   }, [loadAll, refreshLock]);
 
   useEffect(() => {
-    if (!supportsLock) return;
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void refreshLock();
+      if (document.visibilityState !== 'visible') return;
+      void loadAll();
+      if (supportsLock) void refreshLock();
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [supportsLock, refreshLock]);
+  }, [loadAll, supportsLock, refreshLock]);
 
   const handlePickMood = async (mood: MoodKey) => {
     if (savingMood) return;
