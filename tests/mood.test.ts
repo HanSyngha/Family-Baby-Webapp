@@ -282,3 +282,50 @@ test('buildFcmDataMessage는 notification 없이 HIGH 우선순위 data-only 페
     withSong: '1',
   });
 });
+
+test('대기 카드는 항상 최신(DESC) 우선 반환되고, 확인 시 이전 미확인 카드도 함께 정리된다', async () => {
+  const c1 = (await app.inject({
+    method: 'POST', url: '/api/mood/cards',
+    headers: authHeader(MOM), payload: { cardKey: 'bored' },
+  })).json().card;
+  const c2 = (await app.inject({
+    method: 'POST', url: '/api/mood/cards',
+    headers: authHeader(MOM), payload: { cardKey: 'lookup' },
+  })).json().card;
+  const pending = (await app.inject({ method: 'GET', url: '/api/mood/cards/pending', headers: authHeader(DAD) })).json().card;
+  assert.equal(pending?.id, c2.id);
+  assert.equal(pending?.cardKey, 'lookup');
+
+  await app.inject({ method: 'POST', url: `/api/mood/cards/${c2.id}/seen`, headers: authHeader(DAD) });
+  const after = (await app.inject({ method: 'GET', url: '/api/mood/cards/pending', headers: authHeader(DAD) })).json().card;
+  assert.equal(after, null);
+
+  const hist = (await app.inject({ method: 'GET', url: '/api/mood/cards', headers: authHeader(MOM) })).json().cards;
+  const prevRow = hist.find((c: any) => c.id === c1.id);
+  assert.equal(prevRow?.status, 'seen');
+});
+
+test('삐용삐용 짱짱님 기상 비상 API는 승하(1)만 발송하고 하람(3)이 확인(ack)할 수 있다', async () => {
+  assert.equal(
+    (await app.inject({ method: 'POST', url: '/api/mood/baby-wake', headers: authHeader(MOM), payload: {} })).statusCode,
+    404,
+  );
+  const otherRes = (await app.inject({
+    method: 'POST', url: '/api/mood/baby-wake', headers: authHeader(OTHER, 'member'), payload: {},
+  })).statusCode;
+  assert.equal(otherRes === 403 || otherRes === 404, true);
+
+  const sent = await app.inject({
+    method: 'POST', url: '/api/mood/baby-wake', headers: authHeader(DAD), payload: {},
+  });
+  assert.equal(sent.statusCode, 201);
+  assert.equal(sent.json().ok, true);
+  assert.ok(sent.json().wakeId);
+
+  const ack = await app.inject({
+    method: 'POST', url: '/api/mood/baby-wake/ack', headers: authHeader(MOM),
+    payload: { wakeId: sent.json().wakeId },
+  });
+  assert.equal(ack.statusCode, 200);
+  assert.equal(ack.json().ok, true);
+});

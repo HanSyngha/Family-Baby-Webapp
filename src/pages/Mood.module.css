@@ -159,6 +159,79 @@
   gap: 12px;
 }
 
+.wakeCard {
+  background: linear-gradient(135deg, #FEF2F2 0%, #FFEDD5 100%);
+  border: 2px solid #F87171;
+  border-radius: var(--radius-xl);
+  padding: 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wakeHead {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wakeTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 900;
+  color: #991B1B;
+}
+
+.wakeDesc {
+  margin: 0;
+  font-size: 12.5px;
+  color: #7F1D1D;
+  line-height: 1.35;
+  word-break: keep-all;
+}
+
+.wakeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wakeBtn {
+  flex: 1 1 200px;
+  min-height: 54px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #EF4444 0%, #B91C1C 100%);
+  color: #FFFFFF;
+  font-size: 15.5px;
+  font-weight: 900;
+  letter-spacing: -0.2px;
+  box-shadow: 0 4px 12px rgba(185, 28, 28, 0.35);
+  cursor: pointer;
+}
+
+.wakeBtn:active {
+  transform: scale(0.98);
+}
+
+.wakeBtn:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.wakePreviewBtn {
+  min-height: 54px;
+  padding: 0 14px;
+  border-radius: 16px;
+  border: 1.5px solid #FCA5A5;
+  background: #FFFFFF;
+  color: #991B1B;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
 .namkongCard {
   background: var(--color-surface);
   border: 1px solid var(--color-border-light);

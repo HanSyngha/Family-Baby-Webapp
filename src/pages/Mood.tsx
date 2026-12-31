@@ -99,6 +99,7 @@ export default function Mood({ user }: { user: User }) {
 
   const [sentCards, setSentCards] = useState<NamkongCard[]>([]);
   const [sendingCard, setSendingCard] = useState<NamkongCardKey | null>(null);
+  const [wakeSending, setWakeSending] = useState(false);
   const [hasSong, setHasSong] = useState(false);
   const [withSong, setWithSong] = useState(false);
   const [playingSong, setPlayingSong] = useState(false);
@@ -106,6 +107,7 @@ export default function Mood({ user }: { user: User }) {
 
   const supportsLock = backupHas('getMoodLockStatus');
   const supportsCardPreview = backupHas('previewNamkongCard');
+  const supportsBabyWakePreview = backupHas('previewBabyWake');
   const [lockStatus, setLockStatus] = useState<MoodLockStatus | null>(null);
   const [lockBusy, setLockBusy] = useState(false);
 
@@ -273,6 +275,20 @@ export default function Mood({ user }: { user: User }) {
     }
   };
 
+  const handleSendBabyWake = async () => {
+    if (user.id !== 1 || wakeSending) return;
+    setWakeSending(true);
+    setNotice(null);
+    try {
+      await api.sendBabyWake();
+      setNotice('🚨 삐용삐용 짱짱님 기상! 비상 알림을 하람님 폰으로 바로 쐈어요.');
+    } catch {
+      setNotice('비상 알림을 보내지 못했어요.');
+    } finally {
+      setTimeout(() => setWakeSending(false), 3000);
+    }
+  };
+
   const handleSendCard = async (cardKey: NamkongCardKey) => {
     if (!isCardSender || sendingCard) return;
     setSendingCard(cardKey);
@@ -344,6 +360,36 @@ export default function Mood({ user }: { user: User }) {
           ))}
         </div>
       </section>
+
+      {user.id === 1 && (
+        <section className={styles.wakeCard} aria-label="삐용삐용 짱짱님 기상 비상 버튼">
+          <div className={styles.wakeHead}>
+            <h2 className={styles.wakeTitle}>🚨 삐용삐용 짱짱님 기상 (승하 전용)</h2>
+            <p className={styles.wakeDesc}>
+              하람님 폰이 잠겨 있든 다른 앱을 쓰고 있든 경광등 화면과 삐용삐용 알람이 바로 떠요
+            </p>
+          </div>
+          <div className={styles.wakeActions}>
+            <button
+              type="button"
+              className={styles.wakeBtn}
+              disabled={wakeSending}
+              onClick={() => void handleSendBabyWake()}
+            >
+              {wakeSending ? '🚨 비상 발송 완료…' : '🚨 삐용삐용 짱짱님 기상! 비상발생'}
+            </button>
+            {supportsBabyWakePreview && (
+              <button
+                type="button"
+                className={styles.wakePreviewBtn}
+                onClick={() => void backup.previewBabyWake?.()}
+              >
+                미리보기
+              </button>
+            )}
+          </div>
+        </section>
+      )}
 
       {isCardSender && (
         <section className={styles.namkongCard} aria-label={sectionTitle}>

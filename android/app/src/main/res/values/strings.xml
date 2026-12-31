@@ -12,4 +12,6 @@
     <string name="widget_peanut_desc">사진·영상을 땅콩땅콩(친척 공유)에 바로 올려요</string>
     <string name="widget_king_label">킹 녹음</string>
     <string name="widget_king_desc">누르면 바로 녹음을 시작하고, 다시 누르면 날짜·위치와 함께 킹 탭에 저장해요</string>
+    <string name="widget_baby_wake_label">짱짱님 기상 비상</string>
+    <string name="widget_baby_wake_desc">누르면 와이프 폰에 삐용삐용 짱짱님 기상 비상 화면이 바로 떠요</string>
 </resources>

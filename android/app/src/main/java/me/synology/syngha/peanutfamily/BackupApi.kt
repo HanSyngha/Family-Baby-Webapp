@@ -645,4 +645,29 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
             client.newCall(req).execute().use { it.code }
         } catch (e: Exception) { 0 }
     }
+
+    /** 삐용삐용 짱짱님 기상 비상 알림 발송(승하 전용). HTTP 상태코드 반환. */
+    fun sendBabyWake(accessToken: String): Int {
+        return try {
+            val req = Request.Builder()
+                .url("$baseUrl/api/mood/baby-wake")
+                .header("Authorization", "Bearer $accessToken")
+                .post("{}".toRequestBody(jsonType))
+                .build()
+            client.newCall(req).execute().use { it.code }
+        } catch (e: Exception) { 0 }
+    }
+
+    /** 삐용삐용 짱짱님 기상 해제 확인(ack). HTTP 상태코드 반환. */
+    fun ackBabyWake(accessToken: String, wakeId: String): Int {
+        return try {
+            val body = JSONObject().put("wakeId", wakeId).toString()
+            val req = Request.Builder()
+                .url("$baseUrl/api/mood/baby-wake/ack")
+                .header("Authorization", "Bearer $accessToken")
+                .post(body.toRequestBody(jsonType))
+                .build()
+            client.newCall(req).execute().use { it.code }
+        } catch (e: Exception) { 0 }
+    }
 }

@@ -456,4 +456,13 @@ class PeanutBackupPlugin : Plugin() {
         }
         call.resolve()
     }
+
+    /** 삐용삐용 짱짱님 기상 비상 화면 미리보기(저장·발송 없음). */
+    @PluginMethod
+    fun previewBabyWake(call: PluginCall) {
+        runCatching {
+            context.startActivity(BabyWakeActivity.intentFor(context, preview = true))
+        }
+        call.resolve()
+    }
 }

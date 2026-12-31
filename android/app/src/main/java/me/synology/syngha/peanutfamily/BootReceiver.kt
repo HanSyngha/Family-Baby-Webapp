@@ -17,6 +17,7 @@ class BootReceiver : BroadcastReceiver() {
             }
             KingRecordService.resetStaleRecordingFlag(context)
             KingRecordWidgetProvider.updateAll(context, KingRecordService.isRecordingNow(context))
+            BabyWakeWidgetProvider.updateAll(context)
         }
     }
 }

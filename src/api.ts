@@ -1555,6 +1555,8 @@ export const api = {
     request<{ card: NamkongCard | null }>('/mood/cards/pending'),
   markNamkongCardSeen: (id: number) =>
     request<{ card: NamkongCard }>(`/mood/cards/${id}/seen`, { method: 'POST' }),
+  sendBabyWake: () =>
+    request<{ ok: boolean; wakeId: string; fcmSent: number; fcmTotal: number }>('/mood/baby-wake', { method: 'POST', body: '{}' }),
 
   // 집 구하기 (승하·하람 전용 — 다른 계정은 404)
   getHousing: () => request<HousingData>('/housing/listings'),

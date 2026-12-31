@@ -236,7 +236,6 @@ class MoodLockService : Service() {
         }
         registerReceiver(screenReceiver, filter)
         receiverRegistered = true
-        syncAsync(applicationContext, forceCardFetch = true)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -338,6 +337,10 @@ class MoodLockService : Service() {
                     val fetched = api.fetchPendingNamkongCard(access)
                     val justSeen = seenIds.toSet() + seenFailed
                     if (fetched != null && fetched.id !in justSeen && fetched.id != MoodLockPrefs.lastConsumedCardId(ctx)) {
+                        val localCard = MoodLockPrefs.pendingCard(ctx)
+                        if (localCard != null && localCard.id > fetched.id) {
+                            return@runCatching
+                        }
                         if (fetched.withSong) {
                             val safeWho = if (fetched.songWho == "ddangkong") "ddangkong" else "namkong"
                             val songFile = File(ctx.filesDir, "song-$safeWho.m4a")

@@ -84,6 +84,8 @@ interface PeanutBackupPlugin {
   previewMoodLock(): Promise<void>;
   /** 앱 2.16+. 남콩 카드 잠금화면 GIF 미리보기(저장되지 않음). */
   previewNamkongCard(opts: { cardKey: string; withSong?: boolean }): Promise<void>;
+  /** 앱 2.23+. 삐용삐용 짱짱님 기상 비상 화면 미리보기(저장·발송 없음). */
+  previewBabyWake?(): Promise<void>;
 }
 
 export const backup = registerPlugin<PeanutBackupPlugin>('PeanutBackup');

@@ -348,7 +348,7 @@ export function registerMoodRoutes(app: FastifyInstance) {
       SELECT id, senderId, targetId, cardKey, message, withSong, status, createdAt, seenAt
       FROM namkong_cards
       WHERE targetId = ? AND status = 'pending'
-      ORDER BY id ASC
+      ORDER BY id DESC
       LIMIT 1
     `).get(userId);
     return { card: formatNamkongCard(row) };
@@ -372,6 +372,12 @@ export function registerMoodRoutes(app: FastifyInstance) {
       SET status = 'seen', seenAt = COALESCE(seenAt, ?)
       WHERE id = ?
     `).run(seenAt, id);
+    // 최신 카드를 확인했을 때 같은 방향의 이전 미확인 잔여 카드도 함께 정리해 밀림 방지
+    db.prepare(`
+      UPDATE namkong_cards
+      SET status = 'seen', seenAt = COALESCE(seenAt, ?)
+      WHERE senderId = ? AND targetId = ? AND status = 'pending' AND id < ?
+    `).run(seenAt, row.senderId, row.targetId, id);
     let notified = 0;
     if (wasPending && userId === row.targetId) {
       const btnLabel = ALL_CARD_BY_KEY.get(row.cardKey)?.buttonLabel || row.cardKey;
@@ -479,5 +485,39 @@ export function registerMoodRoutes(app: FastifyInstance) {
     if (!saved) return reply.code(400).send({ error: '음원 파일이 필요해요.' });
     console.log(`[Namkong] song updated who=${who} size=${size}`);
     return { ok: true, size, who };
+  });
+
+  // ============================================================
+  // 삐용삐용 짱짱님 기상 비상 알림 (승하 id=1 전용 발송 → 하람 id=3 즉시 전체화면 사이렌)
+  // ============================================================
+  app.post('/api/mood/baby-wake', guard, async (request, reply) => {
+    const userId = (request as any).user.userId as number;
+    if (userId !== NAMKONG_SENDER_ID) {
+      return reply.code(404).send({ error: 'Not found' });
+    }
+    const wakeId = String(Date.now());
+    const fcm = await sendFcmDataToUser(NAMKONG_TARGET_ID, {
+      type: 'baby_wake',
+      wakeId,
+      title: '삐용삐용 짱짱님 기상!',
+      message: '비상발생! 아기가 깼어요!',
+      sentAt: nowSgtSql(),
+    }).catch(() => ({ sent: 0, failed: 0, total: 0 }));
+    console.log(`[BabyWake] sent wakeId=${wakeId} to=${NAMKONG_TARGET_ID} fcm=${fcm.sent}/${fcm.total}`);
+    return reply.code(201).send({ ok: true, wakeId, fcmSent: fcm.sent, fcmTotal: fcm.total });
+  });
+
+  app.post('/api/mood/baby-wake/ack', guard, async (request) => {
+    const body = (request.body || {}) as { wakeId?: string };
+    const wakeId = String(body.wakeId || Date.now()).trim().slice(0, 40);
+    await sendPushToUser(
+      NAMKONG_SENDER_ID,
+      '👶 짱짱님 기상 확인됨',
+      '하람님이 비상 알림을 끄고 일어났어요!',
+      '/mood',
+      `baby-wake-ack-${wakeId}`,
+    ).catch(() => {});
+    console.log(`[BabyWake] ack wakeId=${wakeId}`);
+    return { ok: true };
   });
 }
