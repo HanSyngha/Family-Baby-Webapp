@@ -6,41 +6,50 @@
     android:background="#DC2626"
     android:gravity="center"
     android:orientation="vertical"
-    android:padding="28dp">
+    android:padding="24dp">
 
     <TextView
-        android:id="@+id/baby_wake_emoji"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="🚨"
-        android:textSize="76sp" />
+        android:gravity="center"
+        android:text="🚨 삐용삐용! 비상발생 🚨"
+        android:textColor="#FEF08A"
+        android:textSize="20sp"
+        android:textStyle="bold" />
+
+    <FrameLayout
+        android:id="@+id/baby_wake_gif_card"
+        android:layout_width="210dp"
+        android:layout_height="210dp"
+        android:layout_marginTop="14dp"
+        android:background="@drawable/bg_baby_wake_gif_box"
+        android:elevation="8dp"
+        android:padding="10dp">
+
+        <ImageView
+            android:id="@+id/baby_wake_gif"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="우는 아기 땅콩"
+            android:scaleType="fitCenter" />
+    </FrameLayout>
 
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
         android:gravity="center"
-        android:text="삐용삐용!"
-        android:textColor="#FEF08A"
-        android:textSize="38sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:gravity="center"
         android:text="짱짱님 기상!"
         android:textColor="#FFFFFF"
-        android:textSize="34sp"
+        android:textSize="32sp"
         android:textStyle="bold" />
 
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="6dp"
         android:gravity="center"
-        android:text="⚠️ 비상발생 · 아기가 깼어요 ⚠️"
+        android:text="아기 땅콩이 깨서 울고 있어요 😭"
         android:textColor="#FEE2E2"
         android:textSize="18sp"
         android:textStyle="bold" />
@@ -49,7 +58,7 @@
         android:id="@+id/baby_wake_hint"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="8dp"
         android:gravity="center"
         android:text="일어나셔서 아래 버튼을 눌러 꺼 주세요"
         android:textColor="#FECACA"
@@ -58,8 +67,8 @@
     <Button
         android:id="@+id/baby_wake_dismiss_btn"
         android:layout_width="match_parent"
-        android:layout_height="68dp"
-        android:layout_marginTop="40dp"
+        android:layout_height="64dp"
+        android:layout_marginTop="28dp"
         android:backgroundTint="#FFFFFF"
         android:text="👶 일어났어! 비상 해제"
         android:textAllCaps="false"
@@ -71,7 +80,7 @@
         android:id="@+id/baby_wake_mute_btn"
         android:layout_width="wrap_content"
         android:layout_height="48dp"
-        android:layout_marginTop="16dp"
+        android:layout_marginTop="12dp"
         android:backgroundTint="#33FFFFFF"
         android:paddingStart="20dp"
         android:paddingEnd="20dp"

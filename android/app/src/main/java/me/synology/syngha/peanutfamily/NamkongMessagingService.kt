@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
@@ -87,10 +88,10 @@ class NamkongMessagingService : MessagingService() {
                     }
                 )
             }
-            val notif = NotificationCompat.Builder(ctx, BabyWakeActivity.CHANNEL_BABY_WAKE_ID)
+            val notifBuilder = NotificationCompat.Builder(ctx, BabyWakeActivity.CHANNEL_BABY_WAKE_ID)
                 .setSmallIcon(R.drawable.ic_stat_peanut)
                 .setContentTitle("🚨 삐용삐용 짱짱님 기상!")
-                .setContentText("비상발생! 아기가 깼어요!")
+                .setContentText("비상발생! 아기 땅콩이 깨서 울고 있어요!")
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -99,8 +100,11 @@ class NamkongMessagingService : MessagingService() {
                 .setOngoing(true)
                 .setContentIntent(pendingIntent)
                 .setFullScreenIntent(pendingIntent, true)
-                .build()
-            nm.notify(BabyWakeActivity.NOTIF_BABY_WAKE_ID, notif)
+            runCatching {
+                val bmp = BitmapFactory.decodeResource(ctx.resources, R.drawable.baby_wake_widget)
+                if (bmp != null) notifBuilder.setLargeIcon(bmp)
+            }
+            nm.notify(BabyWakeActivity.NOTIF_BABY_WAKE_ID, notifBuilder.build())
         }
 
         val sent = runCatching {

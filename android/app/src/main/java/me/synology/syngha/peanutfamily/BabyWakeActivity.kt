@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.os.Build
@@ -19,6 +21,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
@@ -45,7 +48,9 @@ class BabyWakeActivity : AppCompatActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var rootView: View
-    private lateinit var emojiView: TextView
+    private lateinit var gifCard: View
+    private lateinit var gifView: ImageView
+    private var animatedGif: AnimatedImageDrawable? = null
     private lateinit var muteBtn: Button
 
     private val flashRunnable = object : Runnable {
@@ -53,7 +58,9 @@ class BabyWakeActivity : AppCompatActivity() {
             if (dismissed) return
             flashOn = !flashOn
             rootView.setBackgroundColor(if (flashOn) Color.parseColor("#DC2626") else Color.parseColor("#EA580C"))
-            emojiView.alpha = if (flashOn) 1f else 0.72f
+            gifCard.rotation = if (flashOn) -3f else 3f
+            gifCard.scaleX = if (flashOn) 1.03f else 0.98f
+            gifCard.scaleY = if (flashOn) 1.03f else 0.98f
             handler.postDelayed(this, 350L)
         }
     }
@@ -104,8 +111,25 @@ class BabyWakeActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_baby_wake)
         rootView = findViewById(R.id.baby_wake_root)
-        emojiView = findViewById(R.id.baby_wake_emoji)
+        gifCard = findViewById(R.id.baby_wake_gif_card)
+        gifView = findViewById(R.id.baby_wake_gif)
         muteBtn = findViewById(R.id.baby_wake_mute_btn)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val loaded = runCatching {
+                val src = ImageDecoder.createSource(resources, R.drawable.baby_wake_crying)
+                val drawable = ImageDecoder.decodeDrawable(src)
+                gifView.setImageDrawable(drawable)
+                if (drawable is AnimatedImageDrawable) {
+                    animatedGif = drawable
+                    drawable.start()
+                }
+                true
+            }.getOrDefault(false)
+            if (!loaded) gifView.setImageResource(R.drawable.baby_wake_crying)
+        } else {
+            gifView.setImageResource(R.drawable.baby_wake_crying)
+        }
         val hintView = findViewById<TextView>(R.id.baby_wake_hint)
         val dismissBtn = findViewById<Button>(R.id.baby_wake_dismiss_btn)
 
@@ -269,6 +293,8 @@ class BabyWakeActivity : AppCompatActivity() {
     override fun onDestroy() {
         dismissed = true
         handler.removeCallbacks(flashRunnable)
+        runCatching { animatedGif?.stop() }
+        animatedGif = null
         stopAlarmAndVibration()
         cancelNotification(this)
         io.shutdown()

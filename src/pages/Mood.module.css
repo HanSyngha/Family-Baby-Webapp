@@ -171,8 +171,25 @@
 
 .wakeHead {
   display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.wakeHeadText {
+  display: flex;
   flex-direction: column;
   gap: 3px;
+  min-width: 0;
+}
+
+.wakeThumb {
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
+  background: #FFF9F0;
+  border: 2px solid #FCA5A5;
+  object-fit: contain;
+  flex-shrink: 0;
 }
 
 .wakeTitle {

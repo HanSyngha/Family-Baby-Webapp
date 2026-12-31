@@ -364,10 +364,13 @@ export default function Mood({ user }: { user: User }) {
       {user.id === 1 && (
         <section className={styles.wakeCard} aria-label="삐용삐용 짱짱님 기상 비상 버튼">
           <div className={styles.wakeHead}>
-            <h2 className={styles.wakeTitle}>🚨 삐용삐용 짱짱님 기상 (승하 전용)</h2>
-            <p className={styles.wakeDesc}>
-              하람님 폰이 잠겨 있든 다른 앱을 쓰고 있든 경광등 화면과 삐용삐용 알람이 바로 떠요
-            </p>
+            <img src="/icons/namkong/baby_wake.gif" alt="우는 아기 땅콩" className={styles.wakeThumb} />
+            <div className={styles.wakeHeadText}>
+              <h2 className={styles.wakeTitle}>🚨 삐용삐용 짱짱님 기상 (승하 전용)</h2>
+              <p className={styles.wakeDesc}>
+                하람님 폰이 잠겨 있든 다른 앱을 쓰고 있든 팔다리 허우적대며 우는 아기 땅콩 경광등과 삐용삐용 알람이 바로 떠요
+              </p>
+            </div>
           </div>
           <div className={styles.wakeActions}>
             <button
