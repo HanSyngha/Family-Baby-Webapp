@@ -658,10 +658,13 @@ class BackupApi(private val baseUrl: String, private val resolver: ContentResolv
         } catch (e: Exception) { 0 }
     }
 
-    /** 삐용삐용 짱짱님 기상 해제 확인(ack). HTTP 상태코드 반환. */
-    fun ackBabyWake(accessToken: String, wakeId: String): Int {
+    /** 삐용삐용 짱짱님 기상 해제 확인(ack). choice: "coming" | "please". HTTP 상태코드 반환. */
+    fun ackBabyWake(accessToken: String, wakeId: String, choice: String = "coming"): Int {
         return try {
-            val body = JSONObject().put("wakeId", wakeId).toString()
+            val body = JSONObject()
+                .put("wakeId", wakeId)
+                .put("choice", choice)
+                .toString()
             val req = Request.Builder()
                 .url("$baseUrl/api/mood/baby-wake/ack")
                 .header("Authorization", "Bearer $accessToken")

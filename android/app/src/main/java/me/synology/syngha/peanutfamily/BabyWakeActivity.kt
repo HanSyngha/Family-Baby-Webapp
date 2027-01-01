@@ -131,7 +131,8 @@ class BabyWakeActivity : AppCompatActivity() {
             gifView.setImageResource(R.drawable.baby_wake_crying)
         }
         val hintView = findViewById<TextView>(R.id.baby_wake_hint)
-        val dismissBtn = findViewById<Button>(R.id.baby_wake_dismiss_btn)
+        val comingBtn = findViewById<Button>(R.id.baby_wake_coming_btn)
+        val pleaseBtn = findViewById<Button>(R.id.baby_wake_please_btn)
 
         preview = intent?.getBooleanExtra(EXTRA_PREVIEW, false) ?: false
         wakeId = intent?.getStringExtra(EXTRA_WAKE_ID).orEmpty()
@@ -145,14 +146,19 @@ class BabyWakeActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (preview) {
-                    dismissNow()
+                    dismissNow("preview")
                 }
             }
         })
 
-        dismissBtn.setOnClickListener { v ->
+        comingBtn.setOnClickListener { v ->
             runCatching { v.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
-            dismissNow()
+            dismissNow("coming")
+        }
+
+        pleaseBtn.setOnClickListener { v ->
+            runCatching { v.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
+            dismissNow("please")
         }
 
         muteBtn.setOnClickListener {
@@ -262,7 +268,7 @@ class BabyWakeActivity : AppCompatActivity() {
         muteBtn.text = if (alarmPlaying) "🔇 소리만 먼저 끄기" else "🔊 삐용삐용 다시 울리기"
     }
 
-    private fun dismissNow() {
+    private fun dismissNow(choice: String = "coming") {
         if (dismissed) return
         dismissed = true
         handler.removeCallbacks(flashRunnable)
@@ -277,7 +283,7 @@ class BabyWakeActivity : AppCompatActivity() {
                     val refresh = BackupPrefs.refreshToken(appCtx) ?: return@runCatching
                     val api = BackupApi(BackupPrefs.baseUrl(appCtx), appCtx.contentResolver)
                     val access = api.refreshAccessToken(refresh) ?: return@runCatching
-                    api.ackBabyWake(access, idToAck)
+                    api.ackBabyWake(access, idToAck, choice)
                 }
             }
             runCatching {

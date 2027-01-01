@@ -6,7 +6,7 @@
     android:background="#DC2626"
     android:gravity="center"
     android:orientation="vertical"
-    android:padding="24dp">
+    android:padding="20dp">
 
     <TextView
         android:layout_width="wrap_content"
@@ -19,9 +19,9 @@
 
     <FrameLayout
         android:id="@+id/baby_wake_gif_card"
-        android:layout_width="210dp"
-        android:layout_height="210dp"
-        android:layout_marginTop="14dp"
+        android:layout_width="185dp"
+        android:layout_height="185dp"
+        android:layout_marginTop="12dp"
         android:background="@drawable/bg_baby_wake_gif_box"
         android:elevation="8dp"
         android:padding="10dp">
@@ -37,11 +37,11 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
+        android:layout_marginTop="12dp"
         android:gravity="center"
         android:text="짱짱님 기상!"
         android:textColor="#FFFFFF"
-        android:textSize="32sp"
+        android:textSize="30sp"
         android:textStyle="bold" />
 
     <TextView
@@ -60,27 +60,39 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:gravity="center"
-        android:text="일어나셔서 아래 버튼을 눌러 꺼 주세요"
+        android:text="아래 둘 중 하나를 선택하면 알림이 꺼져요"
         android:textColor="#FECACA"
         android:textSize="14sp" />
 
     <Button
-        android:id="@+id/baby_wake_dismiss_btn"
+        android:id="@+id/baby_wake_coming_btn"
         android:layout_width="match_parent"
-        android:layout_height="64dp"
-        android:layout_marginTop="28dp"
+        android:layout_height="60dp"
+        android:layout_marginTop="20dp"
         android:backgroundTint="#FFFFFF"
-        android:text="👶 일어났어! 비상 해제"
+        android:text="🏃 지금 당장 갈게요"
         android:textAllCaps="false"
         android:textColor="#B91C1C"
-        android:textSize="20sp"
+        android:textSize="19sp"
+        android:textStyle="bold" />
+
+    <Button
+        android:id="@+id/baby_wake_please_btn"
+        android:layout_width="match_parent"
+        android:layout_height="60dp"
+        android:layout_marginTop="10dp"
+        android:backgroundTint="#FEF08A"
+        android:text="🙏 짱짱이를 부탁해요"
+        android:textAllCaps="false"
+        android:textColor="#78350F"
+        android:textSize="19sp"
         android:textStyle="bold" />
 
     <Button
         android:id="@+id/baby_wake_mute_btn"
         android:layout_width="wrap_content"
-        android:layout_height="48dp"
-        android:layout_marginTop="12dp"
+        android:layout_height="44dp"
+        android:layout_marginTop="10dp"
         android:backgroundTint="#33FFFFFF"
         android:paddingStart="20dp"
         android:paddingEnd="20dp"

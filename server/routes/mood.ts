@@ -508,16 +508,23 @@ export function registerMoodRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/mood/baby-wake/ack', guard, async (request) => {
-    const body = (request.body || {}) as { wakeId?: string };
+    const body = (request.body || {}) as { wakeId?: string; choice?: string };
     const wakeId = String(body.wakeId || Date.now()).trim().slice(0, 40);
+    const choice = String(body.choice || '').trim();
+    const { title, message } =
+      choice === 'coming'
+        ? { title: '🏃 지금 당장 갈게요!', message: '하람님이 지금 당장 가겠다고 답했어요!' }
+        : choice === 'please'
+          ? { title: '🙏 짱짱이를 부탁해요!', message: '하람님이 짱짱이를 부탁한다고 답했어요!' }
+          : { title: '👶 짱짱님 기상 확인됨', message: '하람님이 비상 알림을 끄고 일어났어요!' };
     await sendPushToUser(
       NAMKONG_SENDER_ID,
-      '👶 짱짱님 기상 확인됨',
-      '하람님이 비상 알림을 끄고 일어났어요!',
+      title,
+      message,
       '/mood',
       `baby-wake-ack-${wakeId}`,
     ).catch(() => {});
-    console.log(`[BabyWake] ack wakeId=${wakeId}`);
-    return { ok: true };
+    console.log(`[BabyWake] ack wakeId=${wakeId} choice=${choice || 'default'}`);
+    return { ok: true, choice: choice || 'default' };
   });
 }
