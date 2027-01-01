@@ -111,6 +111,76 @@
   font-variant-numeric: tabular-nums;
 }
 
+.alertBox {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+}
+
+.alertSummary {
+  min-height: 44px;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--color-text);
+  cursor: pointer;
+  list-style: none;
+}
+
+.alertSummary::-webkit-details-marker {
+  display: none;
+}
+
+.alertSummary::after {
+  content: '▾';
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  transition: transform 150ms ease;
+}
+
+.alertBox[open] .alertSummary::after {
+  transform: rotate(180deg);
+}
+
+.alertList {
+  border-top: 1px solid var(--color-border-light);
+  padding: 8px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.alertEmpty {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  padding: 6px 0;
+}
+
+.alertRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.alertWho {
+  font-weight: 700;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.alertTime {
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  text-align: right;
+}
+
 .notice {
   padding: 10px 14px;
   border-radius: var(--radius-lg);

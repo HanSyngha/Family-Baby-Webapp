@@ -1525,7 +1525,9 @@ export const api = {
   deleteKingRecording: (id: number) =>
     request<{ ok: boolean }>(`/king/recordings/${id}`, { method: 'DELETE' }),
   sendKingAlert: () =>
-    request<{ ok: boolean; targets: number; sent: number }>('/king/alert', { method: 'POST' }),
+    request<{ ok: boolean; id?: number; targets: number; sent: number }>('/king/alert', { method: 'POST' }),
+  getKingAlerts: (limit = 30) =>
+    request<{ alerts: KingAlert[] }>(`/king/alerts?limit=${limit}`),
 
   // 땅콩 기분 (승하·하람 공용)
   getMoodSummary: () => request<MoodSummary>('/mood/summary'),
@@ -2210,6 +2212,15 @@ export interface KingRecording {
   transcript: string | null;
   transcriptStatus: 'pending' | 'done' | 'error';
   memo: string;
+  createdAt: string;
+}
+
+export interface KingAlert {
+  id: number;
+  userId: number;
+  userName: string | null;
+  targets: number;
+  sent: number;
   createdAt: string;
 }
 

@@ -1021,6 +1021,14 @@ try {
     );
     CREATE INDEX IF NOT EXISTS idx_king_recorded ON king_recordings(recordedAt DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_king_status ON king_recordings(transcriptStatus, id DESC);
+    CREATE TABLE IF NOT EXISTS king_alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      userId INTEGER NOT NULL,
+      targets INTEGER NOT NULL DEFAULT 0,
+      sent INTEGER NOT NULL DEFAULT 0,
+      createdAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_king_alerts_created ON king_alerts(createdAt DESC, id DESC);
   `);
 } catch (e) { console.error('[DB] king schema error:', e); }
 

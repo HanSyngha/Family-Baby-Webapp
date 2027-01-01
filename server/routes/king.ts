@@ -90,8 +90,26 @@ export function registerKingRoutes(app: FastifyInstance) {
       );
       totalSent += res.sent;
     }
-    console.log(`[King] alert by user=${userId} targets=${targets.length} sent=${totalSent}`);
-    return { ok: true, targets: targets.length, sent: totalSent };
+    const ins = db.prepare(`
+      INSERT INTO king_alerts (userId, targets, sent)
+      VALUES (?, ?, ?)
+    `).run(userId, targets.length, totalSent);
+    const id = Number(ins.lastInsertRowid);
+    console.log(`[King] alert id=${id} by user=${userId} targets=${targets.length} sent=${totalSent}`);
+    return { ok: true, id, targets: targets.length, sent: totalSent };
+  });
+
+  app.get('/api/king/alerts', guard, async (request) => {
+    const rawLimit = Number((request.query as { limit?: string } | undefined)?.limit ?? 30);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.floor(rawLimit))) : 30;
+    const alerts = db.prepare(`
+      SELECT a.id, a.userId, u.name AS userName, a.targets, a.sent, a.createdAt
+      FROM king_alerts a
+      LEFT JOIN users u ON u.id = a.userId
+      ORDER BY a.id DESC
+      LIMIT ?
+    `).all(limit);
+    return { alerts };
   });
 
   app.get('/api/king/recordings', guard, async (request) => {

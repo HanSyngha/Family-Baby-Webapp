@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, type KingRecording } from '../api';
+import { api, type KingAlert, type KingRecording } from '../api';
 import styles from './King.module.css';
 
 function fmtDuration(sec: number | null | undefined): string {
@@ -15,8 +15,16 @@ function fmtLocalSql(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+function fmtKstToLocal(s: string): string {
+  const d = new Date(s.replace(' ', 'T') + '+09:00');
+  if (Number.isNaN(d.getTime())) return s.slice(5, 16);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export default function King() {
   const [recordings, setRecordings] = useState<KingRecording[]>([]);
+  const [alerts, setAlerts] = useState<KingAlert[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -45,10 +53,23 @@ export default function King() {
     }
   }, [query]);
 
+  const loadAlerts = useCallback(async () => {
+    try {
+      const data = await api.getKingAlerts(30);
+      setAlerts(data.alerts);
+    } catch {
+      // 이력 조회 실패는 녹음 목록 사용을 막지 않는다.
+    }
+  }, []);
+
   useEffect(() => {
     const t = setTimeout(() => { void load(); }, 180);
     return () => clearTimeout(t);
   }, [load]);
+
+  useEffect(() => {
+    void loadAlerts();
+  }, [loadAlerts]);
 
   useEffect(() => {
     return () => {
@@ -134,7 +155,7 @@ export default function King() {
       rec.start();
       setRecording(true);
       setElapsedSec(0);
-      void api.sendKingAlert().catch(() => {});
+      void api.sendKingAlert().then(() => loadAlerts()).catch(() => {});
       timerRef.current = setInterval(() => {
         setElapsedSec(prev => prev + 1);
       }, 1000);
@@ -199,6 +220,24 @@ export default function King() {
               : '누르면 바로 녹음 시작 · 홈 화면 위젯으로도 녹음 가능'}
         </div>
       </section>
+
+      <details className={styles.alertBox}>
+        <summary className={styles.alertSummary}>
+          <span>🚨 킹 비상 알림 이력 ({alerts.length})</span>
+        </summary>
+        <div className={styles.alertList}>
+          {alerts.length === 0 ? (
+            <div className={styles.alertEmpty}>아직 기록된 비상 알림 이력이 없어요.</div>
+          ) : (
+            alerts.map(a => (
+              <div key={a.id} className={styles.alertRow}>
+                <span className={styles.alertWho}>{a.userName || `사용자 #${a.userId}`}</span>
+                <span className={styles.alertTime}>{fmtKstToLocal(a.createdAt)} · 발송 {a.sent}건</span>
+              </div>
+            ))
+          )}
+        </div>
+      </details>
 
       {notice && <div className={styles.notice}>{notice}</div>}
 
