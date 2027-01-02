@@ -9,6 +9,7 @@ import {
   getWallPbrTextures,
   getWovenRugPbrTextures,
   loadExteriorPanoramaTexture,
+  loadPhotoSurfaceTexture,
 } from './textures';
 import type { ExteriorBackdropKey, FloorMaterialKey, WallMaterialKey } from './types';
 
@@ -22,6 +23,7 @@ export interface MaterialPalette {
   floor: (key: FloorMaterialKey, repeatX: number, repeatY: number) => THREE.MeshStandardMaterial;
   wall: (key: WallMaterialKey) => THREE.MeshStandardMaterial;
   exteriorPanorama: (url: string | null, fallbackKey: ExteriorBackdropKey) => THREE.MeshBasicMaterial;
+  photoSurface: (url: string, roughness?: number, metalness?: number) => THREE.MeshStandardMaterial;
   whiteGloss: THREE.MeshStandardMaterial;
   whiteMatte: THREE.MeshStandardMaterial;
   creamQuartz: THREE.MeshStandardMaterial;
@@ -80,6 +82,7 @@ export function createMaterialPalette(): MaterialPalette {
   const floorCache = new Map<string, THREE.MeshStandardMaterial>();
   const wallCache = new Map<WallMaterialKey, THREE.MeshStandardMaterial>();
   const panoCache = new Map<string, THREE.MeshBasicMaterial>();
+  const photoCache = new Map<string, THREE.MeshStandardMaterial>();
   const ownedMats: THREE.Material[] = [];
   const ownedClonedTex: THREE.Texture[] = [];
 
@@ -145,10 +148,29 @@ export function createMaterialPalette(): MaterialPalette {
         roughnessMap: pbr.roughnessMap,
         roughness: 1.0,
         metalness: isGlossBath ? 0.05 : isFluted ? 0.04 : 0.01,
-        envMapIntensity: isGlossBath ? 1.15 : isFluted ? 1.02 : isVenetian ? 0.78 : 0.55,
+        envMapIntensity: isGlossBath ? 0.92 : isFluted ? 0.85 : isVenetian ? 0.62 : 0.4,
       }),
     );
     wallCache.set(key, mat);
+    return mat;
+  };
+
+  const photoSurface = (url: string, roughness = 0.28, metalness = 0.22) => {
+    const ck = `${url}|${roughness.toFixed(2)}|${metalness.toFixed(2)}`;
+    const hit = photoCache.get(ck);
+    if (hit) return hit;
+
+    const map = loadPhotoSurfaceTexture(url);
+    const mat = reg(
+      new THREE.MeshStandardMaterial({
+        map,
+        color: 0xffffff,
+        roughness,
+        metalness,
+        envMapIntensity: 0.72,
+      }),
+    );
+    photoCache.set(ck, mat);
     return mat;
   };
 
@@ -197,20 +219,20 @@ export function createMaterialPalette(): MaterialPalette {
 
   const whiteGloss = reg(
     new THREE.MeshStandardMaterial({
-      color: 0xf9f9f7,
-      roughness: 0.16,
+      color: 0xf3f2ee,
+      roughness: 0.18,
       metalness: 0.04,
-      envMapIntensity: 1.15,
+      envMapIntensity: 0.92,
     }),
   );
   const whiteMatte = reg(
     new THREE.MeshStandardMaterial({
-      color: 0xf5f3ee,
+      color: 0xefede7,
       bumpMap: plasterPbr.bumpMap,
       bumpScale: 0.003,
-      roughness: 0.72,
+      roughness: 0.76,
       metalness: 0.01,
-      envMapIntensity: 0.55,
+      envMapIntensity: 0.42,
     }),
   );
   const creamQuartz = reg(
@@ -740,6 +762,7 @@ export function createMaterialPalette(): MaterialPalette {
     floor,
     wall,
     exteriorPanorama,
+    photoSurface,
     whiteGloss,
     whiteMatte,
     creamQuartz,

@@ -177,6 +177,8 @@ export interface FixtureDef {
   collidable?: boolean;
   /** Attenuates solar gain when closed (curtains/blinds) */
   sunBlocker?: boolean;
+  /** Optional real viewing photo filename in snaps/ mapped onto 3D appliance front face */
+  faceSnapFile?: string;
   inspect?: FixtureInspectInfo;
 }
 

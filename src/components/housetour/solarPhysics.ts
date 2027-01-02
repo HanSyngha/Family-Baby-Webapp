@@ -133,36 +133,33 @@ export function computeSolarState(
   );
 
   // ArchViz-calibrated solar color temperature:
-  // Midday: crisp luminous warm-white architectural sun (never sterile grey-blue)
-  // Afternoon NW/W: rich golden-white shafts (5200K -> 3600K)
-  // Dusk: warm luxury amber-peach transition
+  // Midday: crisp natural architectural daylight white -> golden afternoon NW/W -> warm amber sunset
   const goldenBias = isAfternoon ? goldenHour * 1.05 : goldenHour * 0.85;
   const sunColor = new THREE.Color().setRGB(
     1.0,
-    THREE.MathUtils.lerp(0.97, 0.79, Math.min(1, goldenBias)),
-    THREE.MathUtils.lerp(0.92, 0.56, Math.min(1, goldenBias)),
+    THREE.MathUtils.lerp(0.96, 0.76, Math.min(1, goldenBias)),
+    THREE.MathUtils.lerp(0.9, 0.52, Math.min(1, goldenBias)),
   );
 
-  // Bright airy daylight sky fill -> warm golden twilight -> cozy luxury warm-white evening ambience
-  const daySky = new THREE.Color().setRGB(0.88, 0.94, 1.0);
-  const duskSky = new THREE.Color().setRGB(0.99, 0.86, 0.73);
-  const nightWarm = new THREE.Color().setRGB(0.95, 0.84, 0.71);
+  // Balanced sky/hemisphere fill: realistic architectural dynamic range (no flat blown-out white)
+  const daySky = new THREE.Color().setRGB(0.82, 0.9, 0.98);
+  const duskSky = new THREE.Color().setRGB(0.96, 0.81, 0.68);
+  const nightWarm = new THREE.Color().setRGB(0.88, 0.77, 0.64);
   const skyColor = daySky
     .clone()
     .lerp(duskSky, goldenHour * 0.58)
     .lerp(nightWarm, deepDusk * 0.85);
 
-  // Punchy natural direct sunlight shafts + bright architectural interior bounce (zero muddy dark grey!)
+  // Enriched directional sunlight contrast (1.8-3.6) so 2K soft shadows & ceiling lights carve real depth
   const westShaftBoost = isAfternoon && facadeIncidence > 0.25 ? 1.12 : 1.0;
   const rawSunIntensity =
     daylight *
-    (1.6 + facadeIncidence * 2.35 * solar.glareSeverity * westShaftBoost) *
-    (0.36 + 0.64 * transmittance);
-  const sunIntensity = Math.min(4.4, rawSunIntensity);
+    (1.85 + facadeIncidence * 1.75 * solar.glareSeverity * westShaftBoost) *
+    (0.32 + 0.68 * transmittance);
+  const sunIntensity = Math.min(3.6, rawSunIntensity);
 
-  // High luminous ambient bounce in daylight (~1.38 open, ~1.22 shaded), transitioning cleanly to cozy ~0.58 evening
-  const ambientIntensity =
-    THREE.MathUtils.lerp(0.58, 0.78, daylight) + daylight * 0.62 * (0.76 + 0.24 * transmittance);
+  // Calibrated ArchViz ambient fill (0.52-0.74 daylight, 0.34 dusk) to eliminate washed-out CGI look
+  const ambientIntensity = 0.34 + daylight * (0.18 + 0.22 * transmittance);
 
   let statusLabel = '간접 채광 · 쾌적';
   let statusTone: SolarFrameState['statusTone'] = 'calm';

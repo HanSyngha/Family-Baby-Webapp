@@ -23,14 +23,15 @@ export interface HouseTourCanvasProps {
   onSetSunHour?: (hour: number) => void;
   onSetHeatOverlay?: (on: boolean) => void;
   onSetSunPanelOpen?: (open: boolean) => void;
-  onSetMode?: (mode: 'pano' | 'dollhouse' | 'floorplan') => void;
+  onSetMode?: (mode: 'walk' | 'pano' | 'floorplan' | 'dollhouse') => void;
+  onPoseSync?: (x: number, z: number) => void;
   onCloseModals?: () => void;
   onWebGLFailed: () => void;
   teleportReq: { seq: number; x: number; z: number; yawDeg: number } | null;
 }
 
 export interface HouseTourDebugApi {
-  mode?: 'pano' | 'dollhouse' | 'floorplan';
+  mode?: 'walk' | 'pano' | 'dollhouse' | 'floorplan';
   nodeId?: string;
   fps: number;
   drawCalls: number;
@@ -48,7 +49,7 @@ export interface HouseTourDebugApi {
   interactById: (id: string) => boolean;
   teleport: (x: number, z: number, yawDeg?: number) => void;
   goToNode?: (nodeId: string) => boolean;
-  setMode?: (mode: 'pano' | 'dollhouse' | 'floorplan') => void;
+  setMode?: (mode: 'walk' | 'pano' | 'floorplan' | 'dollhouse') => void;
   nudgeMove: (forward: number, strafe: number) => void;
   nudgeLook: (dYawDeg: number, dPitchDeg: number) => void;
   setSunHour: (hour: number) => void;
@@ -64,8 +65,8 @@ declare global {
   }
 }
 
-const EYE_HEIGHT = 1.56;
-const WALK_SPEED = 2.65; // m/s
+const EYE_HEIGHT = 1.62; // True adult human eye level (~176cm height)
+const WALK_SPEED = 1.65; // Realistic indoor apartment walking pace (m/s)
 const LOOK_SENSITIVITY = 0.0042; // rad/px
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
@@ -179,6 +180,7 @@ export default function HouseTourCanvas({
   onSetHeatOverlay,
   onSetSunPanelOpen,
   onSetMode,
+  onPoseSync,
   onCloseModals,
   onWebGLFailed,
   teleportReq,
@@ -206,6 +208,7 @@ export default function HouseTourCanvas({
     onSetHeatOverlay,
     onSetSunPanelOpen,
     onSetMode,
+    onPoseSync,
     onCloseModals,
     onWebGLFailed,
   });
@@ -223,6 +226,7 @@ export default function HouseTourCanvas({
     onSetHeatOverlay,
     onSetSunPanelOpen,
     onSetMode,
+    onPoseSync,
     onCloseModals,
     onWebGLFailed,
   };
@@ -249,6 +253,8 @@ export default function HouseTourCanvas({
     activeBuilt: BuiltTourScene | null;
     playerPos: THREE.Vector3;
     vel: THREE.Vector2;
+    walkPhase: number;
+    bobAmp: number;
     yaw: number;
     pitch: number;
     focusGoal: { yaw: number; pitch: number; ttl: number } | null;
@@ -321,7 +327,7 @@ export default function HouseTourCanvas({
     renderer.setSize(container.clientWidth || 360, container.clientHeight || 640);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    renderer.toneMappingExposure = 0.96;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.display = 'block';
@@ -333,12 +339,12 @@ export default function HouseTourCanvas({
     const threeScene = new THREE.Scene();
     threeScene.background = new THREE.Color(0xc8dff4);
 
-    // Photorealistic IBL via PMREM RoomEnvironment (makes marble, chrome, glass & ceramic reflect naturally)
+    // Balanced ArchViz PMREM IBL (glossy marble/chrome reflections without washing out white walls & sofas)
     const pmrem = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
     const envRT = pmrem.fromScene(roomEnv, 0.04);
     threeScene.environment = envRT.texture;
-    threeScene.environmentIntensity = 0.72;
+    threeScene.environmentIntensity = 0.54;
     roomEnv.dispose();
     pmrem.dispose();
 
@@ -347,10 +353,10 @@ export default function HouseTourCanvas({
     camera.rotation.order = 'YXZ';
 
     // Soft sky + warm wood/marble floor bounce hemisphere light
-    const hemiLight = new THREE.HemisphereLight(0xe4f1ff, 0xbfa588, 0.84);
+    const hemiLight = new THREE.HemisphereLight(0xe4f1ff, 0xa98e70, 0.62);
     threeScene.add(hemiLight);
 
-    const ambientLight = new THREE.AmbientLight(0xfff6ea, 0.24);
+    const ambientLight = new THREE.AmbientLight(0xfff6ea, 0.16);
     threeScene.add(ambientLight);
 
     // Crisp 2048x2048 Directional Sun Shadow Light (frustum tightened dynamically per property bounds)
@@ -385,6 +391,8 @@ export default function HouseTourCanvas({
       activeBuilt: null as BuiltTourScene | null,
       playerPos: new THREE.Vector3(0, EYE_HEIGHT, 0),
       vel: new THREE.Vector2(0, 0),
+      walkPhase: 0,
+      bobAmp: 0,
       yaw: 0,
       pitch: 0,
       focusGoal: null as { yaw: number; pitch: number; ttl: number } | null,
@@ -503,7 +511,8 @@ export default function HouseTourCanvas({
       eng.vel.x += (inX * WALK_SPEED - eng.vel.x) * accel;
       eng.vel.y += (inY * WALK_SPEED - eng.vel.y) * accel;
 
-      if (eng.vel.lengthSq() > 1e-5) {
+      const speed = eng.vel.length();
+      if (speed > 0.02) {
         const sinY = Math.sin(eng.yaw);
         const cosY = Math.cos(eng.yaw);
         // Forward is (-sinY, -cosY), Right is (cosY, -sinY)
@@ -513,11 +522,18 @@ export default function HouseTourCanvas({
         eng.playerPos.x = resolved.x;
         eng.playerPos.z = resolved.z;
 
+        // Subtle natural walking stride head-bob (conveys true 1:1 human scale & walking pace)
+        eng.walkPhase += speed * 5.2 * dt;
+        const targetBob = Math.min(1, speed / WALK_SPEED);
+        eng.bobAmp += (targetBob - eng.bobAmp) * (1 - Math.exp(-10 * dt));
+
         const room = built.collision.roomAt(resolved.x, resolved.z);
         if (room !== eng.lastRoom) {
           eng.lastRoom = room;
           propsRef.current.onRoomChange(room);
         }
+      } else {
+        eng.bobAmp *= Math.exp(-10 * dt);
       }
 
       // Optional gentle camera focus glide on fixture inspect
@@ -532,7 +548,8 @@ export default function HouseTourCanvas({
         if (eng.focusGoal.ttl <= 0) eng.focusGoal = null;
       }
 
-      camera.position.copy(eng.playerPos);
+      const headBobY = Math.sin(eng.walkPhase) * 0.016 * eng.bobAmp;
+      camera.position.set(eng.playerPos.x, eng.playerPos.y + headBobY, eng.playerPos.z);
       camera.rotation.y = eng.yaw;
       camera.rotation.x = eng.pitch;
 
@@ -579,16 +596,16 @@ export default function HouseTourCanvas({
         const dayFactor = THREE.MathUtils.smoothstep(s.altitudeDeg, 0, 22);
         threeScene.background = s.skyColor;
         hemiLight.color.copy(s.skyColor);
-        hemiLight.groundColor.setHex(dayFactor > 0.35 ? 0xc2a889 : 0x6b5642);
-        hemiLight.intensity = s.ambientIntensity * (1 - shadingFactor * 0.16);
-        ambientLight.intensity = 0.2 + s.ambientIntensity * 0.18;
+        hemiLight.groundColor.setHex(dayFactor > 0.35 ? 0xb4997a : 0x614d3a);
+        hemiLight.intensity = s.ambientIntensity * (1 - shadingFactor * 0.18);
+        ambientLight.intensity = 0.13 + s.ambientIntensity * 0.13;
 
-        // Dynamic IBL intensity & ACES Filmic exposure (1.12 bright daylight, 0.95 dusk)
-        threeScene.environmentIntensity = (0.4 + dayFactor * 0.38) * (1 - shadingFactor * 0.24);
-        renderer.toneMappingExposure = 0.95 + dayFactor * 0.17;
+        // Balanced ArchViz IBL (0.48-0.58 day) & ACES Filmic exposure (0.94-1.00 day, 0.86 dusk)
+        threeScene.environmentIntensity = (0.42 + dayFactor * 0.16) * (1 - shadingFactor * 0.22);
+        renderer.toneMappingExposure = 0.86 + dayFactor * 0.14;
 
-        // Interior warm ceiling lamps boost gently in early morning / sunset / closed curtains
-        const duskBoost = s.altitudeDeg < 15 ? 1.35 : 0.48 + shadingFactor * 0.36;
+        // Interior warm ceiling lamps provide deep sculptural warmth
+        const duskBoost = s.altitudeDeg < 15 ? 1.4 : 0.56 + shadingFactor * 0.36;
         for (const pl of built.interiorLights) pl.intensity = duskBoost;
 
         // Volumetric floor sunbeams scaled by penetration depth & glare
@@ -644,6 +661,7 @@ export default function HouseTourCanvas({
       if (hudTick >= 0.1) {
         hudTick = 0;
         setMinimapPose({ x: eng.playerPos.x, z: eng.playerPos.z, yaw: eng.yaw });
+        propsRef.current.onPoseSync?.(eng.playerPos.x, eng.playerPos.z);
 
         // Center reticle interactive probe (up to 4.5m)
         eng.raycaster.setFromCamera(centerNdc, eng.camera);
@@ -673,7 +691,7 @@ export default function HouseTourCanvas({
 
       // Update debug/verification hook
       window.__HOUSE_TOUR__ = {
-        mode: 'dollhouse',
+        mode: 'walk',
         nodeId: '',
         fps: eng.currentFps,
         drawCalls: renderer.info.render.calls,
@@ -707,7 +725,7 @@ export default function HouseTourCanvas({
           eng.lastRoom = built.collision.roomAt(res.x, res.z);
           propsRef.current.onRoomChange(eng.lastRoom);
         },
-        setMode: (mode: 'pano' | 'dollhouse' | 'floorplan') => {
+        setMode: (mode: 'walk' | 'pano' | 'floorplan' | 'dollhouse') => {
           propsRef.current.onSetMode?.(mode);
         },
         nudgeMove: (forward: number, strafe: number) => {
@@ -1043,7 +1061,7 @@ export default function HouseTourCanvas({
         </div>
       )}
 
-      {/* Minimal Translucent Left-Bottom Virtual D-Pad */}
+      {/* Minimal Translucent Left-Bottom Virtual D-Pad with crisp directional chevrons */}
       <div
         ref={dpadRef}
         className={`htDpad${dpadThumb.active ? ' active' : ''}${sunPanelOpen ? ' sunOpen' : ''}`}
@@ -1054,6 +1072,10 @@ export default function HouseTourCanvas({
         role="application"
         aria-label="이동 방향키"
       >
+        <span className="htDpadArrow up" aria-hidden="true">▲</span>
+        <span className="htDpadArrow down" aria-hidden="true">▼</span>
+        <span className="htDpadArrow left" aria-hidden="true">◀</span>
+        <span className="htDpadArrow right" aria-hidden="true">▶</span>
         <div
           className="htDpadKnob"
           style={{ transform: `translate3d(${dpadThumb.x}px, ${dpadThumb.y}px, 0)` }}

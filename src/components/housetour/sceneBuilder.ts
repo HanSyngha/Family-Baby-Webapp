@@ -61,10 +61,16 @@ export interface BuiltTourScene {
 
 interface BuildContext {
   mats: MaterialPalette;
+  resolveSnapUrl?: (file: string) => string;
   ownedMats: THREE.Material[];
   skirtingMat: THREE.Material;
   doorTrimMat: THREE.Material;
   sillMat: THREE.Material;
+  floorEdgeAoMat: THREE.ShaderMaterial;
+  cornerCaps: Map<
+    string,
+    { x: number; z: number; h: number; thick: number; wallMat: THREE.Material; addSkirting: boolean }
+  >;
   bookMats: THREE.MeshStandardMaterial[];
   soilMat: THREE.MeshStandardMaterial;
   shadeMat: THREE.MeshStandardMaterial;
@@ -482,15 +488,50 @@ function buildWallSegment(
     wallMatKey === 'concrete_shelter';
 
   const addSkirtingRun = (startX: number, runLen: number) => {
-    if (isTiledWall || runLen < 0.05) return;
-    // 9cm tall architectural skirting baseboard proud on both faces of interior plaster wall
+    if (runLen < 0.05) return;
     const cx = startX + runLen * 0.5;
-    group.add(makeBox(runLen, 0.09, thick + 0.022, skirtingMat, cx, 0.045, 0, false, true));
-    // Subtle top bevel cap strip
-    group.add(makeBox(runLen, 0.008, thick + 0.016, skirtingMat, cx, 0.092, 0, false, true));
+    if (!isTiledWall) {
+      // 9cm tall architectural skirting baseboard proud on both faces of interior plaster wall
+      group.add(makeBox(runLen, 0.09, thick + 0.022, skirtingMat, cx, 0.045, 0, false, true));
+      // Subtle top bevel cap strip
+      group.add(makeBox(runLen, 0.008, thick + 0.016, skirtingMat, cx, 0.092, 0, false, true));
+    }
+    // Subtle photographic wall-to-floor perimeter AO gradient strip on both sides (y = 0.003)
+    const aoDepth = 0.26;
+    const aoPos = new THREE.Mesh(new THREE.PlaneGeometry(runLen, aoDepth), ctx.floorEdgeAoMat);
+    aoPos.rotation.x = -Math.PI / 2;
+    aoPos.position.set(cx, 0.003, thick * 0.5 + aoDepth * 0.5);
+    aoPos.renderOrder = 1;
+    group.add(aoPos);
+
+    const aoNeg = new THREE.Mesh(new THREE.PlaneGeometry(runLen, aoDepth), ctx.floorEdgeAoMat);
+    aoNeg.rotation.set(-Math.PI / 2, 0, Math.PI);
+    aoNeg.position.set(cx, 0.003, -(thick * 0.5 + aoDepth * 0.5));
+    aoNeg.renderOrder = 1;
+    group.add(aoNeg);
   };
 
   const openings = [...(w.openings ?? [])].sort((a, b) => a.offset - b.offset);
+
+  // Register solid wall endpoints for watertight corner seam cap posts (eliminates any hairline corner gaps!)
+  const hasStartGap = openings.some(op => op.offset <= 0.04 && op.bottom <= 0.04);
+  const hasEndGap = openings.some(op => op.offset + op.width >= len - 0.04 && op.bottom <= 0.04);
+  const registerCorner = (px: number, pz: number) => {
+    const key = `${Math.round(px * 50)}_${Math.round(pz * 50)}`;
+    const prev = ctx.cornerCaps.get(key);
+    if (!prev || wallH > prev.h) {
+      ctx.cornerCaps.set(key, {
+        x: px,
+        z: pz,
+        h: Math.max(wallH, prev?.h ?? 0),
+        thick: Math.max(thick, prev?.thick ?? 0),
+        wallMat,
+        addSkirting: (!isTiledWall) || (prev?.addSkirting ?? false),
+      });
+    }
+  };
+  if (!hasStartGap) registerCorner(w.x1, w.z1);
+  if (!hasEndGap) registerCorner(w.x2, w.z2);
 
   // World-space inward normal of exterior wall for sunbeams
   const ux = dx / len;
@@ -1041,14 +1082,24 @@ function buildFixture(f: FixtureDef, ctx: BuildContext): InteractiveHandle {
       // Viewing glass window (smudged/opaque on worn Caribbean #2 vs crisp dark clearcoat glass on clean ovens!)
       const glassMat = isWorn ? ctx.wornGlassMat : mats.darkGlass;
       doorPivot.add(makeBox(f.w - railW * 1.9, doorH - railH * 1.9, 0.016, glassMat, 0, doorH * 0.5, 0.002));
+      // Real photographed oven front face when faceSnapFile is provided (swings open with door!)
+      if (f.faceSnapFile && ctx.resolveSnapUrl) {
+        const photoMat = mats.photoSurface(ctx.resolveSnapUrl(f.faceSnapFile), isWorn ? 0.44 : 0.2, isWorn ? 0.16 : 0.34);
+        const facePlane = new THREE.Mesh(
+          new THREE.PlaneGeometry(Math.max(0.1, f.w - 0.02), Math.max(0.1, doorH - 0.02)),
+          photoMat,
+        );
+        facePlane.position.set(0, doorH * 0.5, 0.018);
+        doorPivot.add(facePlane);
+      }
       // Sculpted tubular bar handle + standoffs
       const hMat = isWorn ? mats.wornSteel : mats.chrome;
       const handleBar = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, f.w * 0.8, 12), hMat);
       handleBar.rotation.z = Math.PI / 2;
-      handleBar.position.set(0, doorH - 0.045, 0.042);
+      handleBar.position.set(0, doorH - 0.045, 0.044);
       doorPivot.add(handleBar);
-      doorPivot.add(makeBox(0.018, 0.018, 0.034, hMat, -f.w * 0.34, doorH - 0.045, 0.022));
-      doorPivot.add(makeBox(0.018, 0.018, 0.034, hMat, f.w * 0.34, doorH - 0.045, 0.022));
+      doorPivot.add(makeBox(0.018, 0.018, 0.036, hMat, -f.w * 0.34, doorH - 0.045, 0.024));
+      doorPivot.add(makeBox(0.018, 0.018, 0.036, hMat, f.w * 0.34, doorH - 0.045, 0.024));
       root.add(doorPivot);
       animPart = doorPivot;
       break;
@@ -1111,7 +1162,7 @@ function buildFixture(f: FixtureDef, ctx: BuildContext): InteractiveHandle {
 
       // Hinged circular chrome porthole door + tinted curved glass
       const pivot = new THREE.Group();
-      pivot.position.set(-0.21, f.h * 0.43, f.d * 0.5 + 0.008);
+      pivot.position.set(-0.21, f.h * 0.43, f.d * 0.5 + 0.012);
       const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.192, 0.026, 14, 28), mats.chrome);
       outerRing.position.set(0.21, 0, 0);
       pivot.add(outerRing);
@@ -1123,6 +1174,16 @@ function buildFixture(f: FixtureDef, ctx: BuildContext): InteractiveHandle {
       drumGlass.position.set(0.21, 0, 0.004);
       pivot.add(drumGlass);
       root.add(pivot);
+      // Real photographed washer front mapped behind 3D chrome porthole bezel when faceSnapFile is provided
+      if (f.faceSnapFile && ctx.resolveSnapUrl) {
+        const photoMat = mats.photoSurface(ctx.resolveSnapUrl(f.faceSnapFile), 0.26, 0.18);
+        const facePlane = new THREE.Mesh(
+          new THREE.PlaneGeometry(Math.max(0.1, f.w - 0.02), Math.max(0.1, f.h - 0.02)),
+          photoMat,
+        );
+        facePlane.position.set(0, f.h * 0.5, f.d * 0.5 + 0.003);
+        root.add(facePlane);
+      }
       animPart = pivot;
       break;
     }
@@ -1154,7 +1215,17 @@ function buildFixture(f: FixtureDef, ctx: BuildContext): InteractiveHandle {
         pivot.add(makeBox(f.w * 0.82, 0.055, 0.01, mats.blackMetal, 0, f.h - 0.07, 0.014));
         pivot.add(makeBox(0.07, 0.018, 0.012, ctx.blueDisplayMat, 0.1, f.h - 0.07, 0.016));
       }
-      pivot.add(makeRoundedBox(f.w * 0.62, 0.02, 0.034, 0.005, 1, mats.chrome, 0, f.h - 0.115, 0.022));
+      // Real photographed dishwasher front face when faceSnapFile is provided
+      if (f.faceSnapFile && ctx.resolveSnapUrl) {
+        const photoMat = mats.photoSurface(ctx.resolveSnapUrl(f.faceSnapFile), 0.24, 0.22);
+        const facePlane = new THREE.Mesh(
+          new THREE.PlaneGeometry(Math.max(0.1, f.w - 0.02), Math.max(0.1, f.h - 0.035)),
+          photoMat,
+        );
+        facePlane.position.set(0, (f.h - 0.015) * 0.5, 0.018);
+        pivot.add(facePlane);
+      }
+      pivot.add(makeRoundedBox(f.w * 0.62, 0.02, 0.034, 0.005, 1, mats.chrome, 0, f.h - 0.115, 0.026));
       root.add(pivot);
       animPart = pivot;
       break;
@@ -2590,12 +2661,36 @@ export function buildTourScene(
   const doorTrimMat = isCaribbean ? mats.honeyWood : isCorals ? mats.walnutDark : mats.whiteMatte;
   const sillMat = isCorals ? mats.darkMarble : isCaribbean ? mats.creamQuartz : mats.whiteGloss;
 
+  const floorEdgeAoMat = regMat(
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        void main() {
+          float ao = pow(clamp(vUv.y, 0.0, 1.0), 2.3) * 0.24;
+          gl_FragColor = vec4(0.05, 0.04, 0.035, ao);
+        }
+      `,
+    }),
+  );
+
   const ctx: BuildContext = {
     mats,
+    resolveSnapUrl,
     ownedMats,
     skirtingMat,
     doorTrimMat,
     sillMat,
+    floorEdgeAoMat,
+    cornerCaps: new Map(),
     bookMats: [
       regMat(new THREE.MeshStandardMaterial({ color: 0x2c4257, roughness: 0.62 })),
       regMat(new THREE.MeshStandardMaterial({ color: 0x8f4f3b, roughness: 0.66 })),
@@ -2756,10 +2851,16 @@ export function buildTourScene(
     root.add(flangeInst, baffleInst, bulbInst);
   }
 
-  // 2. Walls, Baseboards, Window Frames, Door Architraves & Glass Railings
+  // 2. Walls, Baseboards, Window Frames, Door Architraves, Glass Railings & Watertight Corner Caps
   for (const w of property.walls) {
     const wg = buildWallSegment(w, ctx, glazingMats, sunbeamAnchors);
     root.add(wg);
+  }
+  for (const cap of ctx.cornerCaps.values()) {
+    root.add(makeBox(cap.thick, cap.h, cap.thick, cap.wallMat, cap.x, cap.h * 0.5, cap.z, true, true));
+    if (cap.addSkirting) {
+      root.add(makeBox(cap.thick + 0.022, 0.09, cap.thick + 0.022, skirtingMat, cap.x, 0.045, cap.z, false, true));
+    }
   }
 
   // 3. Photorealistic Multi-Part Interactive & Dressing Fixtures

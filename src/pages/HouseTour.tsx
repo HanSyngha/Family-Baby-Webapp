@@ -19,7 +19,8 @@ import './HouseTour.css';
 const MatterportCanvas = lazy(() => import('../components/housetour/MatterportCanvas'));
 const HouseTourCanvas = lazy(() => import('../components/housetour/HouseTourCanvas'));
 
-type TourMode = 'pano' | 'dollhouse' | 'floorplan';
+type TourMode = 'walk' | 'pano' | 'floorplan';
+type TourModeInput = TourMode | 'dollhouse';
 
 interface ActiveInspection {
   label: string;
@@ -247,9 +248,10 @@ export default function HouseTour({ user }: Props) {
   const [activeId, setActiveId] = useState<string>('');
   const [webglOk, setWebglOk] = useState<boolean>(() => hasWebGL());
 
-  // Live 3D / Matterport HUD states (pure uncluttered viewport: sunPanel always collapsed until ☀️ tapped)
-  const [mode, setMode] = useState<TourMode>('pano');
+  // Live 1st-Person 3D / Photosphere HUD states (DEFAULT = true 1:1 walkable 1st-person 3D!)
+  const [mode, setMode] = useState<TourMode>('walk');
   const [activeNodeId, setActiveNodeId] = useState<string>('');
+  const lastWalkPoseRef = useRef<{ x: number; z: number } | null>(null);
   const [sunHour, setSunHour] = useState<number>(14.5);
   const [solarState, setSolarState] = useState<SolarFrameState | null>(null);
   const [heatOverlay, setHeatOverlay] = useState<boolean>(false);
@@ -308,9 +310,58 @@ export default function HouseTour({ user }: Props) {
   }, [data, activeId]);
 
   const hasPanoNodes = Boolean(activeProperty?.panoNodes && activeProperty.panoNodes.length > 0);
-  const effectiveMode: TourMode = mode === 'pano' && !hasPanoNodes ? 'dollhouse' : mode;
+  const effectiveMode: TourMode = mode === 'pano' && !hasPanoNodes ? 'walk' : mode;
 
-  // When switching properties, adopt its recommended solar inspection hour, default Matterport node & reset overlays
+  // Find nearest 360° photosphere node to current 1st-person 3D walk position
+  const findNearestPanoNodeId = useCallback(
+    (prop: TourProperty | null, x: number, z: number): string => {
+      const nodes = prop?.panoNodes ?? [];
+      if (!nodes.length) return '';
+      let bestId = nodes[0].id;
+      let bestDist = Infinity;
+      for (const n of nodes) {
+        const d = Math.hypot(n.x - x, n.z - z);
+        if (d < bestDist) {
+          bestDist = d;
+          bestId = n.id;
+        }
+      }
+      return bestId;
+    },
+    [],
+  );
+
+  // Unified mode switcher syncing spatial position between 🚶 1st-person 3D walk & 📷 360° photosphere
+  const switchMode = useCallback(
+    (nextRaw: TourModeInput) => {
+      const next: TourMode = nextRaw === 'dollhouse' ? 'walk' : nextRaw;
+      if (next === 'pano' && activeProperty?.panoNodes?.length) {
+        const pose = lastWalkPoseRef.current;
+        if (pose) {
+          const syncedId = findNearestPanoNodeId(activeProperty, pose.x, pose.z);
+          if (syncedId) setActiveNodeId(syncedId);
+        }
+      } else if (next === 'walk' && effectiveMode === 'pano' && activeProperty?.panoNodes?.length) {
+        const curNode = activeProperty.panoNodes.find(n => n.id === activeNodeId);
+        if (curNode) {
+          setTeleportReq(prev => ({
+            seq: (prev?.seq ?? 0) + 1,
+            x: curNode.x,
+            z: curNode.z,
+            yawDeg: curNode.defaultYawDeg,
+          }));
+        }
+      }
+      setMode(next);
+    },
+    [activeProperty, activeNodeId, effectiveMode, findNearestPanoNodeId],
+  );
+
+  const handleWalkPoseSync = useCallback((x: number, z: number) => {
+    lastWalkPoseRef.current = { x, z };
+  }, []);
+
+  // When switching properties, adopt its recommended solar inspection hour, default node & reset overlays
   useEffect(() => {
     if (!activeProperty) return;
     setSunHour(activeProperty.solar.defaultHour);
@@ -318,6 +369,7 @@ export default function HouseTour({ user }: Props) {
     setInspected(null);
     setInspectPhotoState('closed');
     setRawMediaView(null);
+    lastWalkPoseRef.current = { x: activeProperty.spawn.x, z: activeProperty.spawn.z };
     const initNode =
       activeProperty.panoNodes?.find(n => n.id === activeProperty.defaultNodeId) ??
       activeProperty.panoNodes?.[0] ??
@@ -351,7 +403,7 @@ export default function HouseTour({ user }: Props) {
       interactives: [],
       interactById: () => false,
       teleport: (x: number, z: number, yawDeg = 0) => {
-        setMode('dollhouse');
+        setMode('walk');
         setTeleportReq(prev => ({ seq: (prev?.seq ?? 0) + 1, x, z, yawDeg }));
       },
       goToNode: (nodeId: string) => {
@@ -360,7 +412,7 @@ export default function HouseTour({ user }: Props) {
         setMode('pano');
         return true;
       },
-      setMode: (m: TourMode) => setMode(m),
+      setMode: (m: TourModeInput) => switchMode(m),
       nudgeMove: () => {},
       nudgeLook: () => {},
       setSunHour: (h: number) => setSunHour(Math.max(7, Math.min(19.5, h))),
@@ -375,7 +427,7 @@ export default function HouseTour({ user }: Props) {
       setCurtainsClosed: (c: boolean) => setCurtainsClosed(Boolean(c)),
       setSunPanelOpen: (o: boolean) => setSunPanelOpen(Boolean(o)),
     };
-  }, [activeProperty, effectiveMode, sunHour, curtainsClosed, heatOverlay, activeNodeId, currentRoom]);
+  }, [activeProperty, effectiveMode, sunHour, curtainsClosed, heatOverlay, activeNodeId, currentRoom, switchMode]);
 
   const showActionToast = useCallback((msg: string) => {
     setActionToast(msg);
@@ -583,11 +635,13 @@ export default function HouseTour({ user }: Props) {
             activeNodeId={activeNodeId}
             solarState={solarState}
             onEnterRoomNode={nodeId => {
+              const target = activeProperty.panoNodes?.find(n => n.id === nodeId);
               setActiveNodeId(nodeId);
-              setMode('pano');
+              setMode('walk');
+              if (target) handleTeleport(target.x, target.z, target.defaultYawDeg);
             }}
             onEnterRoomSpot={(x, z, yawDeg) => {
-              setMode('dollhouse');
+              setMode('walk');
               handleTeleport(x, z, yawDeg);
             }}
           />
@@ -614,7 +668,7 @@ export default function HouseTour({ user }: Props) {
                 onRoomChange={setCurrentRoom}
                 onInspectHotspot={handleInspectHotspot}
                 onActionToast={showActionToast}
-                onSetMode={setMode}
+                onSetMode={switchMode}
                 onSetSunHour={setSunHour}
                 onSetHeatOverlay={setHeatOverlay}
                 onSetCurtainsClosed={setCurtainsClosed}
@@ -640,7 +694,8 @@ export default function HouseTour({ user }: Props) {
                 onSetSunHour={setSunHour}
                 onSetHeatOverlay={setHeatOverlay}
                 onSetSunPanelOpen={setSunPanelOpen}
-                onSetMode={setMode}
+                onSetMode={switchMode}
+                onPoseSync={handleWalkPoseSync}
                 onCloseModals={handleCloseModals}
                 onWebGLFailed={handleWebGLFailed}
                 teleportReq={teleportReq}
@@ -774,41 +829,41 @@ export default function HouseTour({ user }: Props) {
           </div>
         )}
 
-        {/* ── Clean Matterport Icon-Only Bottom Floating Dock ─────────────────── */}
+        {/* ── Clean Icon-Only Bottom Floating Dock: 🚶 1인칭 3D 걷기 (DEFAULT) | 📷 360° 실사 | 📐 평면도 */}
         <div className="htBottomDock" onPointerDown={e => e.stopPropagation()} role="toolbar" aria-label="투어 컨트롤">
           <div className="htModeSeg" role="tablist" aria-label="보기 모드">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveMode === 'walk'}
+              aria-label="1인칭 3D 걷기"
+              title="1인칭 3D 걷기"
+              className={`htDockIconBtn${effectiveMode === 'walk' ? ' active' : ''}`}
+              onClick={() => switchMode('walk')}
+            >
+              🚶
+            </button>
             {hasPanoNodes && (
               <button
                 type="button"
                 role="tab"
                 aria-selected={effectiveMode === 'pano'}
-                aria-label="실사 360°"
-                title="실사 360°"
+                aria-label="360° 실사 포토스피어"
+                title="360° 실사 포토스피어"
                 className={`htDockIconBtn${effectiveMode === 'pano' ? ' active' : ''}`}
-                onClick={() => setMode('pano')}
+                onClick={() => switchMode('pano')}
               >
-                🚶
+                📷
               </button>
             )}
             <button
               type="button"
               role="tab"
-              aria-selected={effectiveMode === 'dollhouse'}
-              aria-label="3D 돌하우스"
-              title="3D 돌하우스"
-              className={`htDockIconBtn${effectiveMode === 'dollhouse' ? ' active' : ''}`}
-              onClick={() => setMode('dollhouse')}
-            >
-              🏠
-            </button>
-            <button
-              type="button"
-              role="tab"
               aria-selected={effectiveMode === 'floorplan'}
-              aria-label="평면도"
-              title="평면도"
+              aria-label="2D 평면도"
+              title="2D 평면도"
               className={`htDockIconBtn${effectiveMode === 'floorplan' ? ' active' : ''}`}
-              onClick={() => setMode('floorplan')}
+              onClick={() => switchMode('floorplan')}
             >
               📐
             </button>

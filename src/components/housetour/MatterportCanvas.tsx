@@ -18,7 +18,7 @@ export interface MatterportCanvasProps {
   onRoomChange: (roomName: string) => void;
   onInspectHotspot: (hotspot: PanoHotspot) => void;
   onActionToast: (message: string) => void;
-  onSetMode: (mode: 'pano' | 'dollhouse' | 'floorplan') => void;
+  onSetMode: (mode: 'walk' | 'pano' | 'floorplan' | 'dollhouse') => void;
   onSetSunHour: (hour: number) => void;
   onSetHeatOverlay: (on: boolean) => void;
   onSetCurtainsClosed: (closed: boolean) => void;
@@ -1014,7 +1014,7 @@ export default function MatterportCanvas({
           triggerStepToNode(nodeId);
           return true;
         },
-        setMode: (mode: 'pano' | 'dollhouse' | 'floorplan') => {
+        setMode: (mode: 'walk' | 'pano' | 'floorplan' | 'dollhouse') => {
           propsRef.current.onSetMode(mode);
         },
         nudgeMove: (forward: number, strafe: number) => {
@@ -1273,6 +1273,10 @@ export default function MatterportCanvas({
         role="application"
         aria-label="이동 방향키"
       >
+        <span className="htDpadArrow up" aria-hidden="true">▲</span>
+        <span className="htDpadArrow down" aria-hidden="true">▼</span>
+        <span className="htDpadArrow left" aria-hidden="true">◀</span>
+        <span className="htDpadArrow right" aria-hidden="true">▶</span>
         <div
           className="htDpadKnob"
           style={{ transform: `translate3d(${dpadThumb.x}px, ${dpadThumb.y}px, 0)` }}

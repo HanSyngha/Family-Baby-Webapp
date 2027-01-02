@@ -17,6 +17,7 @@ const textureCache = new Map<string, THREE.CanvasTexture>();
 const pbrCache = new Map<string, PbrTextureSet>();
 const panoLoadedCache = new Map<string, THREE.Texture>();
 const panoPendingCallbacks = new Map<string, Array<(tex: THREE.Texture) => void>>();
+const photoSurfaceCache = new Map<string, THREE.Texture>();
 const panoLoader = new THREE.TextureLoader();
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -1534,6 +1535,50 @@ export function getFloorPbrTextures(key: FloorMaterialKey): PbrTextureSet {
   return set;
 }
 
+/**
+ * Bakes smooth architectural vertical Ambient Occlusion (ceiling cornice & floor skirting contact shading)
+ * into a 512x512 wall albedo canvas so every wall has V-Ray/Matterport photographic depth.
+ */
+function bakeWallVerticalAO(set: PbrTextureSet, topStrength = 0.19, bottomStrength = 0.18): PbrTextureSet {
+  const canvas = set.map.image as HTMLCanvasElement;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Top ceiling cornice AO shadow (y = 0..88)
+    const topGrad = ctx.createLinearGradient(0, 0, 0, 88);
+    topGrad.addColorStop(0.0, `rgba(26,22,18,${topStrength})`);
+    topGrad.addColorStop(0.32, `rgba(28,24,20,${(topStrength * 0.52).toFixed(3)})`);
+    topGrad.addColorStop(0.68, `rgba(30,26,22,${(topStrength * 0.16).toFixed(3)})`);
+    topGrad.addColorStop(1.0, 'rgba(30,26,22,0)');
+    ctx.fillStyle = topGrad;
+    ctx.fillRect(0, 0, 512, 88);
+
+    // Bottom floor skirting AO contact shadow (y = 430..512)
+    const botGrad = ctx.createLinearGradient(0, 430, 0, 512);
+    botGrad.addColorStop(0.0, 'rgba(24,20,16,0)');
+    botGrad.addColorStop(0.36, `rgba(24,20,16,${(bottomStrength * 0.18).toFixed(3)})`);
+    botGrad.addColorStop(0.72, `rgba(22,18,14,${(bottomStrength * 0.55).toFixed(3)})`);
+    botGrad.addColorStop(1.0, `rgba(20,16,12,${bottomStrength})`);
+    ctx.fillStyle = botGrad;
+    ctx.fillRect(0, 430, 512, 82);
+
+    // Subtle vertical natural bounce light falloff (slightly brighter upper-mid wall)
+    const bounce = ctx.createLinearGradient(0, 90, 0, 430);
+    bounce.addColorStop(0.0, 'rgba(255,252,245,0.03)');
+    bounce.addColorStop(0.55, 'rgba(255,252,245,0)');
+    bounce.addColorStop(1.0, 'rgba(28,24,20,0.045)');
+    ctx.fillStyle = bounce;
+    ctx.fillRect(0, 90, 512, 340);
+
+    set.map.needsUpdate = true;
+  }
+
+  // Clamp vertically so bottom AO never bleeds into ceiling edge via linear mip filtering
+  set.map.wrapT = THREE.ClampToEdgeWrapping;
+  set.bumpMap.wrapT = THREE.ClampToEdgeWrapping;
+  set.roughnessMap.wrapT = THREE.ClampToEdgeWrapping;
+  return set;
+}
+
 export function getWallPbrTextures(key: WallMaterialKey): PbrTextureSet {
   const ck = `pbr:wall:${key}`;
   const hit = pbrCache.get(ck);
@@ -1543,26 +1588,26 @@ export function getWallPbrTextures(key: WallMaterialKey): PbrTextureSet {
   switch (key) {
     case 'plaster_white':
       set = buildPlasterPbrSet({
-        baseHex: '#f7f6f2',
-        cloudHex: '#dfdacf',
+        baseHex: '#f1efe9',
+        cloudHex: '#d4cec2',
         seed: 2011,
-        baseRoughness: 214, // ~0.84 crisp matte architectural paint
+        baseRoughness: 218, // ~0.85 crisp matte architectural paint
       });
       break;
     case 'plaster_warm':
       set = buildPlasterPbrSet({
-        baseHex: '#f3eee4',
-        cloudHex: '#d5cab6',
+        baseHex: '#ede6da',
+        cloudHex: '#cbbda7',
         seed: 2022,
-        baseRoughness: 210, // ~0.82 warm gallery plaster
+        baseRoughness: 214, // ~0.84 warm gallery plaster
       });
       break;
     case 'venetian_taupe':
       set = buildPlasterPbrSet({
-        baseHex: '#d1c9bd',
-        cloudHex: '#a59a8b',
+        baseHex: '#cbc2b5',
+        cloudHex: '#9d9181',
         seed: 2033,
-        baseRoughness: 158, // ~0.62 burnished satin-matte Venetian stucco
+        baseRoughness: 162, // ~0.64 burnished satin-matte Venetian stucco
         venetian: true,
       });
       break;
@@ -1571,14 +1616,14 @@ export function getWallPbrTextures(key: WallMaterialKey): PbrTextureSet {
       break;
     case 'travertine_beige':
       set = buildStonePbrSet({
-        baseHex: '#dcc8ab',
-        cloudHex: '#b49872',
-        veinHex: '#9c7f5a',
-        accentVeinHex: '#c8b090',
-        groutHex: '#a38e74',
+        baseHex: '#d8c3a5',
+        cloudHex: '#ae926b',
+        veinHex: '#967954',
+        accentVeinHex: '#c4ac8a',
+        groutHex: '#9d886e',
         tiles: 2,
         seed: 2055,
-        baseRoughness: 92, // ~0.36 honed bath stone
+        baseRoughness: 96, // ~0.38 honed bath stone
         roughnessSpread: 26,
         speckleMode: 'travertine',
         groutWidth: 2.2,
@@ -1589,14 +1634,14 @@ export function getWallPbrTextures(key: WallMaterialKey): PbrTextureSet {
       break;
     case 'marble_white_bath':
       set = buildStonePbrSet({
-        baseHex: '#f1efe9',
-        cloudHex: '#cfccc3',
-        veinHex: '#938f88',
-        accentVeinHex: '#b8aa98',
-        groutHex: '#b7b4ad',
+        baseHex: '#ece9e2',
+        cloudHex: '#c9c5bc',
+        veinHex: '#8d8982',
+        accentVeinHex: '#b2a492',
+        groutHex: '#b2afa8',
         tiles: 2,
         seed: 2077,
-        baseRoughness: 52, // ~0.20 polished bathroom wall marble
+        baseRoughness: 56, // ~0.22 polished bathroom wall marble
         roughnessSpread: 18,
         speckleMode: 'calcite',
         groutWidth: 2.0,
@@ -1605,14 +1650,18 @@ export function getWallPbrTextures(key: WallMaterialKey): PbrTextureSet {
     case 'concrete_shelter':
     default:
       set = buildPlasterPbrSet({
-        baseHex: '#e4e3df',
-        cloudHex: '#bab8b2',
+        baseHex: '#deddd8',
+        cloudHex: '#b2b0a9',
         seed: 2088,
-        baseRoughness: 226,
+        baseRoughness: 228,
         concrete: true,
       });
       break;
   }
+
+  // Bake subtle 16-20% top cornice + bottom skirting AO into every wall texture
+  const isFluted = key === 'travertine_fluted_brown';
+  bakeWallVerticalAO(set, isFluted ? 0.16 : 0.2, isFluted ? 0.16 : 0.18);
 
   pbrCache.set(ck, set);
   return set;
@@ -2080,5 +2129,42 @@ export function loadExteriorPanoramaTexture(
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.anisotropy = 8;
 
+  return tex;
+}
+
+/**
+ * Loads a real viewing photo (e.g. actual oven / dishwasher / washer front) for 3D appliance surfaces.
+ * Cached by URL with SRGBColorSpace, ClampToEdgeWrapping, high anisotropy, and clean brushed-steel fallback.
+ */
+export function loadPhotoSurfaceTexture(url: string): THREE.Texture {
+  const hit = photoSurfaceCache.get(url);
+  if (hit) return hit;
+
+  const fallback = getCabinetPbrTextures('clean_steel').map;
+  const tex = panoLoader.load(
+    url,
+    loaded => {
+      loaded.colorSpace = THREE.SRGBColorSpace;
+      loaded.wrapS = THREE.ClampToEdgeWrapping;
+      loaded.wrapT = THREE.ClampToEdgeWrapping;
+      loaded.anisotropy = 8;
+      loaded.minFilter = THREE.LinearMipmapLinearFilter;
+      loaded.magFilter = THREE.LinearFilter;
+      loaded.generateMipmaps = true;
+      loaded.needsUpdate = true;
+    },
+    undefined,
+    () => {
+      (tex as THREE.Texture<TexImageSource>).image = fallback.image;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+    },
+  );
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 8;
+
+  photoSurfaceCache.set(url, tex);
   return tex;
 }

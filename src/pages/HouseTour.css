@@ -467,6 +467,20 @@
   background: rgba(10, 14, 22, 0.58);
 }
 
+.htDpadArrow {
+  position: absolute;
+  font-size: 9px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.52);
+  pointer-events: none;
+  user-select: none;
+}
+
+.htDpadArrow.up { top: 6px; }
+.htDpadArrow.down { bottom: 6px; }
+.htDpadArrow.left { left: 7px; }
+.htDpadArrow.right { right: 7px; }
+
 .htDpadKnob {
   width: 30px;
   height: 30px;
