@@ -70,8 +70,8 @@
 .htTopBar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: calc(env(safe-area-inset-top) + 6px) 10px 6px;
+  gap: 6px;
+  padding: calc(env(safe-area-inset-top) + 4px) 8px 4px;
   background: rgba(13, 17, 23, 0.94);
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   z-index: 20;
@@ -79,9 +79,9 @@
 }
 
 .htBackBtn {
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -93,12 +93,12 @@
 
 .htSwitcher {
   display: flex;
-  gap: 6px;
+  gap: 5px;
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
   flex: 1;
-  padding: 2px 0;
+  padding: 1px 0;
 }
 
 .htSwitcher::-webkit-scrollbar {
@@ -110,9 +110,9 @@
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  min-height: 44px;
-  padding: 5px 11px;
-  border-radius: 11px;
+  min-height: 38px;
+  padding: 3px 9px;
+  border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.06);
   color: #cbd5e1;
@@ -128,14 +128,14 @@
 }
 
 .htSwitchName {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.15;
   white-space: nowrap;
 }
 
 .htSwitchPrice {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   opacity: 0.9;
   white-space: nowrap;
@@ -144,117 +144,157 @@
 .htSwitchPrice.negotiable { color: #6ee7b7; }
 .htSwitchPrice.starting_from { color: #fda4af; }
 
-/* ── Price, Orientation & Quick Action Strip ──────────────────── */
-.htInfoStrip {
-  display: flex;
-  flex-wrap: wrap;
+/* ── Floating Top-Left Minimal Room & Price Pill ──────────────── */
+.htFloatInfoPill {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  max-width: calc(100% - 20px);
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(10, 14, 22, 0.56);
+  backdrop-filter: blur(12px);
+  color: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
-  padding: 6px 10px;
-  background: rgba(15, 23, 42, 0.92);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  z-index: 19;
-  flex-shrink: 0;
+  cursor: pointer;
+  z-index: 8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.htPriceBlock {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.htPriceVal {
-  font-size: 15px;
-  font-weight: 800;
+.htFloatRoom {
   color: #ffffff;
 }
 
-.htPriceBadge {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 7px;
+.htFloatSep {
+  opacity: 0.45;
+}
+
+.htFloatPrice.negotiable { color: #6ee7b7; }
+.htFloatPrice.starting_from { color: #fda4af; }
+.htFloatPrice.fixed { color: #e2e8f0; }
+
+.htFloatFacing {
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
+.htFloatWarnDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fb7185;
+  flex-shrink: 0;
+}
+
+.htSpecWarnBox {
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: rgba(190, 18, 60, 0.22);
+  border: 1px solid rgba(251, 113, 133, 0.42);
+  color: #fecdd3;
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+
+/* ── Clean Icon-Only Matterport Bottom Floating Dock ──────────── */
+.htBottomDock {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 16px);
+  padding: 4px 6px;
   border-radius: 999px;
-}
-
-.htPriceBadge.negotiable {
-  background: rgba(16, 185, 129, 0.22);
-  color: #6ee7b7;
-  border: 1px solid rgba(16, 185, 129, 0.45);
-}
-
-.htPriceBadge.starting_from {
-  background: rgba(244, 63, 94, 0.24);
-  color: #fda4af;
-  border: 1px solid rgba(244, 63, 94, 0.55);
-}
-
-.htPriceBadge.fixed {
-  background: rgba(148, 163, 184, 0.2);
-  color: #e2e8f0;
-}
-
-.htTargetHint {
-  font-size: 11px;
-  color: #a7f3d0;
-  font-weight: 600;
-}
-
-.htOrientChip,
-.htAreaChip {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.09);
-  color: #e2e8f0;
-}
-
-.htQuickBtns {
-  display: flex;
-  gap: 5px;
+  background: rgba(10, 14, 22, 0.72);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   overflow-x: auto;
   scrollbar-width: none;
+  z-index: 12;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
 }
 
-.htQuickBtns::-webkit-scrollbar {
+.htBottomDock::-webkit-scrollbar {
   display: none;
 }
 
-.htHudBtn {
-  min-height: 34px;
-  padding: 0 9px;
-  border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.07);
-  color: #e2e8f0;
-  font-size: 11.5px;
-  font-weight: 700;
-  white-space: nowrap;
-  cursor: pointer;
+.htModeSeg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
-.htHudBtn.on {
-  background: rgba(56, 189, 248, 0.25);
-  border-color: #38bdf8;
+.htDockDiv {
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.16);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.htDockIconBtn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #e2e8f0;
+  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.htDockIconBtn.active {
+  background: linear-gradient(135deg, #0284c7, #2563eb);
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.45);
+}
+
+.htDockIconBtn.on {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.6);
   color: #ffffff;
 }
 
-.htHudBtn.onHeat {
-  background: rgba(249, 115, 22, 0.34);
-  border-color: #fb923c;
+.htDockIconBtn.onHeat {
+  background: rgba(249, 115, 22, 0.28);
+  border-color: rgba(251, 146, 60, 0.72);
   color: #fff7ed;
 }
 
-.htWarningBar {
-  padding: 5px 12px;
-  background: rgba(190, 18, 60, 0.26);
-  border-bottom: 1px solid rgba(251, 113, 133, 0.35);
-  color: #fecdd3;
-  font-size: 11.5px;
-  font-weight: 600;
-  flex-shrink: 0;
+.htDockCount {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #38bdf8;
+  color: #082f49;
+  font-size: 9px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* ── Main 3D Stage ────────────────────────────────────────────── */
@@ -300,7 +340,7 @@
   transition: opacity 90ms linear;
 }
 
-/* Center Reticle */
+/* Center Reticle + Interactive Hover Prompt */
 .htReticle {
   position: absolute;
   top: 50%;
@@ -312,225 +352,434 @@
   border: 1.5px solid rgba(255, 255, 255, 0.72);
   box-shadow: 0 0 6px rgba(0, 0, 0, 0.55);
   pointer-events: none;
-}
-
-/* FPS Counter */
-.htFpsBadge {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #e2e8f0;
-  font-size: 11px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
+  transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
   z-index: 6;
 }
 
-.htFpsDot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #22c55e;
+.htReticle.targeting {
+  transform: scale(1.6);
+  border-color: #34d399;
+  background: rgba(52, 211, 153, 0.28);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.85), 0 0 4px rgba(52, 211, 153, 0.9);
 }
 
-/* Quick Room Teleport Bar */
-.htRoomBar {
+.htReticlePrompt {
   position: absolute;
-  top: 10px;
-  left: 10px;
-  right: 88px;
-  display: flex;
-  gap: 5px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  z-index: 7;
-  pointer-events: auto;
-}
-
-.htRoomBar::-webkit-scrollbar {
-  display: none;
-}
-
-.htRoomChip {
-  min-height: 32px;
-  padding: 0 10px;
+  top: calc(50% + 22px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 6px 13px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(15, 23, 42, 0.68);
-  backdrop-filter: blur(8px);
-  color: #f1f5f9;
-  font-size: 11.5px;
+  background: rgba(15, 23, 42, 0.86);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(52, 211, 153, 0.68);
+  color: #ecfdf5;
+  font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
   cursor: pointer;
+  z-index: 9;
 }
 
-.htRoomChip.cur {
-  background: rgba(56, 189, 248, 0.85);
-  border-color: #bae6fd;
-  color: #082f49;
-}
-
-/* Interactive 2D Minimap */
+/* Interactive 2D Minimap (top-right, cleanly tucked out of the way) */
 .htMinimapCard {
   position: absolute;
-  top: 44px;
+  top: 10px;
   right: 10px;
-  width: 108px;
-  padding: 5px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.72);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  width: 96px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(10, 14, 22, 0.64);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  z-index: 7;
+  gap: 2px;
+  z-index: 8;
 }
 
 .htMinimapSvg {
-  width: 98px;
-  height: 82px;
+  width: 88px;
+  height: 68px;
   display: block;
 }
 
 .htMinimapCompass {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   color: #bae6fd;
+  white-space: nowrap;
 }
 
 /* Action Toast */
 .htActionToast {
   position: absolute;
-  top: 52px;
+  top: 48px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 7px 14px;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 5px 12px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.88);
-  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(10, 14, 22, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.5);
   color: #f8fafc;
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 700;
   white-space: nowrap;
   pointer-events: none;
   z-index: 12;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
 }
 
-/* ── Left-Bottom 8-Way Virtual D-Pad ──────────────────────────── */
+/* ── Minimal Translucent Virtual D-Pad (cleanly ABOVE bottom dock on mobile) ── */
 .htDpad {
   position: absolute;
-  left: 16px;
-  bottom: 92px;
-  width: 124px;
-  height: 124px;
+  left: 12px;
+  bottom: 66px;
+  width: 82px;
+  height: 82px;
   border-radius: 50%;
-  background: rgba(15, 23, 42, 0.56);
-  border: 2px solid rgba(255, 255, 255, 0.28);
-  backdrop-filter: blur(8px);
+  background: rgba(10, 14, 22, 0.34);
+  border: 1.5px solid rgba(255, 255, 255, 0.34);
+  backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
   touch-action: none;
   z-index: 10;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  transition: bottom 200ms cubic-bezier(0.22, 1, 0.36, 1), background 140ms ease, border-color 140ms ease;
+}
+
+.htDpad.sunOpen {
+  bottom: 174px;
 }
 
 .htDpad.active {
-  border-color: #38bdf8;
-  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(56, 189, 248, 0.9);
+  background: rgba(10, 14, 22, 0.58);
 }
-
-.htDpadArrow {
-  position: absolute;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.55);
-  pointer-events: none;
-}
-
-.htDpadArrow.up { top: 8px; }
-.htDpadArrow.down { bottom: 8px; }
-.htDpadArrow.left { left: 10px; }
-.htDpadArrow.right { right: 10px; }
 
 .htDpadKnob {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1.5px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+/* ── Matterport 360° Loading, Minimal Floor Rings & Subtle Pulsing Dots ──── */
+.mpLoadingOverlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(13, 17, 23, 0.65);
+  backdrop-filter: blur(6px);
+  z-index: 15;
+  pointer-events: none;
+}
+
+.mpMarkersLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 6;
+}
+
+.mpWaypointBtn {
+  position: absolute;
+  top: 0;
+  left: 0;
   width: 48px;
   height: 48px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  will-change: transform, opacity;
+  transition: opacity 140ms ease;
+}
+
+.mpWaypointRing {
+  width: 30px;
+  height: 15px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #7dd3fc, #0284c7);
-  border: 2px solid rgba(255, 255, 255, 0.85);
-  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.5);
-  pointer-events: none;
+  border: 2.2px solid rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.45), 0 2px 6px rgba(0, 0, 0, 0.4);
+  transition: transform 140ms ease, border-color 140ms ease, background 140ms ease;
 }
 
-.htLookHint {
+.mpWaypointBtn:hover .mpWaypointRing,
+.mpWaypointBtn.aimed .mpWaypointRing {
+  transform: scale(1.26);
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.3);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.85);
+}
+
+/* Hover/aim-only crisp 1-word label (ZERO permanent text clutter over floor!) */
+.mpWaypointLabel {
   position: absolute;
-  right: 14px;
-  bottom: 96px;
-  padding: 5px 10px;
+  bottom: 42px;
+  padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.62);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: rgba(226, 232, 240, 0.88);
-  font-size: 11px;
-  font-weight: 600;
+  background: rgba(10, 14, 22, 0.78);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  opacity: 0;
   pointer-events: none;
-  z-index: 8;
+  transition: opacity 140ms ease;
 }
 
-/* ── Bottom Docked Sun-Path Slider Panel ──────────────────────── */
+.mpWaypointBtn:hover .mpWaypointLabel,
+.mpWaypointBtn.aimed .mpWaypointLabel {
+  opacity: 1;
+}
+
+@keyframes mpDotPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.55), 0 2px 8px rgba(0, 0, 0, 0.45); }
+  50% { box-shadow: 0 0 0 7px rgba(255, 255, 255, 0), 0 2px 8px rgba(0, 0, 0, 0.45); }
+}
+
+/* Subtle Pulsing Mattertag Dot (44px invisible hit target, clean dot, hover-only label!) */
+.mpHotspotPin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  will-change: transform, opacity;
+  transition: opacity 140ms ease;
+}
+
+.mpHotspotDot {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.96);
+  background: #38bdf8;
+  animation: mpDotPulse 2.4s ease-in-out infinite;
+  transition: transform 140ms ease;
+}
+
+.mpHotspotPin:hover .mpHotspotDot {
+  transform: scale(1.24);
+}
+
+.mpHotspotPin.toneNew .mpHotspotDot { background: #10b981; }
+.mpHotspotPin.toneGood .mpHotspotDot { background: #38bdf8; }
+.mpHotspotPin.toneFair .mpHotspotDot { background: #f59e0b; }
+.mpHotspotPin.toneWarn .mpHotspotDot { background: #f43f5e; }
+
+.mpHotspotLabel {
+  position: absolute;
+  bottom: 40px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(10, 14, 22, 0.84);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.mpHotspotPin:hover .mpHotspotLabel,
+.mpHotspotPin:focus-visible .mpHotspotLabel {
+  opacity: 1;
+}
+
+/* ── Collapsible Matterport Highlight Reel (sits cleanly above dock, right of D-Pad) ── */
+.htHighlightReel {
+  position: absolute;
+  left: 102px;
+  right: 10px;
+  bottom: 62px;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(10, 14, 22, 0.68);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  z-index: 11;
+}
+
+.htHighlightReel::-webkit-scrollbar {
+  display: none;
+}
+
+.htReelCard {
+  position: relative;
+  width: 68px;
+  height: 44px;
+  padding: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  background: #0f172a;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.htReelCard.active {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 1.5px rgba(56, 189, 248, 0.65);
+}
+
+.htReelThumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.htReelLabel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 2px 4px;
+  background: linear-gradient(to top, rgba(2, 6, 23, 0.88), rgba(2, 6, 23, 0));
+  color: #f8fafc;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Interactive 2D Architectural Floorplan Mode ──────────────── */
+.htFloorplanStage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 52px 14px 72px;
+  background: radial-gradient(circle at 50% 42%, #172033 0%, #0b1120 100%);
+  gap: 8px;
+}
+
+.htFloorplanSvg {
+  width: 100%;
+  height: 100%;
+  max-width: 720px;
+  max-height: 68dvh;
+}
+
+.htFloorplanLegend {
+  font-size: 11.5px;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+/* ── Open/Close Real Photo Toggle inside Inspection Sheet ─────── */
+.htInspectStateToggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.htStateTab {
+  min-height: 38px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.htStateTab.active {
+  background: linear-gradient(135deg, #0284c7, #2563eb);
+  color: #ffffff;
+}
+
+/* ── Expandable Sun-Path Slider Panel (docks cleanly ABOVE bottom dock!) ── */
 .htSunPanel {
   position: absolute;
   left: 10px;
   right: 10px;
-  bottom: 8px;
-  padding: 8px 12px;
+  bottom: 62px;
+  padding: 8px 11px;
   border-radius: 14px;
-  background: rgba(15, 23, 42, 0.84);
-  backdrop-filter: blur(12px);
+  background: rgba(10, 14, 22, 0.84);
+  backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.16);
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  z-index: 11;
+  gap: 4px;
+  z-index: 12;
 }
 
 .htSunHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
 .htSunTitleRow {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .htSunTime {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   color: #fef3c7;
 }
 
 .htSolarBadge {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
-  padding: 2px 7px;
+  padding: 2px 6px;
   border-radius: 999px;
 }
 
@@ -541,19 +790,26 @@
 
 .htSunPresets {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 3px;
 }
 
-.htSunPresetBtn {
-  min-height: 26px;
-  padding: 0 7px;
-  border-radius: 7px;
+.htSunPresetBtn,
+.htSunCloseBtn {
+  min-height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.18);
   background: rgba(255, 255, 255, 0.08);
   color: #e2e8f0;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   cursor: pointer;
+}
+
+.htSunCloseBtn {
+  padding: 0 7px;
+  color: #94a3b8;
 }
 
 .htSunPresetBtn.active {
@@ -565,17 +821,28 @@
 .htSunSlider {
   width: 100%;
   accent-color: #f59e0b;
-  height: 22px;
+  height: 20px;
   cursor: pointer;
 }
 
 .htSolarMetrics {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
-  font-size: 11px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  font-size: 10.5px;
   color: #cbd5e1;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.htSolarMetrics::-webkit-scrollbar {
+  display: none;
+}
+
+.htSolarMetricExtra {
+  display: none;
 }
 
 /* ── Modals & Bottom Sheets ───────────────────────────────────── */
@@ -889,6 +1156,17 @@
   vertical-align: top;
 }
 
+.htCompareTable th:first-child {
+  min-width: 78px;
+  white-space: nowrap;
+  color: #94a3b8;
+  font-weight: 700;
+  position: sticky;
+  left: 0;
+  background: #111827;
+  z-index: 2;
+}
+
 .htCompareTable thead th button {
   background: none;
   border: none;
@@ -1056,52 +1334,153 @@
 
 /* Fold narrow screen (<=320px) */
 @media (max-width: 320px) {
+  .htTopBar {
+    padding: calc(env(safe-area-inset-top) + 3px) 6px 3px;
+    gap: 5px;
+  }
+  .htBackBtn {
+    width: 34px;
+    height: 34px;
+  }
+  .htSwitchPill {
+    min-height: 34px;
+    padding: 2px 7px;
+  }
+  .htFloatInfoPill {
+    top: 8px;
+    left: 8px;
+    font-size: 10.5px;
+    padding: 0 9px;
+    min-height: 28px;
+  }
+  .htDockIconBtn {
+    width: 31px;
+    height: 31px;
+    font-size: 13.5px;
+  }
   .htDpad {
-    width: 104px;
-    height: 104px;
-    left: 10px;
-    bottom: 98px;
+    width: 72px;
+    height: 72px;
+    left: 8px;
+    bottom: 60px;
+  }
+  .htDpad.sunOpen {
+    bottom: 186px;
   }
   .htDpadKnob {
-    width: 40px;
-    height: 40px;
+    width: 26px;
+    height: 26px;
+  }
+  .htHighlightReel {
+    left: 86px;
+    right: 8px;
+    bottom: 58px;
+    padding: 3px;
+    gap: 4px;
+  }
+  .htReelCard {
+    width: 56px;
+    height: 36px;
   }
   .htMinimapCard {
-    width: 84px;
+    width: 78px;
+    padding: 3px;
   }
   .htMinimapSvg {
-    width: 74px;
-    height: 62px;
+    width: 72px;
+    height: 56px;
   }
-  .htLookHint {
-    display: none;
+  .htSunPanel {
+    left: 6px;
+    right: 6px;
+    bottom: 58px;
+    padding: 6px 8px;
+  }
+  .htSunPresetBtn,
+  .htSunCloseBtn {
+    padding: 0 5px;
+    font-size: 10px;
   }
 }
 
-/* Tablet & Large Screen (768px+ / Galaxy Tab S Ultra) */
+/* Tablet & Large Screen (768px+ / Galaxy Tab S Ultra / Desktop) */
 @media (min-width: 768px) {
-  .htDpad {
-    width: 142px;
-    height: 142px;
-    left: 24px;
-    bottom: 104px;
+  .htTopBar {
+    padding: calc(env(safe-area-inset-top) + 6px) 12px 6px;
+    gap: 8px;
+  }
+  .htBackBtn {
+    width: 38px;
+    height: 38px;
+  }
+  .htSwitchPill {
+    min-height: 40px;
+    padding: 4px 12px;
+  }
+  .htSolarMetricExtra {
+    display: inline;
+  }
+  .htFloatInfoPill {
+    top: 14px;
+    left: 16px;
+    font-size: 12.5px;
+    min-height: 36px;
+    padding: 0 14px;
+  }
+  .htBottomDock {
+    bottom: 18px;
+    padding: 5px 8px;
+    gap: 4px;
+  }
+  .htDockIconBtn {
+    width: 40px;
+    height: 40px;
+    font-size: 16px;
+  }
+  .htDpad,
+  .htDpad.sunOpen {
+    width: 106px;
+    height: 106px;
+    left: 20px;
+    bottom: 18px;
   }
   .htDpadKnob {
-    width: 54px;
+    width: 38px;
+    height: 38px;
+  }
+  .htHighlightReel {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    max-width: calc(100% - 280px);
+    bottom: 76px;
+    padding: 5px;
+    gap: 7px;
+  }
+  .htReelCard {
+    width: 88px;
     height: 54px;
   }
+  .htReelLabel {
+    font-size: 10.5px;
+  }
   .htMinimapCard {
-    width: 148px;
-    padding: 8px;
+    top: 14px;
+    right: 16px;
+    width: 142px;
+    padding: 6px;
   }
   .htMinimapSvg {
-    width: 132px;
-    height: 108px;
+    width: 130px;
+    height: 102px;
   }
   .htSunPanel {
-    left: 184px;
-    right: 24px;
-    bottom: 16px;
+    left: auto;
+    right: 20px;
+    bottom: 76px;
+    width: 360px;
+    max-width: calc(100% - 160px);
+    padding: 9px 12px;
   }
   .htModalBackdrop {
     align-items: center;

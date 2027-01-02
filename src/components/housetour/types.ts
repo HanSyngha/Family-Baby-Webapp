@@ -70,7 +70,17 @@ export type FixtureKind =
   | 'storage_rack'
   | 'pendant_light'
   | 'ac_linear'
-  | 'bike_decor';
+  | 'bike_decor'
+  | 'rug'
+  | 'plant'
+  | 'wall_art'
+  | 'nightstand_lamp'
+  | 'towel_rail'
+  | 'mirror_led'
+  | 'microwave'
+  | 'balcony_set'
+  | 'tv_wall'
+  | 'ceiling_fan';
 
 export type InteractionMode =
   | 'none'
@@ -221,6 +231,39 @@ export interface PropertySpecSheet {
   galleryMediaIds: Array<{ id: number; type: 'image' | 'video'; label: string; snapFile?: string }>;
 }
 
+export interface PanoWaypoint {
+  targetNodeId: string;
+  label: string;
+  yawDeg: number;
+  pitchDeg?: number;
+}
+
+export interface PanoHotspot {
+  id: string;
+  label: string;
+  yawDeg: number;
+  pitchDeg: number;
+  kind: 'fixture' | 'openable' | 'view';
+  condition?: ConditionGrade;
+  openSnapFile?: string;
+  closedSnapFile?: string;
+  inspect: FixtureInspectInfo;
+}
+
+export interface PanoNode {
+  id: string;
+  roomId: string;
+  label: string;
+  panoFile: string;
+  x: number;
+  z: number;
+  defaultYawDeg: number;
+  windowYawDeg: number;
+  windowExposure: number;
+  waypoints: PanoWaypoint[];
+  hotspots: PanoHotspot[];
+}
+
 export interface TourProperty {
   id: string;
   shortName: string;
@@ -231,6 +274,12 @@ export interface TourProperty {
   solar: SolarConfig;
   spec: PropertySpecSheet;
   exteriorBackdrop: ExteriorBackdropKey;
+  /** Optional real photographic 360° exterior panorama filename inside snaps/ */
+  exteriorPanoramaFile?: string;
+  /** Matterport-grade 360° equirectangular room photospheres & navigation graph */
+  panoNodes?: PanoNode[];
+  /** Initial Matterport node ID for default 360° walkthrough entry */
+  defaultNodeId?: string;
   /** Camera spawn point in meters */
   spawn: { x: number; z: number; yawDeg: number };
   /** Quick room teleport points */

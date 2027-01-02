@@ -4,7 +4,8 @@ import type { SolarConfig } from './types';
 /**
  * Singapore Keppel Bay (1.266°N, 103.814°E, UTC+8) Solar Path Physics.
  * Computes solar altitude, compass azimuth, scene directional vector,
- * indoor floor penetration depth, glare index, and thermal heat gain (W/m²).
+ * indoor floor penetration depth, glare index, thermal heat gain (W/m²),
+ * and ArchViz-calibrated daylight/golden-hour/evening lighting parameters.
  * Note: Singapore solar noon occurs around ~13:05 SGT because UTC+8 is ~16° east of 103.8°E.
  */
 
@@ -41,9 +42,8 @@ export interface SolarFrameState {
 const DEG = Math.PI / 180;
 const RAD = 180 / Math.PI;
 const LAT_RAD = 1.266 * DEG;
-// Early January (viewing date ~Jan 2) solar declination is ~ -22.9°,
-// whereas annual average is ~0° and June is +23.4°. We blend mild tropical solstice
-// (~ -14° for Jan viewing accuracy while still clearly demonstrating NW/SW afternoon paths).
+// Early January (viewing date ~Jan 2) solar declination blended with tropical annual average
+// to accurately reflect viewing sun while clearly demonstrating NW/SW afternoon exposure.
 const DECLINATION_RAD = -11.5 * DEG;
 const SOLAR_NOON_SGT = 13.08; // 13:05 SGT in Singapore
 
@@ -79,8 +79,6 @@ export function computeSolarState(
 
   // Convert compass azimuth to Three.js world space:
   // World -Z = planNorthDeg in compass degrees.
-  // So a compass bearing B maps to world angle theta = (B - planNorthDeg):
-  // x = sin(theta), z = -cos(theta)
   const relRad = (azDeg - solar.planNorthDeg) * DEG;
   const horiz = Math.cos(Math.max(0.06, altRad));
   const sunDir = new THREE.Vector3(
@@ -89,17 +87,17 @@ export function computeSolarState(
     -Math.cos(relRad) * horiz,
   ).normalize();
 
-  const daylight = THREE.MathUtils.smoothstep(altitudeDeg, 0, 14);
-  const lowSun = 1 - THREE.MathUtils.smoothstep(altitudeDeg, 8, 38);
+  const daylight = THREE.MathUtils.smoothstep(altitudeDeg, -1, 14);
+  const goldenHour = 1 - THREE.MathUtils.smoothstep(altitudeDeg, 6, 36);
+  const deepDusk = 1 - THREE.MathUtils.smoothstep(altitudeDeg, -2, 12);
+  const isAfternoon = hour >= 13.5 && hour <= 19.2;
 
   // Angle between sun azimuth and facade facing azimuth
-  let diff = Math.abs(((azDeg - solar.facingAzimuthDeg + 540) % 360) - 180);
-  // Subtle seasonal latitude allowance for NW/SW equatorial facades (Singapore sun shifts ±23.4° across year)
+  const diff = Math.abs(((azDeg - solar.facingAzimuthDeg + 540) % 360) - 180);
   const rawCos = Math.cos(diff * DEG);
-  // Allow oblique light up to ~82° off normal
   const facadeIncidence = altitudeDeg > 2 ? Math.max(0, rawCos) : 0;
 
-  // Effective transmittance through curtains/blinds (curtains block ~74% direct solar energy)
+  // Effective transmittance through curtains/blinds (drapery blocks ~76% direct solar energy)
   const transmittance = 1 - Math.max(0, Math.min(1, shadingFactor)) * 0.76;
 
   // Floor penetration depth from 2.65m window head height: d = 2.65 / tan(alt) * cos(diff)
@@ -120,7 +118,7 @@ export function computeSolarState(
       transmittance,
   );
 
-  // Glare index 0..100 (especially high when afternoon sun is low-to-mid altitude directly into glazing)
+  // Glare index 0..100
   const lowAngleGlare = altitudeDeg > 4 && altitudeDeg < 58 ? 1.28 : 0.85;
   const glareIndex = Math.round(
     Math.min(
@@ -134,21 +132,37 @@ export function computeSolarState(
     220 + daylight * 420 + facadeIncidence * daylight * 3800 * solar.glareSeverity * transmittance,
   );
 
-  // Color temperature shift: warm golden morning/late afternoon -> neutral white noon
+  // ArchViz-calibrated solar color temperature:
+  // Midday: crisp luminous warm-white architectural sun (never sterile grey-blue)
+  // Afternoon NW/W: rich golden-white shafts (5200K -> 3600K)
+  // Dusk: warm luxury amber-peach transition
+  const goldenBias = isAfternoon ? goldenHour * 1.05 : goldenHour * 0.85;
   const sunColor = new THREE.Color().setRGB(
     1.0,
-    THREE.MathUtils.lerp(0.95, 0.74, lowSun),
-    THREE.MathUtils.lerp(0.88, 0.48, lowSun),
-  );
-  const skyColor = new THREE.Color().setRGB(
-    THREE.MathUtils.lerp(0.78, 0.96, lowSun * 0.6),
-    THREE.MathUtils.lerp(0.88, 0.78, lowSun * 0.6),
-    THREE.MathUtils.lerp(1.0, 0.65, lowSun * 0.6),
+    THREE.MathUtils.lerp(0.97, 0.79, Math.min(1, goldenBias)),
+    THREE.MathUtils.lerp(0.92, 0.56, Math.min(1, goldenBias)),
   );
 
-  const sunIntensity =
-    daylight * (1.2 + facadeIncidence * 2.4 * solar.glareSeverity) * (0.38 + 0.62 * transmittance);
-  const ambientIntensity = 0.65 + daylight * 0.55 * (0.72 + 0.28 * transmittance);
+  // Bright airy daylight sky fill -> warm golden twilight -> cozy luxury warm-white evening ambience
+  const daySky = new THREE.Color().setRGB(0.88, 0.94, 1.0);
+  const duskSky = new THREE.Color().setRGB(0.99, 0.86, 0.73);
+  const nightWarm = new THREE.Color().setRGB(0.95, 0.84, 0.71);
+  const skyColor = daySky
+    .clone()
+    .lerp(duskSky, goldenHour * 0.58)
+    .lerp(nightWarm, deepDusk * 0.85);
+
+  // Punchy natural direct sunlight shafts + bright architectural interior bounce (zero muddy dark grey!)
+  const westShaftBoost = isAfternoon && facadeIncidence > 0.25 ? 1.12 : 1.0;
+  const rawSunIntensity =
+    daylight *
+    (1.6 + facadeIncidence * 2.35 * solar.glareSeverity * westShaftBoost) *
+    (0.36 + 0.64 * transmittance);
+  const sunIntensity = Math.min(4.4, rawSunIntensity);
+
+  // High luminous ambient bounce in daylight (~1.38 open, ~1.22 shaded), transitioning cleanly to cozy ~0.58 evening
+  const ambientIntensity =
+    THREE.MathUtils.lerp(0.58, 0.78, daylight) + daylight * 0.62 * (0.76 + 0.24 * transmittance);
 
   let statusLabel = '간접 채광 · 쾌적';
   let statusTone: SolarFrameState['statusTone'] = 'calm';

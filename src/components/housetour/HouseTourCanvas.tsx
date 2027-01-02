@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createMaterialPalette, type MaterialPalette } from './materials';
 import { buildTourScene, type BuiltTourScene, type InteractiveHandle } from './sceneBuilder';
 import { computeSolarState, type SolarFrameState } from './solarPhysics';
@@ -11,16 +12,26 @@ export interface HouseTourCanvasProps {
   sunHour: number;
   heatOverlay: boolean;
   curtainsClosed: boolean;
+  sunPanelOpen: boolean;
+  showMinimap: boolean;
+  resolveSnapUrl?: (file: string) => string;
   onSolarUpdate: (state: SolarFrameState) => void;
   onRoomChange: (roomName: string) => void;
   onInspectFixture: (fixture: FixtureDef) => void;
   onActionToast: (message: string) => void;
   onCurtainsSync?: (closed: boolean) => void;
+  onSetSunHour?: (hour: number) => void;
+  onSetHeatOverlay?: (on: boolean) => void;
+  onSetSunPanelOpen?: (open: boolean) => void;
+  onSetMode?: (mode: 'pano' | 'dollhouse' | 'floorplan') => void;
+  onCloseModals?: () => void;
   onWebGLFailed: () => void;
   teleportReq: { seq: number; x: number; z: number; yawDeg: number } | null;
 }
 
 export interface HouseTourDebugApi {
+  mode?: 'pano' | 'dollhouse' | 'floorplan';
+  nodeId?: string;
   fps: number;
   drawCalls: number;
   triangles: number;
@@ -36,8 +47,15 @@ export interface HouseTourDebugApi {
   interactives: Array<{ id: string; label: string; kind: string; open: number }>;
   interactById: (id: string) => boolean;
   teleport: (x: number, z: number, yawDeg?: number) => void;
+  goToNode?: (nodeId: string) => boolean;
+  setMode?: (mode: 'pano' | 'dollhouse' | 'floorplan') => void;
   nudgeMove: (forward: number, strafe: number) => void;
   nudgeLook: (dYawDeg: number, dPitchDeg: number) => void;
+  setSunHour: (hour: number) => void;
+  closeModals: () => void;
+  setHeatOverlay?: (on: boolean) => void;
+  setCurtainsClosed?: (closed: boolean) => void;
+  setSunPanelOpen?: (open: boolean) => void;
 }
 
 declare global {
@@ -148,43 +166,63 @@ export default function HouseTourCanvas({
   sunHour,
   heatOverlay,
   curtainsClosed,
+  sunPanelOpen,
+  showMinimap,
+  resolveSnapUrl,
   onSolarUpdate,
   onRoomChange,
   onInspectFixture,
   onActionToast,
   onCurtainsSync,
+  onSetSunHour,
+  onSetHeatOverlay,
+  onSetSunPanelOpen,
+  onSetMode,
+  onCloseModals,
   onWebGLFailed,
   teleportReq,
 }: HouseTourCanvasProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const dpadRef = useRef<HTMLDivElement>(null);
 
-  const [fpsDisplay, setFpsDisplay] = useState(60);
   const [glareAlpha, setGlareAlpha] = useState(0);
   const [minimapPose, setMinimapPose] = useState({ x: 0, z: 0, yaw: 0 });
   const [dpadThumb, setDpadThumb] = useState({ x: 0, y: 0, active: false });
+  const [hoveredTarget, setHoveredTarget] = useState<{ id: string; label: string } | null>(null);
 
   // Latest props in refs for zero-GC 60-120fps render loop
   const propsRef = useRef({
     sunHour,
     heatOverlay,
     curtainsClosed,
+    resolveSnapUrl,
     onSolarUpdate,
     onRoomChange,
     onInspectFixture,
     onActionToast,
     onCurtainsSync,
+    onSetSunHour,
+    onSetHeatOverlay,
+    onSetSunPanelOpen,
+    onSetMode,
+    onCloseModals,
     onWebGLFailed,
   });
   propsRef.current = {
     sunHour,
     heatOverlay,
     curtainsClosed,
+    resolveSnapUrl,
     onSolarUpdate,
     onRoomChange,
     onInspectFixture,
     onActionToast,
     onCurtainsSync,
+    onSetSunHour,
+    onSetHeatOverlay,
+    onSetSunPanelOpen,
+    onSetMode,
+    onCloseModals,
     onWebGLFailed,
   };
 
@@ -203,6 +241,8 @@ export default function HouseTourCanvas({
     sunLight: THREE.DirectionalLight;
     hemiLight: THREE.HemisphereLight;
     ambientLight: THREE.AmbientLight;
+    envRT: THREE.WebGLRenderTarget;
+    shadowHalfSpan: number;
     mats: MaterialPalette;
     sceneCache: Map<string, BuiltTourScene>;
     activeBuilt: BuiltTourScene | null;
@@ -212,6 +252,7 @@ export default function HouseTourCanvas({
     pitch: number;
     focusGoal: { yaw: number; pitch: number; ttl: number } | null;
     lastRoom: string;
+    lastHoverId: string | null;
     lastSolarHash: string;
     lastSolarState: SolarFrameState | null;
     raycaster: THREE.Raycaster;
@@ -275,11 +316,11 @@ export default function HouseTourCanvas({
       return;
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.85));
     renderer.setSize(container.clientWidth || 360, container.clientHeight || 640);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.1;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.display = 'block';
@@ -291,26 +332,39 @@ export default function HouseTourCanvas({
     const threeScene = new THREE.Scene();
     threeScene.background = new THREE.Color(0xc8dff4);
 
+    // Photorealistic IBL via PMREM RoomEnvironment (makes marble, chrome, glass & ceramic reflect naturally)
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmrem.fromScene(roomEnv, 0.04);
+    threeScene.environment = envRT.texture;
+    threeScene.environmentIntensity = 0.72;
+    roomEnv.dispose();
+    pmrem.dispose();
+
     const aspect = (container.clientWidth || 360) / Math.max(1, container.clientHeight || 640);
     const camera = new THREE.PerspectiveCamera(aspect < 0.72 ? 68 : 60, aspect, 0.08, 95);
     camera.rotation.order = 'YXZ';
 
-    const hemiLight = new THREE.HemisphereLight(0xdff0ff, 0x9b8c78, 0.78);
+    // Soft sky + warm wood/marble floor bounce hemisphere light
+    const hemiLight = new THREE.HemisphereLight(0xe4f1ff, 0xbfa588, 0.84);
     threeScene.add(hemiLight);
 
-    const ambientLight = new THREE.AmbientLight(0xfff7ec, 0.34);
+    const ambientLight = new THREE.AmbientLight(0xfff6ea, 0.24);
     threeScene.add(ambientLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff3de, 2.2);
+    // Crisp 2048x2048 Directional Sun Shadow Light (frustum tightened dynamically per property bounds)
+    const sunLight = new THREE.DirectionalLight(0xfff3de, 2.35);
     sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(1024, 1024);
-    sunLight.shadow.camera.near = 1;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.near = 1.5;
     sunLight.shadow.camera.far = 36;
-    sunLight.shadow.camera.left = -12;
-    sunLight.shadow.camera.right = 12;
-    sunLight.shadow.camera.top = 12;
-    sunLight.shadow.camera.bottom = -12;
-    sunLight.shadow.bias = -0.0008;
+    sunLight.shadow.camera.left = -10;
+    sunLight.shadow.camera.right = 10;
+    sunLight.shadow.camera.top = 10;
+    sunLight.shadow.camera.bottom = -10;
+    sunLight.shadow.normalBias = 0.025;
+    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.radius = 2.0;
     threeScene.add(sunLight);
     threeScene.add(sunLight.target);
 
@@ -323,6 +377,8 @@ export default function HouseTourCanvas({
       sunLight,
       hemiLight,
       ambientLight,
+      envRT,
+      shadowHalfSpan: 10,
       mats,
       sceneCache: new Map<string, BuiltTourScene>(),
       activeBuilt: null as BuiltTourScene | null,
@@ -332,6 +388,7 @@ export default function HouseTourCanvas({
       pitch: 0,
       focusGoal: null as { yaw: number; pitch: number; ttl: number } | null,
       lastRoom: '',
+      lastHoverId: null as string | null,
       lastSolarHash: '',
       lastSolarState: null as SolarFrameState | null,
       raycaster: new THREE.Raycaster(),
@@ -372,7 +429,10 @@ export default function HouseTourCanvas({
 
     let rafId = 0;
     let lastTime = performance.now();
-    let minimapTick = 0;
+    let hudTick = 0;
+    const camForward = new THREE.Vector3();
+    const centerNdc = new THREE.Vector2(0, 0);
+    const sunPosScratch = new THREE.Vector3();
 
     const applyInteractiveTransform = (ih: InteractiveHandle) => {
       const t = ih.currentOpen;
@@ -506,19 +566,28 @@ export default function HouseTourCanvas({
         eng.lastSolarState = s;
         propsRef.current.onSolarUpdate(s);
 
-        // Position directional sun light
-        const sunPos = built.center.clone().addScaledVector(s.sunDir, 18);
-        sunLight.position.copy(sunPos);
+        // Position directional sun light tightly around apartment bounds for crisp shadows
+        const sunDist = eng.shadowHalfSpan + 9;
+        sunPosScratch.copy(built.center).addScaledVector(s.sunDir, sunDist);
+        sunLight.position.copy(sunPosScratch);
         sunLight.target.position.copy(built.center);
+        sunLight.target.updateMatrixWorld();
         sunLight.color.copy(s.sunColor);
-        sunLight.intensity = s.sunIntensity;
+        sunLight.intensity = s.sunIntensity * (1 - shadingFactor * 0.4);
 
+        const dayFactor = THREE.MathUtils.smoothstep(s.altitudeDeg, 0, 22);
+        threeScene.background = s.skyColor;
         hemiLight.color.copy(s.skyColor);
-        hemiLight.intensity = s.ambientIntensity;
-        ambientLight.intensity = 0.28 + s.ambientIntensity * 0.24;
+        hemiLight.groundColor.setHex(dayFactor > 0.35 ? 0xc2a889 : 0x6b5642);
+        hemiLight.intensity = s.ambientIntensity * (1 - shadingFactor * 0.16);
+        ambientLight.intensity = 0.2 + s.ambientIntensity * 0.18;
 
-        // Interior warm ceiling lamps boost gently in early morning / sunset
-        const duskBoost = s.altitudeDeg < 15 ? 1.25 : 0.45;
+        // Dynamic IBL intensity & ACES Filmic exposure (1.12 bright daylight, 0.95 dusk)
+        threeScene.environmentIntensity = (0.4 + dayFactor * 0.38) * (1 - shadingFactor * 0.24);
+        renderer.toneMappingExposure = 0.95 + dayFactor * 0.17;
+
+        // Interior warm ceiling lamps boost gently in early morning / sunset / closed curtains
+        const duskBoost = s.altitudeDeg < 15 ? 1.35 : 0.48 + shadingFactor * 0.36;
         for (const pl of built.interiorLights) pl.intensity = duskBoost;
 
         // Volumetric floor sunbeams scaled by penetration depth & glare
@@ -552,7 +621,7 @@ export default function HouseTourCanvas({
 
       // Compute directional glare bloom intensity when camera looks toward sun-blasted glazing
       if (eng.lastSolarState && eng.lastSolarState.glareIndex > 28) {
-        const camForward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+        camForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
         const sunAlign = Math.max(0, camForward.dot(eng.lastSolarState.sunDir));
         const gAlpha = Math.min(0.68, Math.pow(sunAlign, 1.6) * (eng.lastSolarState.glareIndex / 100) * 0.78);
         setGlareAlpha(prev => (Math.abs(prev - gAlpha) > 0.02 ? gAlpha : prev));
@@ -562,23 +631,49 @@ export default function HouseTourCanvas({
 
       renderer.render(threeScene, camera);
 
-      // Update FPS & minimap at calm 10Hz cadence (zero React overhead)
+      // Update FPS (QA hook only), minimap & center reticle hover raycast at calm 10Hz cadence
       eng.fpsFrames++;
-      minimapTick += dt;
+      hudTick += dt;
       if (now - eng.fpsLastMs >= 650) {
         const fps = Math.round((eng.fpsFrames * 1000) / (now - eng.fpsLastMs));
         eng.currentFps = fps;
         eng.fpsFrames = 0;
         eng.fpsLastMs = now;
-        setFpsDisplay(fps);
       }
-      if (minimapTick >= 0.1) {
-        minimapTick = 0;
+      if (hudTick >= 0.1) {
+        hudTick = 0;
         setMinimapPose({ x: eng.playerPos.x, z: eng.playerPos.z, yaw: eng.yaw });
+
+        // Center reticle interactive probe (up to 4.5m)
+        eng.raycaster.setFromCamera(centerNdc, eng.camera);
+        eng.raycaster.far = 4.5;
+        const centerHits = eng.raycaster.intersectObjects(built.raycastTargets, true);
+        let nextHover: { id: string; label: string } | null = null;
+        if (centerHits.length > 0 && centerHits[0].distance <= 4.5) {
+          let obj: THREE.Object3D | null = centerHits[0].object;
+          while (obj) {
+            if (typeof obj.userData?.fixtureId === 'string') {
+              const fid = obj.userData.fixtureId;
+              const handle = built.interactives.find(ih => ih.def.id === fid);
+              if (handle) {
+                nextHover = { id: handle.def.id, label: handle.def.label };
+              }
+              break;
+            }
+            obj = obj.parent;
+          }
+        }
+        eng.raycaster.far = Infinity;
+        if ((nextHover?.id ?? null) !== eng.lastHoverId) {
+          eng.lastHoverId = nextHover?.id ?? null;
+          setHoveredTarget(nextHover);
+        }
       }
 
       // Update debug/verification hook
       window.__HOUSE_TOUR__ = {
+        mode: 'dollhouse',
+        nodeId: '',
         fps: eng.currentFps,
         drawCalls: renderer.info.render.calls,
         triangles: renderer.info.render.triangles,
@@ -611,6 +706,9 @@ export default function HouseTourCanvas({
           eng.lastRoom = built.collision.roomAt(res.x, res.z);
           propsRef.current.onRoomChange(eng.lastRoom);
         },
+        setMode: (mode: 'pano' | 'dollhouse' | 'floorplan') => {
+          propsRef.current.onSetMode?.(mode);
+        },
         nudgeMove: (forward: number, strafe: number) => {
           const sinY = Math.sin(eng.yaw);
           const cosY = Math.cos(eng.yaw);
@@ -625,6 +723,21 @@ export default function HouseTourCanvas({
           eng.yaw += dYawDeg * DEG;
           eng.pitch = Math.max(-1.25, Math.min(1.25, eng.pitch + dPitchDeg * DEG));
         },
+        setSunHour: (hour: number) => {
+          propsRef.current.onSetSunHour?.(Math.max(7, Math.min(19.5, hour)));
+        },
+        closeModals: () => {
+          propsRef.current.onCloseModals?.();
+        },
+        setHeatOverlay: (on: boolean) => {
+          propsRef.current.onSetHeatOverlay?.(Boolean(on));
+        },
+        setCurtainsClosed: (closed: boolean) => {
+          propsRef.current.onCurtainsSync?.(Boolean(closed));
+        },
+        setSunPanelOpen: (open: boolean) => {
+          propsRef.current.onSetSunPanelOpen?.(Boolean(open));
+        },
       };
     };
 
@@ -637,6 +750,8 @@ export default function HouseTourCanvas({
       window.removeEventListener('keyup', onKeyUp);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       for (const s of eng.sceneCache.values()) s.dispose();
+      threeScene.environment = null;
+      envRT.dispose();
       mats.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
@@ -658,7 +773,7 @@ export default function HouseTourCanvas({
 
     let built = eng.sceneCache.get(activeProperty.id);
     if (!built) {
-      built = buildTourScene(activeProperty, eng.mats);
+      built = buildTourScene(activeProperty, eng.mats, propsRef.current.resolveSnapUrl);
       // Set initial curtains open (1) by default so natural light is visible right away
       for (const ih of built.interactives) {
         if (ih.def.sunBlocker) {
@@ -678,6 +793,19 @@ export default function HouseTourCanvas({
     eng.threeScene.add(built.root);
     eng.activeBuilt = built;
 
+    // Tighten DirectionalLight shadow frustum closely around apartment bounds for razor-sharp shadows
+    const spanX = Math.max(4, built.bounds.maxX - built.bounds.minX);
+    const spanZ = Math.max(4, built.bounds.maxZ - built.bounds.minZ);
+    const halfSpan = Math.max(spanX, spanZ) * 0.54 + 1.2;
+    eng.shadowHalfSpan = halfSpan;
+    eng.sunLight.shadow.camera.left = -halfSpan;
+    eng.sunLight.shadow.camera.right = halfSpan;
+    eng.sunLight.shadow.camera.top = halfSpan;
+    eng.sunLight.shadow.camera.bottom = -halfSpan;
+    eng.sunLight.shadow.camera.near = 1.5;
+    eng.sunLight.shadow.camera.far = halfSpan * 3.2 + 16;
+    eng.sunLight.shadow.camera.updateProjectionMatrix();
+
     // Pre-warm shaders once on first visit to prevent first-frame hitch
     eng.renderer.compile(eng.threeScene, eng.camera);
 
@@ -688,6 +816,8 @@ export default function HouseTourCanvas({
     eng.yaw = sp.yawDeg * DEG;
     eng.pitch = -0.05;
     eng.focusGoal = null;
+    eng.lastHoverId = null;
+    setHoveredTarget(null);
     eng.lastSolarHash = '';
 
     const room = built.collision.roomAt(resolved.x, resolved.z);
@@ -774,6 +904,7 @@ export default function HouseTourCanvas({
           ((e.clientX - rect.left) / rect.width) * 2 - 1,
           -((e.clientY - rect.top) / rect.height) * 2 + 1,
         );
+        eng.raycaster.far = Infinity;
         eng.raycaster.setFromCamera(ndc, eng.camera);
         const hits = eng.raycaster.intersectObjects(eng.activeBuilt.raycastTargets, true);
         if (hits.length > 0 && hits[0].distance <= 9.5) {
@@ -855,6 +986,13 @@ export default function HouseTourCanvas({
     setMinimapPose({ x: res.x, z: res.z, yaw: eng.yaw });
   }, []);
 
+  const handleTriggerHovered = useCallback(() => {
+    const eng = engineRef.current;
+    if (!eng?.activeBuilt || !hoveredTarget) return;
+    const handle = eng.activeBuilt.interactives.find(ih => ih.def.id === hoveredTarget.id);
+    if (handle) triggerInteractive(handle);
+  }, [hoveredTarget, triggerInteractive]);
+
   return (
     <div
       className="htViewportWrap"
@@ -875,17 +1013,24 @@ export default function HouseTourCanvas({
         />
       )}
 
-      {/* Subtle Center Reticle for easy tap-to-open & inspect targeting */}
-      <div className="htReticle" aria-hidden="true" />
+      {/* Minimal Center Reticle (clean 1-word label only on direct fixture aim) */}
+      <div
+        className={`htReticle${hoveredTarget ? ' targeting' : ''}`}
+        aria-hidden="true"
+      />
+      {hoveredTarget && (
+        <button
+          type="button"
+          className="htReticlePrompt"
+          onPointerDown={e => e.stopPropagation()}
+          onClick={handleTriggerHovered}
+        >
+          {hoveredTarget.label}
+        </button>
+      )}
 
-      {/* Live FPS + Tap Hint pill */}
-      <div className="htFpsBadge" aria-label={`렌더링 ${fpsDisplay} FPS`}>
-        <span className="htFpsDot" />
-        {fpsDisplay} FPS
-      </div>
-
-      {/* Interactive 2D Minimap (top-right inside canvas) */}
-      {activeProperty && (
+      {/* Interactive 2D Minimap (top-right inside canvas, toggleable via HUD icon) */}
+      {activeProperty && showMinimap && (
         <div className="htMinimapCard">
           <MiniFloorplan
             property={activeProperty}
@@ -897,30 +1042,21 @@ export default function HouseTourCanvas({
         </div>
       )}
 
-      {/* Left-bottom 8-Way Virtual D-Pad / Analog Thumbstick */}
+      {/* Minimal Translucent Left-Bottom Virtual D-Pad */}
       <div
         ref={dpadRef}
-        className={`htDpad${dpadThumb.active ? ' active' : ''}`}
+        className={`htDpad${dpadThumb.active ? ' active' : ''}${sunPanelOpen ? ' sunOpen' : ''}`}
         onPointerDown={onDpadDown}
         onPointerMove={onDpadMove}
         onPointerUp={onDpadUp}
         onPointerCancel={onDpadUp}
         role="application"
-        aria-label="8방향 이동 가상 방향키"
+        aria-label="이동 방향키"
       >
-        <span className="htDpadArrow up" aria-hidden="true">▲</span>
-        <span className="htDpadArrow down" aria-hidden="true">▼</span>
-        <span className="htDpadArrow left" aria-hidden="true">◀</span>
-        <span className="htDpadArrow right" aria-hidden="true">▶</span>
         <div
           className="htDpadKnob"
           style={{ transform: `translate3d(${dpadThumb.x}px, ${dpadThumb.y}px, 0)` }}
         />
-      </div>
-
-      {/* Right-bottom Look Gesture Hint */}
-      <div className="htLookHint" aria-hidden="true">
-        드래그: 360° 시선 · 터치: 문/오븐/설비 열기·검수
       </div>
     </div>
   );

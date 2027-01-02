@@ -2,18 +2,215 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link } from 'react-router-dom';
 import { api, type User } from '../api';
 import { hasWebGL } from '../components/outings/map3d/webgl';
-import { formatHour, type SolarFrameState } from '../components/housetour/solarPhysics';
+import { computeSolarState, formatHour, type SolarFrameState } from '../components/housetour/solarPhysics';
 import type {
   ConditionGrade,
   FixtureDef,
+  FixtureInspectInfo,
+  FloorMaterialKey,
   HouseTourComment,
   HouseTourData,
   HouseTourScore,
+  PanoHotspot,
   TourProperty,
 } from '../components/housetour/types';
 import './HouseTour.css';
 
+const MatterportCanvas = lazy(() => import('../components/housetour/MatterportCanvas'));
 const HouseTourCanvas = lazy(() => import('../components/housetour/HouseTourCanvas'));
+
+type TourMode = 'pano' | 'dollhouse' | 'floorplan';
+
+interface ActiveInspection {
+  label: string;
+  inspect: FixtureInspectInfo;
+  openSnapFile?: string;
+  closedSnapFile?: string;
+}
+
+const FLOOR_FILL_MAP: Record<FloorMaterialKey, string> = {
+  marble_beige: 'rgba(232, 220, 198, 0.22)',
+  marble_white: 'rgba(241, 245, 249, 0.22)',
+  parquet_honey: 'rgba(196, 146, 86, 0.24)',
+  oak_light: 'rgba(214, 180, 134, 0.24)',
+  granite_black: 'rgba(71, 85, 105, 0.34)',
+  travertine_beige: 'rgba(210, 192, 166, 0.24)',
+  deck_dark: 'rgba(56, 189, 248, 0.20)',
+  tile_kitchen_cream: 'rgba(236, 228, 208, 0.20)',
+  tile_grey_matte: 'rgba(148, 163, 184, 0.22)',
+};
+
+function FloorplanModeView({
+  property,
+  activeNodeId,
+  solarState,
+  onEnterRoomNode,
+  onEnterRoomSpot,
+}: {
+  property: TourProperty;
+  activeNodeId: string;
+  solarState: SolarFrameState | null;
+  onEnterRoomNode: (nodeId: string) => void;
+  onEnterRoomSpot: (x: number, z: number, yawDeg: number) => void;
+}) {
+  const { minX, maxX, minZ, maxZ } = useMemo(() => {
+    let x1 = Infinity;
+    let x2 = -Infinity;
+    let z1 = Infinity;
+    let z2 = -Infinity;
+    for (const r of property.rooms) {
+      x1 = Math.min(x1, r.x1, r.x2);
+      x2 = Math.max(x2, r.x1, r.x2);
+      z1 = Math.min(z1, r.z1, r.z2);
+      z2 = Math.max(z2, r.z1, r.z2);
+    }
+    return { minX: x1 - 1.1, maxX: x2 + 1.1, minZ: z1 - 1.1, maxZ: z2 + 1.1 };
+  }, [property]);
+
+  const vw = Math.max(6, maxX - minX);
+  const vh = Math.max(6, maxZ - minZ);
+  const cxPlan = (minX + maxX) * 0.5;
+  const czPlan = (minZ + maxZ) * 0.5;
+  const panoNodes = property.panoNodes ?? [];
+
+  // Solar ray indicator on 2D floorplan
+  const sunArrow = useMemo(() => {
+    if (!solarState || solarState.altitudeDeg <= 1) return null;
+    const rad = ((solarState.azimuthDeg - property.solar.planNorthDeg) * Math.PI) / 180;
+    const sx = Math.sin(rad);
+    const sz = -Math.cos(rad);
+    const rOuter = Math.max(vw, vh) * 0.48;
+    const rInner = Math.max(vw, vh) * 0.34;
+    return {
+      x1: cxPlan + sx * rOuter,
+      y1: czPlan + sz * rOuter,
+      x2: cxPlan + sx * rInner,
+      y2: czPlan + sz * rInner,
+    };
+  }, [solarState, property.solar.planNorthDeg, vw, vh, cxPlan, czPlan]);
+
+  return (
+    <div className="htFloorplanStage">
+      <svg
+        className="htFloorplanSvg"
+        viewBox={`${minX} ${minZ} ${vw} ${vh}`}
+        preserveAspectRatio="xMidYMid meet"
+        aria-label={`${property.shortName} 인터랙티브 평면도`}
+      >
+        <defs>
+          <marker id="htSunArrow" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto">
+            <path d="M0,0 L6,3 L0,6 Z" fill="#fbbf24" />
+          </marker>
+        </defs>
+
+        {/* Rooms with authentic material tint + dimensions */}
+        {property.rooms.map(r => {
+          const x = Math.min(r.x1, r.x2);
+          const y = Math.min(r.z1, r.z2);
+          const w = Math.abs(r.x2 - r.x1);
+          const h = Math.abs(r.z2 - r.z1);
+          const rcx = x + w * 0.5;
+          const rcy = y + h * 0.5;
+          const linkedNode = panoNodes.find(n => n.roomId === r.id);
+          return (
+            <g
+              key={r.id}
+              style={{ cursor: 'pointer' }}
+              onClick={() => {
+                if (linkedNode) onEnterRoomNode(linkedNode.id);
+                else onEnterRoomSpot(rcx, rcy, 0);
+              }}
+            >
+              <rect
+                x={x}
+                y={y}
+                width={w}
+                height={h}
+                fill={FLOOR_FILL_MAP[r.floor] ?? 'rgba(255,255,255,0.14)'}
+                stroke="rgba(226,232,240,0.48)"
+                strokeWidth="0.06"
+                rx="0.08"
+              />
+              <text
+                x={rcx}
+                y={rcy - 0.12}
+                textAnchor="middle"
+                fill="#f8fafc"
+                fontSize="0.40"
+                fontWeight="800"
+              >
+                {r.name}
+              </text>
+              <text
+                x={rcx}
+                y={rcy + 0.30}
+                textAnchor="middle"
+                fill="#94a3b8"
+                fontSize="0.26"
+                fontWeight="600"
+              >
+                {w.toFixed(1)}×{h.toFixed(1)}m
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Architectural walls & glazed exterior windows */}
+        {property.walls.map(w => (
+          <line
+            key={w.id}
+            x1={w.x1}
+            y1={w.z1}
+            x2={w.x2}
+            y2={w.z2}
+            stroke={w.isRailing ? '#38bdf8' : w.isExterior ? '#7dd3fc' : '#e2e8f0'}
+            strokeWidth={w.isRailing ? 0.09 : w.isExterior ? 0.15 : 0.12}
+            strokeDasharray={w.isRailing ? '0.2 0.12' : undefined}
+            strokeLinecap="round"
+          />
+        ))}
+
+        {/* Live Solar Direction Vector */}
+        {sunArrow && (
+          <g>
+            <line
+              x1={sunArrow.x1}
+              y1={sunArrow.y1}
+              x2={sunArrow.x2}
+              y2={sunArrow.y2}
+              stroke="#fbbf24"
+              strokeWidth="0.12"
+              markerEnd="url(#htSunArrow)"
+            />
+            <circle cx={sunArrow.x1} cy={sunArrow.y1} r="0.26" fill="#f59e0b" stroke="#fef3c7" strokeWidth="0.07" />
+          </g>
+        )}
+
+        {/* Clickable Matterport 360° Nodes */}
+        {panoNodes.map(n => {
+          const isCur = n.id === activeNodeId;
+          return (
+            <g key={n.id} style={{ cursor: 'pointer' }} onClick={() => onEnterRoomNode(n.id)}>
+              <circle
+                cx={n.x}
+                cy={n.z}
+                r={isCur ? 0.42 : 0.30}
+                fill={isCur ? 'rgba(56,189,248,0.34)' : 'rgba(255,255,255,0.2)'}
+                stroke={isCur ? '#38bdf8' : '#ffffff'}
+                strokeWidth="0.08"
+              />
+              <circle cx={n.x} cy={n.z} r="0.15" fill={isCur ? '#38bdf8' : '#ffffff'} />
+            </g>
+          );
+        })}
+      </svg>
+
+      <div className="htFloorplanLegend">
+        <span>{property.spec.areaSqft} sf ({property.spec.areaSqm}㎡) · {property.solar.facingLabel}</span>
+      </div>
+    </div>
+  );
+}
 
 interface Props {
   user: User;
@@ -37,18 +234,27 @@ export default function HouseTour({ user }: Props) {
   const [activeId, setActiveId] = useState<string>('');
   const [webglOk, setWebglOk] = useState<boolean>(() => hasWebGL());
 
-  // Live 3D HUD states
+  // Live 3D / Matterport HUD states (pure uncluttered viewport: sunPanel always collapsed until ☀️ tapped)
+  const [mode, setMode] = useState<TourMode>('pano');
+  const [activeNodeId, setActiveNodeId] = useState<string>('');
   const [sunHour, setSunHour] = useState<number>(14.5);
   const [solarState, setSolarState] = useState<SolarFrameState | null>(null);
   const [heatOverlay, setHeatOverlay] = useState<boolean>(false);
   const [curtainsClosed, setCurtainsClosed] = useState<boolean>(false);
   const [currentRoom, setCurrentRoom] = useState<string>('거실');
-  const [sunPanelOpen, setSunPanelOpen] = useState<boolean>(true);
+  const [sunPanelOpen, setSunPanelOpen] = useState<boolean>(false);
+  const [reelOpen, setReelOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : false,
+  );
+  const [showMinimap, setShowMinimap] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : false,
+  );
   const [actionToast, setActionToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   // Overlays / Sheets
-  const [inspected, setInspected] = useState<FixtureDef | null>(null);
+  const [inspected, setInspected] = useState<ActiveInspection | null>(null);
+  const [inspectPhotoState, setInspectPhotoState] = useState<'closed' | 'open'>('closed');
   const [rawMediaView, setRawMediaView] = useState<{ id: number; type: 'image' | 'video'; label: string } | null>(null);
   const [compareOpen, setCompareOpen] = useState<boolean>(false);
   const [memoOpen, setMemoOpen] = useState<boolean>(false);
@@ -88,16 +294,75 @@ export default function HouseTour({ user }: Props) {
     return data.properties.find(p => p.id === activeId) ?? data.properties[0];
   }, [data, activeId]);
 
-  // When switching properties, adopt its recommended solar inspection hour & reset overlays
+  const hasPanoNodes = Boolean(activeProperty?.panoNodes && activeProperty.panoNodes.length > 0);
+  const effectiveMode: TourMode = mode === 'pano' && !hasPanoNodes ? 'dollhouse' : mode;
+
+  // When switching properties, adopt its recommended solar inspection hour, default Matterport node & reset overlays
   useEffect(() => {
     if (!activeProperty) return;
     setSunHour(activeProperty.solar.defaultHour);
     setCurtainsClosed(false);
     setInspected(null);
+    setInspectPhotoState('closed');
     setRawMediaView(null);
+    const initNode =
+      activeProperty.panoNodes?.find(n => n.id === activeProperty.defaultNodeId) ??
+      activeProperty.panoNodes?.[0] ??
+      null;
+    setActiveNodeId(initNode?.id ?? '');
+    if (initNode) setCurrentRoom(initNode.label);
     const myScore = (data?.scoresByProperty[activeProperty.id] ?? []).find(s => s.userId === user.id);
     setVerdictDraft(myScore?.verdict ?? '');
   }, [activeProperty?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep solarState & window.__HOUSE_TOUR__ live even while in 2D Floorplan mode
+  useEffect(() => {
+    if (!activeProperty || effectiveMode !== 'floorplan') return;
+    const s = computeSolarState(sunHour, activeProperty.solar, curtainsClosed ? 1 : 0);
+    setSolarState(s);
+    window.__HOUSE_TOUR__ = {
+      mode: 'floorplan',
+      nodeId: activeNodeId,
+      fps: 60,
+      drawCalls: 0,
+      triangles: 0,
+      propertyId: activeProperty.id,
+      roomName: currentRoom,
+      pos: { x: 0, z: 0 },
+      yawDeg: 0,
+      pitchDeg: 0,
+      sunHour,
+      glareIndex: s.glareIndex,
+      heatGainWm2: s.heatGainWm2,
+      heatOverlay,
+      interactives: [],
+      interactById: () => false,
+      teleport: (x: number, z: number, yawDeg = 0) => {
+        setMode('dollhouse');
+        setTeleportReq(prev => ({ seq: (prev?.seq ?? 0) + 1, x, z, yawDeg }));
+      },
+      goToNode: (nodeId: string) => {
+        if (!activeProperty.panoNodes?.some(n => n.id === nodeId)) return false;
+        setActiveNodeId(nodeId);
+        setMode('pano');
+        return true;
+      },
+      setMode: (m: TourMode) => setMode(m),
+      nudgeMove: () => {},
+      nudgeLook: () => {},
+      setSunHour: (h: number) => setSunHour(Math.max(7, Math.min(19.5, h))),
+      closeModals: () => {
+        setInspected(null);
+        setRawMediaView(null);
+        setCompareOpen(false);
+        setMemoOpen(false);
+        setSpecOpen(false);
+      },
+      setHeatOverlay: (on: boolean) => setHeatOverlay(Boolean(on)),
+      setCurtainsClosed: (c: boolean) => setCurtainsClosed(Boolean(c)),
+      setSunPanelOpen: (o: boolean) => setSunPanelOpen(Boolean(o)),
+    };
+  }, [activeProperty, effectiveMode, sunHour, curtainsClosed, heatOverlay, activeNodeId, currentRoom]);
 
   const showActionToast = useCallback((msg: string) => {
     setActionToast(msg);
@@ -109,6 +374,22 @@ export default function HouseTour({ user }: Props) {
     setActiveId(prop.id);
     setCompareOpen(false);
     setSpecOpen(false);
+  }, []);
+
+  const handleInspectFixture = useCallback((f: FixtureDef) => {
+    if (!f.inspect) return;
+    setInspectPhotoState('closed');
+    setInspected({ label: f.label, inspect: f.inspect });
+  }, []);
+
+  const handleInspectHotspot = useCallback((hs: PanoHotspot) => {
+    setInspectPhotoState(hs.openSnapFile && !hs.closedSnapFile ? 'open' : 'closed');
+    setInspected({
+      label: hs.label,
+      inspect: hs.inspect,
+      openSnapFile: hs.openSnapFile,
+      closedSnapFile: hs.closedSnapFile ?? hs.inspect.snapFile,
+    });
   }, []);
 
   const handleTeleport = useCallback((x: number, z: number, yawDeg: number) => {
@@ -190,6 +471,26 @@ export default function HouseTour({ user }: Props) {
 
   const handleWebGLFailed = useCallback(() => setWebglOk(false), []);
 
+  const handleCloseModals = useCallback(() => {
+    setInspected(null);
+    setRawMediaView(null);
+    setCompareOpen(false);
+    setMemoOpen(false);
+    setSpecOpen(false);
+  }, []);
+
+  const updatedAt = data?.updatedAt ?? null;
+  const resolveSnapUrl = useCallback(
+    (file: string) => api.houseTourSnapUrl(file, updatedAt),
+    [updatedAt],
+  );
+
+  const cleanWarningText = useMemo(() => {
+    const raw = activeProperty?.pricing.warningText;
+    if (!raw) return '';
+    return raw.replace(/^(?:⚠️|⚠)\s*/u, '').trim();
+  }, [activeProperty?.pricing.warningText]);
+
   const comments: HouseTourComment[] = activeProperty ? (data?.commentsByProperty[activeProperty.id] ?? []) : [];
   const scores: HouseTourScore[] = activeProperty ? (data?.scoresByProperty[activeProperty.id] ?? []) : [];
   const myScore = scores.find(s => s.userId === user.id);
@@ -229,10 +530,10 @@ export default function HouseTour({ user }: Props) {
 
   return (
     <div className="htShell" data-no-tab-swipe>
-      {/* ── Top Bar: Back + 5-Property Instant Switcher ───────────────────────── */}
+      {/* ── Ultra-Slim Single-Row Top Bar: Back + 5-Property Switcher ─────────── */}
       <header className="htTopBar">
         <Link to="/all" className="htBackBtn" aria-label="전체 메뉴로 돌아가기">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
             <path d="M15 18l-6-6 6-6" />
           </svg>
         </Link>
@@ -251,7 +552,9 @@ export default function HouseTour({ user }: Props) {
               >
                 <span className="htSwitchName">{p.shortName}</span>
                 <span className={`htSwitchPrice ${p.pricing.mode}`}>
-                  {p.pricing.mode === 'starting_from' ? `부터 ${p.pricing.rentSgd.toLocaleString()}` : p.pricing.rentSgd.toLocaleString()}
+                  {p.pricing.mode === 'starting_from'
+                    ? `Starting ${p.pricing.rentSgd.toLocaleString()}`
+                    : `${p.pricing.rentSgd.toLocaleString()} ${p.pricing.mode === 'negotiable' ? '협상' : ''}`}
                 </span>
               </button>
             );
@@ -259,113 +562,103 @@ export default function HouseTour({ user }: Props) {
         </div>
       </header>
 
-      {/* ── Pricing, Orientation & Quick Action Ribbon ────────────────────────── */}
-      <div className="htInfoStrip">
-        <div className="htPriceBlock">
-          <strong className="htPriceVal">{fmtRent(activeProperty.pricing.rentSgd)}</strong>
-          <span className={`htPriceBadge ${activeProperty.pricing.mode}`}>
-            {activeProperty.pricing.badgeText}
-          </span>
-          {activeProperty.pricing.targetRangeText && (
-            <span className="htTargetHint">{activeProperty.pricing.targetRangeText}</span>
-          )}
-          <span className="htOrientChip">{activeProperty.solar.facingLabel}</span>
-          <span className="htAreaChip">{activeProperty.spec.areaSqft}sf · {currentRoom}</span>
-        </div>
-
-        <div className="htQuickBtns">
-          <button
-            type="button"
-            className={`htHudBtn${sunPanelOpen ? ' on' : ''}`}
-            onClick={() => setSunPanelOpen(v => !v)}
-            aria-pressed={sunPanelOpen}
-          >
-            ☀️ 일조
-          </button>
-          <button
-            type="button"
-            className={`htHudBtn${heatOverlay ? ' onHeat' : ''}`}
-            onClick={() => setHeatOverlay(v => !v)}
-            aria-pressed={heatOverlay}
-          >
-            🔥 열기
-          </button>
-          <button
-            type="button"
-            className={`htHudBtn${curtainsClosed ? ' on' : ''}`}
-            onClick={() => {
-              const next = !curtainsClosed;
-              setCurtainsClosed(next);
-              showActionToast(next ? '커튼·블라인드 닫힘 (직사광 차광)' : '커튼·블라인드 열림');
-            }}
-            aria-pressed={curtainsClosed}
-          >
-            {curtainsClosed ? '🪟 열기' : '🪟 차광'}
-          </button>
-          <button type="button" className="htHudBtn" onClick={() => setSpecOpen(true)}>
-            📋 스펙
-          </button>
-          <button type="button" className="htHudBtn" onClick={() => setCompareOpen(true)}>
-            ⚖️ 5선비교
-          </button>
-          <button type="button" className="htHudBtn" onClick={() => setMemoOpen(true)}>
-            💬 {comments.length > 0 ? comments.length : '메모'}
-          </button>
-        </div>
-      </div>
-
-      {/* Warning banner for Starting-From or Extreme West Sun */}
-      {activeProperty.pricing.warningText && (
-        <div className="htWarningBar" role="note">
-          ⚠️ {activeProperty.pricing.warningText}
-        </div>
-      )}
-
-      {/* ── Main 3D Interactive Viewport ──────────────────────────────────────── */}
+      {/* ── Main Interactive Viewport (88%+ Pure Unobstructed Matterport Space) ─ */}
       <div className="htStage">
-        {webglOk ? (
+        {effectiveMode === 'floorplan' ? (
+          <FloorplanModeView
+            property={activeProperty}
+            activeNodeId={activeNodeId}
+            solarState={solarState}
+            onEnterRoomNode={nodeId => {
+              setActiveNodeId(nodeId);
+              setMode('pano');
+            }}
+            onEnterRoomSpot={(x, z, yawDeg) => {
+              setMode('dollhouse');
+              handleTeleport(x, z, yawDeg);
+            }}
+          />
+        ) : webglOk ? (
           <Suspense
             fallback={
               <div className="htCentered htStageFallback">
                 <div className="htSpinner" />
-                <p className="htStateText">3D 공간 엔진 초기화 중…</p>
               </div>
             }
           >
-            <HouseTourCanvas
-              properties={data.properties}
-              activePropertyId={activeProperty.id}
-              sunHour={sunHour}
-              heatOverlay={heatOverlay}
-              curtainsClosed={curtainsClosed}
-              onSolarUpdate={setSolarState}
-              onRoomChange={setCurrentRoom}
-              onInspectFixture={setInspected}
-              onActionToast={showActionToast}
-              onWebGLFailed={handleWebGLFailed}
-              teleportReq={teleportReq}
-            />
+            {effectiveMode === 'pano' && hasPanoNodes ? (
+              <MatterportCanvas
+                property={activeProperty}
+                activeNodeId={activeNodeId}
+                sunHour={sunHour}
+                heatOverlay={heatOverlay}
+                curtainsClosed={curtainsClosed}
+                sunPanelOpen={sunPanelOpen}
+                showMinimap={showMinimap}
+                resolveSnapUrl={resolveSnapUrl}
+                onSelectNode={setActiveNodeId}
+                onSolarUpdate={setSolarState}
+                onRoomChange={setCurrentRoom}
+                onInspectHotspot={handleInspectHotspot}
+                onActionToast={showActionToast}
+                onSetMode={setMode}
+                onSetSunHour={setSunHour}
+                onSetHeatOverlay={setHeatOverlay}
+                onSetCurtainsClosed={setCurtainsClosed}
+                onSetSunPanelOpen={setSunPanelOpen}
+                onCloseModals={handleCloseModals}
+                onWebGLFailed={handleWebGLFailed}
+              />
+            ) : (
+              <HouseTourCanvas
+                properties={data.properties}
+                activePropertyId={activeProperty.id}
+                sunHour={sunHour}
+                heatOverlay={heatOverlay}
+                curtainsClosed={curtainsClosed}
+                sunPanelOpen={sunPanelOpen}
+                showMinimap={showMinimap}
+                resolveSnapUrl={resolveSnapUrl}
+                onSolarUpdate={setSolarState}
+                onRoomChange={setCurrentRoom}
+                onInspectFixture={handleInspectFixture}
+                onActionToast={showActionToast}
+                onCurtainsSync={setCurtainsClosed}
+                onSetSunHour={setSunHour}
+                onSetHeatOverlay={setHeatOverlay}
+                onSetSunPanelOpen={setSunPanelOpen}
+                onSetMode={setMode}
+                onCloseModals={handleCloseModals}
+                onWebGLFailed={handleWebGLFailed}
+                teleportReq={teleportReq}
+              />
+            )}
           </Suspense>
         ) : (
           <div className="htCentered htStageFallback">
-            <p className="htStateText">이 기기는 WebGL을 지원하지 않아 스펙·사진 보기로 전환합니다.</p>
-            <button type="button" className="htRetryBtn" onClick={() => setSpecOpen(true)}>매물 상세·사진 열기</button>
+            <button type="button" className="htRetryBtn" onClick={() => setSpecOpen(true)}>매물 상세 열기</button>
           </div>
         )}
 
-        {/* Quick Room Teleport & Fixture Jump Bar (top-left inside 3D stage) */}
-        <div className="htRoomBar" role="navigation" aria-label="방 빠른 이동">
-          {activeProperty.roomSpots.map(spot => (
-            <button
-              key={spot.id}
-              type="button"
-              className={`htRoomChip${currentRoom === spot.label ? ' cur' : ''}`}
-              onClick={() => handleTeleport(spot.x, spot.z, spot.yawDeg)}
-            >
-              {spot.label}
-            </button>
-          ))}
-        </div>
+        {/* Minimal Floating Top-Left Property/Room Pill (tap for full Spec & notes) */}
+        <button
+          type="button"
+          className="htFloatInfoPill"
+          onPointerDown={e => e.stopPropagation()}
+          onClick={() => setSpecOpen(true)}
+          aria-label="매물 상세 정보 보기"
+        >
+          <span className="htFloatRoom">{currentRoom}</span>
+          <span className="htFloatSep" aria-hidden="true">·</span>
+          <span className={`htFloatPrice ${activeProperty.pricing.mode}`}>
+            {activeProperty.pricing.mode === 'starting_from'
+              ? `Starting ${activeProperty.pricing.rentSgd.toLocaleString()}`
+              : `${activeProperty.pricing.rentSgd.toLocaleString()} ${activeProperty.pricing.mode === 'negotiable' ? '협상가능' : ''}`}
+          </span>
+          <span className="htFloatSep" aria-hidden="true">·</span>
+          <span className="htFloatFacing">{activeProperty.solar.facingLabel}</span>
+          {cleanWarningText && <span className="htFloatWarnDot" aria-hidden="true" />}
+        </button>
 
         {/* Action Toast Feedback */}
         {actionToast && (
@@ -374,12 +667,45 @@ export default function HouseTour({ user }: Props) {
           </div>
         )}
 
-        {/* ── Dynamic Sun-Path Slider Panel (07:00 ~ 19:30 SGT) ───────────────── */}
+        {/* ── Collapsible Matterport Highlight Reel (Photorealistic Room Filmstrip) */}
+        {effectiveMode === 'pano' && hasPanoNodes && reelOpen && !sunPanelOpen && (
+          <div
+            className="htHighlightReel"
+            onPointerDown={e => e.stopPropagation()}
+            role="navigation"
+            aria-label="공간 하이라이트"
+          >
+            {activeProperty.panoNodes!.map(node => {
+              const isCur = node.id === activeNodeId;
+              return (
+                <button
+                  key={node.id}
+                  type="button"
+                  className={`htReelCard${isCur ? ' active' : ''}`}
+                  onClick={() => {
+                    setActiveNodeId(node.id);
+                    setCurrentRoom(node.label);
+                  }}
+                >
+                  <img
+                    src={resolveSnapUrl(node.panoFile)}
+                    alt={node.label}
+                    className="htReelThumb"
+                    loading="lazy"
+                  />
+                  <span className="htReelLabel">{node.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* ── Expandable Sun-Path Slider Panel (collapsed by default until ☀️ tapped) */}
         {sunPanelOpen && (
           <div className="htSunPanel" onPointerDown={e => e.stopPropagation()}>
             <div className="htSunHeader">
               <div className="htSunTitleRow">
-                <span className="htSunTime">☀️ {formatHour(sunHour)} SGT</span>
+                <span className="htSunTime">☀️ {formatHour(sunHour)}</span>
                 {solarState && (
                   <span className={`htSolarBadge ${solarState.statusTone}`}>
                     {solarState.statusLabel}
@@ -402,6 +728,14 @@ export default function HouseTour({ user }: Props) {
                     {pr.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  className="htSunCloseBtn"
+                  onClick={() => setSunPanelOpen(false)}
+                  aria-label="일조 닫기"
+                >
+                  ✕
+                </button>
               </div>
             </div>
 
@@ -413,20 +747,149 @@ export default function HouseTour({ user }: Props) {
               step={0.1}
               value={sunHour}
               onChange={e => setSunHour(Number(e.target.value))}
-              aria-label="싱가포르 시간대별 일조량 시뮬레이션"
+              aria-label="일조 시뮬레이션"
             />
 
             {solarState && (
               <div className="htSolarMetrics">
-                <span>고도 {solarState.altitudeDeg}° · 방위 {solarState.azimuthDeg}°</span>
                 <span>유입 {solarState.penetrationMeters}m</span>
                 <span>눈부심 {solarState.glareIndex}%</span>
                 <span>열기 {solarState.heatGainWm2}W/m²</span>
-                <span>{solarState.indoorLux.toLocaleString()}lx</span>
+                <span className="htSolarMetricExtra">{solarState.indoorLux.toLocaleString()}lx</span>
               </div>
             )}
           </div>
         )}
+
+        {/* ── Clean Matterport Icon-Only Bottom Floating Dock ─────────────────── */}
+        <div className="htBottomDock" onPointerDown={e => e.stopPropagation()} role="toolbar" aria-label="투어 컨트롤">
+          <div className="htModeSeg" role="tablist" aria-label="보기 모드">
+            {hasPanoNodes && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveMode === 'pano'}
+                aria-label="실사 360°"
+                title="실사 360°"
+                className={`htDockIconBtn${effectiveMode === 'pano' ? ' active' : ''}`}
+                onClick={() => setMode('pano')}
+              >
+                🚶
+              </button>
+            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveMode === 'dollhouse'}
+              aria-label="3D 돌하우스"
+              title="3D 돌하우스"
+              className={`htDockIconBtn${effectiveMode === 'dollhouse' ? ' active' : ''}`}
+              onClick={() => setMode('dollhouse')}
+            >
+              🏠
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveMode === 'floorplan'}
+              aria-label="평면도"
+              title="평면도"
+              className={`htDockIconBtn${effectiveMode === 'floorplan' ? ' active' : ''}`}
+              onClick={() => setMode('floorplan')}
+            >
+              📐
+            </button>
+          </div>
+
+          <span className="htDockDiv" aria-hidden="true" />
+
+          {effectiveMode === 'pano' && hasPanoNodes && (
+            <button
+              type="button"
+              className={`htDockIconBtn${reelOpen && !sunPanelOpen ? ' on' : ''}`}
+              aria-pressed={reelOpen && !sunPanelOpen}
+              aria-label="공간 하이라이트"
+              title="공간 하이라이트"
+              onClick={() => {
+                setSunPanelOpen(false);
+                setReelOpen(v => !v);
+              }}
+            >
+              🎞️
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`htDockIconBtn${sunPanelOpen ? ' on' : ''}`}
+            aria-pressed={sunPanelOpen}
+            aria-label={`일조 ${formatHour(sunHour)}`}
+            title={`일조 ${formatHour(sunHour)}`}
+            onClick={() => setSunPanelOpen(v => !v)}
+          >
+            ☀️
+          </button>
+
+          <button
+            type="button"
+            className={`htDockIconBtn${heatOverlay ? ' onHeat' : ''}`}
+            aria-pressed={heatOverlay}
+            aria-label="열기 지도"
+            title="열기 지도"
+            onClick={() => setHeatOverlay(v => !v)}
+          >
+            🔥
+          </button>
+
+          <button
+            type="button"
+            className={`htDockIconBtn${curtainsClosed ? ' on' : ''}`}
+            aria-pressed={curtainsClosed}
+            aria-label={curtainsClosed ? '커튼 열기' : '커튼 닫기'}
+            title={curtainsClosed ? '커튼 열기' : '커튼 닫기'}
+            onClick={() => {
+              const next = !curtainsClosed;
+              setCurtainsClosed(next);
+              showActionToast(next ? '차광 ON' : '차광 OFF');
+            }}
+          >
+            🪟
+          </button>
+
+          {effectiveMode !== 'floorplan' && (
+            <button
+              type="button"
+              className={`htDockIconBtn${showMinimap ? ' on' : ''}`}
+              aria-pressed={showMinimap}
+              aria-label="미니맵"
+              title="미니맵"
+              onClick={() => setShowMinimap(v => !v)}
+            >
+              🗺️
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="htDockIconBtn"
+            aria-label="5선 비교"
+            title="5선 비교"
+            onClick={() => setCompareOpen(true)}
+          >
+            ⚖️
+          </button>
+
+          <button
+            type="button"
+            className="htDockIconBtn htDockBadgeWrap"
+            aria-label="가족 메모"
+            title="가족 메모"
+            onClick={() => setMemoOpen(true)}
+          >
+            💬
+            {comments.length > 0 && <span className="htDockCount">{comments.length}</span>}
+          </button>
+        </div>
       </div>
 
       {/* ── Fixture Inspection Popup Sheet (Real Viewing Photo + Condition + Compare) */}
@@ -448,15 +911,56 @@ export default function HouseTour({ user }: Props) {
               {inspected.inspect.brand && <span className="htBrandBadge">{inspected.inspect.brand}</span>}
             </div>
 
-            {inspected.inspect.snapFile && (
-              <div className="htInspectPhotoWrap">
-                <img
-                  src={api.houseTourSnapUrl(inspected.inspect.snapFile, data.updatedAt)}
-                  alt={inspected.inspect.title}
-                  className="htInspectPhoto"
-                />
-              </div>
-            )}
+            {(() => {
+              const hasDualPhoto = Boolean(
+                inspected.openSnapFile &&
+                  inspected.closedSnapFile &&
+                  inspected.openSnapFile !== inspected.closedSnapFile,
+              );
+              const activeSnap =
+                hasDualPhoto
+                  ? inspectPhotoState === 'open'
+                    ? inspected.openSnapFile
+                    : inspected.closedSnapFile
+                  : inspected.openSnapFile || inspected.closedSnapFile || inspected.inspect.snapFile;
+
+              return (
+                <>
+                  {hasDualPhoto && (
+                    <div className="htInspectStateToggle" role="tablist" aria-label="설비 열림·닫힘 실사 상태 전환">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={inspectPhotoState === 'closed'}
+                        className={`htStateTab${inspectPhotoState === 'closed' ? ' active' : ''}`}
+                        onClick={() => setInspectPhotoState('closed')}
+                      >
+                        🚪 닫힘 / 외관 실사
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={inspectPhotoState === 'open'}
+                        className={`htStateTab${inspectPhotoState === 'open' ? ' active' : ''}`}
+                        onClick={() => setInspectPhotoState('open')}
+                      >
+                        ✨ 열림 / 내부 실사
+                      </button>
+                    </div>
+                  )}
+
+                  {activeSnap && (
+                    <div className="htInspectPhotoWrap">
+                      <img
+                        src={api.houseTourSnapUrl(activeSnap, data.updatedAt)}
+                        alt={inspected.inspect.title}
+                        className="htInspectPhoto"
+                      />
+                    </div>
+                  )}
+                </>
+              );
+            })()}
 
             <p className="htInspectSummary">{inspected.inspect.summary}</p>
             {inspected.inspect.compareNote && (
@@ -556,6 +1060,12 @@ export default function HouseTour({ user }: Props) {
               <p>{activeProperty.pricing.marketNote}</p>
             </div>
 
+            {cleanWarningText && (
+              <div className="htSpecWarnBox" role="note">
+                ⚠️ {cleanWarningText}
+              </div>
+            )}
+
             <div className="htSpecSection">
               <h3>핵심 설비 체크 (누르면 3D 검수 팝업)</h3>
               <div className="htFixtureChips">
@@ -566,7 +1076,7 @@ export default function HouseTour({ user }: Props) {
                     className={`htFixtureChip ${f.inspect ? CONDITION_META[f.inspect.condition].cls : ''}`}
                     onClick={() => {
                       setSpecOpen(false);
-                      setInspected(f);
+                      handleInspectFixture(f);
                     }}
                   >
                     <span>{f.label}</span>
