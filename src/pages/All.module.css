@@ -135,6 +135,11 @@
   color: var(--color-info);
 }
 
+.toneHouseTour {
+  background: linear-gradient(135deg, rgba(2, 132, 199, 0.16), rgba(37, 99, 235, 0.22));
+  color: #0284C7;
+}
+
 .toneDocs {
   background: rgba(92, 64, 140, 0.1);
   color: #5C408C;

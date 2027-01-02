@@ -1,4 +1,5 @@
 import type { CookState } from './lib/cookRank';
+import type { HouseTourComment, HouseTourData, HouseTourScore } from './components/housetour/types';
 
 const BASE = '/api';
 
@@ -1569,6 +1570,22 @@ export const api = {
   // v = 자료의 updatedAt. 사진을 갈아 끼우면 주소가 바뀌어 1년 캐시를 새로 받는다.
   housingPhotoUrl: (file: string, v: string | null) =>
     `${BASE}/housing/photos/${encodeURIComponent(file)}${v ? `?v=${encodeURIComponent(v)}` : ''}`,
+  // 3D 집 투어 (승하·하람 전용 — 다른 계정은 404)
+  getHouseTour: () => request<HouseTourData>('/house-tour/data'),
+  houseTourSnapUrl: (file: string, v: string | null) =>
+    `${BASE}/house-tour/snaps/${encodeURIComponent(file)}${v ? `?v=${encodeURIComponent(v)}` : ''}`,
+  addHouseTourComment: (propertyId: string, text: string, roomLabel = '') =>
+    request<{ comment: HouseTourComment }>(`/house-tour/properties/${encodeURIComponent(propertyId)}/comments`, {
+      method: 'POST',
+      body: JSON.stringify({ text, roomLabel }),
+    }),
+  deleteHouseTourComment: (commentId: number) =>
+    request<{ ok: boolean }>(`/house-tour/comments/${commentId}`, { method: 'DELETE' }),
+  setHouseTourScore: (propertyId: string, score: number, verdict = '') =>
+    request<{ scores: HouseTourScore[] }>(`/house-tour/properties/${encodeURIComponent(propertyId)}/score`, {
+      method: 'PUT',
+      body: JSON.stringify({ score, verdict }),
+    }),
   // 집밥 월드컵 (승하·하람 전용)
   getCooking: () => request<CookingData>('/cooking'),
   saveCookingState: (rev: number, state: CookState | null) =>

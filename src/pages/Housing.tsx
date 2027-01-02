@@ -411,6 +411,26 @@ export default function Housing({ user }: Props) {
             <h1 className="hs-title">집 구하기</h1>
             {data?.updatedAt && <span className="hs-updated">{fmtUpdatedAt(data.updatedAt)} 기준</span>}
           </div>
+          <Link
+            to="/house-tour"
+            style={{
+              marginLeft: 'auto',
+              minHeight: 38,
+              padding: '0 12px',
+              borderRadius: 10,
+              background: 'linear-gradient(135deg, #0284c7, #2563eb)',
+              color: '#fff',
+              fontWeight: 700,
+              fontSize: 12.5,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              textDecoration: 'none',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            🧊 3D 집 투어
+          </Link>
         </div>
         <p className="hs-notice">매물은 며칠이면 나갑니다. 원문에서 아직 있는지 확인하세요.</p>
       </header>

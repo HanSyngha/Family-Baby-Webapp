@@ -25,6 +25,8 @@ const King = lazy(() => import('../../pages/King'));
 const Mood = lazy(() => import('../../pages/Mood'));
 // 집 구하기는 승하·하람만 쓰므로 별도 청크 — 지도(Leaflet)는 그 안에서 또 따로 받는다.
 const Housing = lazy(() => import('../../pages/Housing'));
+// 3D 집 투어 (승하·하람 전용) — Three.js 3D 시뮬레이터 별도 청크.
+const HouseTour = lazy(() => import('../../pages/HouseTour'));
 // 문서는 승하·하람만 쓰므로 별도 청크 — PDF 보기(pdf.js)는 그 안에서 또 따로 받는다.
 const Docs = lazy(() => import('../../pages/Docs'));
 // 나들이 이용권 지도(가든스 바이 더 베이·만다이) — 별도 청크.
@@ -74,6 +76,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/home', label: '홈', icon: HomeIcon },
   { path: '/gallery', label: '갤러리', icon: GalleryIcon },
   { path: '/schedule', label: '일정', icon: CalendarIcon },
+  { path: '/house-tour', label: '3D 집 투어', description: '오늘 본 집 5선 · 1인칭 3D 공간 시뮬레이터', icon: HouseTourIcon, housingOnly: true, archived: true },
   { path: '/immigration', label: '이민', description: '싱가포르 이주 안건·할 일', icon: ImmigrationIcon, immigrationOnly: true, archived: true },
   { path: '/ledger', label: '가계부', description: '싱가포르 생활비 지출 (SGD)', icon: LedgerIcon, ledgerOnly: true, archived: true },
   { path: '/mart', label: '마트 분석', description: '영수증별 마트 물가 비교', icon: MartIcon, martOnly: true, archived: true },
@@ -628,6 +631,10 @@ export default function AppShell({ user, onLogout }: Props) {
               element={canHousing ? <Suspense fallback={null}><Housing user={user} /></Suspense> : <Navigate to="/all" replace />}
             />
             <Route
+              path="house-tour/*"
+              element={canHousing ? <Suspense fallback={null}><HouseTour user={user} /></Suspense> : <Navigate to="/all" replace />}
+            />
+            <Route
               path="docs/*"
               element={canDocs ? <Suspense fallback={null}><Docs user={user} /></Suspense> : <Navigate to="/all" replace />}
             />
@@ -758,6 +765,16 @@ function HousingIcon({ active }: IconProps) {
       <path d="M5 9v10.5a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V9" {...fillIf(active)} />
       <circle cx="11.5" cy="14" r="2.6" />
       <path d="m13.4 15.9 2.1 2.1" />
+    </svg>
+  );
+}
+
+function HouseTourIcon({ active }: IconProps) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 2.8 3.5 7.4v9.2L12 21.2l8.5-4.6V7.4L12 2.8z" {...fillIf(active)} />
+      <path d="M3.5 7.4 12 12l8.5-4.6" />
+      <path d="M12 12v9.2" />
     </svg>
   );
 }

@@ -4,6 +4,7 @@ import fs from 'fs';
 import { reconcilePeanutReferences } from './peanut-sync.js';
 import { ADMIN_USER_IDS } from './admins.js';
 import { HOUSING_SCHEMA } from './housing.js';
+import { HOUSE_TOUR_SCHEMA } from './house-tour.js';
 import { DOCS_SCHEMA, migrateDocsSchema } from './docs.js';
 import { COOK_SCHEMA } from './cooking.js';
 
@@ -1130,6 +1131,13 @@ try {
 try {
   db.exec(HOUSING_SCHEMA);
 } catch (e) { console.error('[DB] housing schema error:', e); }
+
+// ============================================================
+// 3D 집 투어 (관리자 2명 전용) — 매물별 가족 공유 코멘트·평점. 3D 씬 자료는 data/house-tour/.
+// ============================================================
+try {
+  db.exec(HOUSE_TOUR_SCHEMA);
+} catch (e) { console.error('[DB] house-tour schema error:', e); }
 
 // ============================================================
 // 문서 (관리자 2명 전용) — 중요 문서·보고서. 파일 자체는 data/docs/ (갤러리 originals와 분리).

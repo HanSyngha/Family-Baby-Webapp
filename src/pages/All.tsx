@@ -14,6 +14,7 @@ function toneClassFor(path: string): string {
   if (path === '/king') return styles.toneKing;
   if (path === '/mood') return styles.toneMood;
   if (path === '/housing') return styles.toneHousing;
+  if (path === '/house-tour') return styles.toneHouseTour;
   if (path === '/docs') return styles.toneDocs;
   if (path === '/cooking') return styles.toneCooking;
   if (path === '/outings') return styles.toneOutings;
