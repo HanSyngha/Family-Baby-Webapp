@@ -1570,6 +1570,18 @@ export const api = {
   // v = 자료의 updatedAt. 사진을 갈아 끼우면 주소가 바뀌어 1년 캐시를 새로 받는다.
   housingPhotoUrl: (file: string, v: string | null) =>
     `${BASE}/housing/photos/${encodeURIComponent(file)}${v ? `?v=${encodeURIComponent(v)}` : ''}`,
+  // 뷰잉기록 (승하·하람 전용)
+  getHousingViewings: () => request<{ viewings: HousingViewing[] }>('/housing/viewings'),
+  setHousingViewingMemo: (id: number, text: string) =>
+    request<{ viewing: HousingViewing }>(`/housing/viewings/${id}/memo`, { method: 'PUT', body: JSON.stringify({ text }) }),
+  housingViewingVideoUrl: (id: number, v?: number) =>
+    `${BASE}/housing/viewings/${id}/video${v ? `?v=${v}` : ''}`,
+  housingViewingPosterUrl: (id: number, v?: number) =>
+    `${BASE}/housing/viewings/${id}/poster${v ? `?v=${v}` : ''}`,
+  housingViewingMediaThumbUrl: (viewingId: number, mediaId: number) =>
+    `${BASE}/housing/viewings/${viewingId}/media/${mediaId}/thumb`,
+  housingViewingMediaFileUrl: (viewingId: number, mediaId: number) =>
+    `${BASE}/housing/viewings/${viewingId}/media/${mediaId}/file`,
   // 3D 집 투어 (승하·하람 전용 — 다른 계정은 404)
   getHouseTour: () => request<HouseTourData>('/house-tour/data'),
   houseTourSnapUrl: (file: string, v: string | null) =>
@@ -1977,6 +1989,43 @@ export interface HousingData {
   listings: HousingListing[];
   picks: Record<string, HousingPick>;
   gone: HousingGone[];
+}
+
+export interface HousingViewingChapter {
+  time: number;
+  label: string;
+}
+
+export interface HousingViewingMedia {
+  id: number;
+  type: 'image' | 'video';
+  width: number | null;
+  height: number | null;
+  duration: number | null;
+  createdAt: string;
+}
+
+export interface HousingViewing {
+  id: number;
+  code: string;
+  pgId: string;
+  name: string;
+  viewedAt: string;
+  price: string;
+  specs: string;
+  memo: string;
+  mediaIds: number[];
+  media: HousingViewingMedia[];
+  tourVideo: string;
+  tourVideoReady: boolean;
+  tourVideoSize: number;
+  tourVideoVersion: number;
+  tourPosterReady: boolean;
+  tourChapters: HousingViewingChapter[];
+  tourSummary: string;
+  sortOrder: number;
+  updatedByName: string | null;
+  updatedAt: string;
 }
 
 // ============================================================

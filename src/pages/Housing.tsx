@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   api,
   ApiError,
@@ -10,6 +10,7 @@ import {
   type HousingListing,
   type HousingPick,
   type HousingShuttleLeg,
+  type HousingViewing,
   type User,
 } from '../api';
 import { useBackClose } from '../hooks/useBackClose';
@@ -24,6 +25,7 @@ import {
   fmtBuilt, fmtCommute, fmtKrw, fmtMonthDay, fmtMrt, fmtSgd, fmtSize, fmtUpdatedAt, fmtWalk,
   nowKst, safeUrl, shopsTotal, shortName,
 } from '../components/housing/format';
+import ViewingLog from '../components/housing/ViewingLog';
 import './Housing.css';
 
 // 지도는 '지도'로 바꿀 때만 받는다(Leaflet 포함).
@@ -90,6 +92,11 @@ interface Props {
 }
 
 export default function Housing({ user }: Props) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const mainTab: 'listings' | 'viewings' = searchParams.get('tab') === 'viewings' ? 'viewings' : 'listings';
+  const [viewings, setViewings] = useState<HousingViewing[]>([]);
+  const [viewingsStatus, setViewingsStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [viewingsError, setViewingsError] = useState('');
   const [data, setData] = useState<HousingData | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMsg, setErrorMsg] = useState('');
@@ -141,6 +148,46 @@ export default function Housing({ user }: Props) {
   }, []);
 
   useEffect(() => { void load(false); }, [load]);
+
+  const loadViewings = useCallback(async (silent: boolean) => {
+    if (!silent) setViewingsStatus('loading');
+    try {
+      const res = await api.getHousingViewings();
+      setViewings(res.viewings);
+      setViewingsStatus('ready');
+    } catch (err) {
+      if (silent && viewings.length > 0) return;
+      setViewingsError(err instanceof ApiError && err.status === 0 ? '서버에 연결할 수 없어요' : '잠시 후 다시 시도해 주세요.');
+      setViewingsStatus('error');
+    }
+  }, [viewings.length]);
+
+  useEffect(() => { void loadViewings(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const setMainTab = useCallback((next: 'listings' | 'viewings') => {
+    setSearchParams(prev => {
+      const p = new URLSearchParams(prev);
+      if (next === 'viewings') p.set('tab', 'viewings');
+      else p.delete('tab');
+      return p;
+    }, { replace: true });
+  }, [setSearchParams]);
+
+  const listingIdSet = useMemo(() => new Set((data?.listings ?? []).map(l => String(l.id))), [data?.listings]);
+
+  const updateViewing = useCallback((updated: HousingViewing) => {
+    setViewings(prev => prev.map(v => (v.id === updated.id ? updated : v)));
+  }, []);
+
+  const jumpToListingByPgId = useCallback((pgId: string) => {
+    setMainTab('listings');
+    setStarredOnly(false);
+    setView('list');
+    const idx = (data?.listings ?? []).findIndex(l => String(l.id) === pgId);
+    pendingScroll.current = pgId;
+    if (idx >= 0) setRenderCount(c => Math.max(c, Math.ceil((idx + 1) / PAGE) * PAGE));
+  }, [data?.listings, setMainTab]);
+
   useEffect(() => {
     const onVisible = () => { if (document.visibilityState === 'visible') void load(true); };
     document.addEventListener('visibilitychange', onVisible);
@@ -433,7 +480,40 @@ export default function Housing({ user }: Props) {
           </Link>
         </div>
         <p className="hs-notice">매물은 며칠이면 나갑니다. 원문에서 아직 있는지 확인하세요.</p>
+        <div className="hs-segment" role="tablist" aria-label="집 구하기 탭" style={{ marginTop: 12 }}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mainTab === 'listings'}
+            className={`hs-segBtn ${mainTab === 'listings' ? 'hs-segBtnOn' : ''}`}
+            onClick={() => setMainTab('listings')}
+          >
+            매물 후보
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mainTab === 'viewings'}
+            className={`hs-segBtn ${mainTab === 'viewings' ? 'hs-segBtnOn' : ''}`}
+            onClick={() => setMainTab('viewings')}
+          >
+            뷰잉기록{viewings.length > 0 ? ` (${viewings.length})` : ''}
+          </button>
+        </div>
       </header>
+
+      {mainTab === 'viewings' ? (
+        <ViewingLog
+          viewings={viewings}
+          status={viewingsStatus}
+          errorMsg={viewingsError}
+          listingIds={listingIdSet}
+          onRetry={() => void loadViewings(false)}
+          onUpdate={updateViewing}
+          onJumpListing={jumpToListingByPgId}
+        />
+      ) : (
+        <>
 
       {status === 'loading' && !data && <SkeletonList />}
 
@@ -670,6 +750,9 @@ export default function Housing({ user }: Props) {
               onOpenMemo={openMemo}
             />
           )}
+        </>
+      )}
+
         </>
       )}
 

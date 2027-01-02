@@ -14,5 +14,11 @@ export const HOUSING_DIR = process.env.HOUSING_DIR
   : path.resolve('data', 'housing');
 
 export function registerHousingRoutes(app: FastifyInstance) {
-  registerHousingApi(app, { db, dir: HOUSING_DIR, authenticate });
+  registerHousingApi(app, {
+    db,
+    dir: HOUSING_DIR,
+    viewingsDir: path.resolve('data', 'housing-viewings'),
+    dataDir: path.resolve('data'),
+    authenticate,
+  });
 }

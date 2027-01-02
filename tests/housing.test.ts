@@ -77,11 +77,11 @@ async function fixture(t: TestContext) {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  const call = (method: 'GET' | 'PUT', url: string, user?: number, body?: unknown) =>
+  const call = (method: 'GET' | 'PUT' | 'POST' | 'PATCH' | 'DELETE', url: string, user?: number, body?: unknown, headers?: Record<string, string>) =>
     app.inject({
       method,
       url,
-      headers: user === undefined ? {} : { 'x-test-user': String(user) },
+      headers: { ...(user === undefined ? {} : { 'x-test-user': String(user) }), ...(headers || {}) },
       ...(body === undefined ? {} : { payload: body as any }),
     });
 
@@ -277,4 +277,72 @@ test('a broken file with nothing cached is a 503, not a crash', async t => {
   writeListings('not json', 5);
   const res = await call('GET', '/api/housing/listings', 1);
   assert.equal(res.statusCode, 503);
+});
+
+test('housing viewings CRUD, memo, permissions, and video range streaming', async t => {
+  const { dir, call } = await fixture(t);
+  const viewingsDir = path.join(path.dirname(dir), 'housing-viewings');
+  fs.mkdirSync(viewingsDir, { recursive: true });
+  fs.writeFileSync(path.join(viewingsDir, 'demo_tour.mp4'), '0123456789ABCDEF');
+  fs.writeFileSync(path.join(viewingsDir, 'demo_tour.jpg'), 'fakejpg');
+  t.after(() => fs.rmSync(viewingsDir, { recursive: true, force: true }));
+
+  // non-admin / unauth blocked
+  assert.equal((await call('GET', '/api/housing/viewings')).statusCode, 401);
+  assert.equal((await call('GET', '/api/housing/viewings', 5)).statusCode, 404);
+  assert.equal((await call('POST', '/api/housing/viewings', 5, { name: 'X', viewedAt: '2027-01-01 10:00' })).statusCode, 404);
+
+  // create
+  const created = await call('POST', '/api/housing/viewings', 1, {
+    code: 'D01',
+    pgId: '900001',
+    name: 'Sample Tower',
+    viewedAt: '2027-01-02 10:00',
+    price: 'S$5,000',
+    specs: '2BR · 900 sqft',
+    memo: '초기 메모',
+    mediaIds: [101, 102],
+    sortOrder: 1,
+  });
+  assert.equal(created.statusCode, 201);
+  const id = created.json().id;
+  assert.equal(created.json().viewing.name, 'Sample Tower');
+
+  // patch tour video + chapters + summary
+  const patched = await call('PATCH', `/api/housing/viewings/${id}`, 1, {
+    tourVideo: 'demo_tour.mp4',
+    tourChapters: [{ time: 5, label: '주방' }, { time: 0, label: '거실' }],
+    tourSummary: '원본 2편 → 1편',
+  });
+  assert.equal(patched.statusCode, 200);
+  const v = patched.json().viewing;
+  assert.equal(v.tourVideoReady, true);
+  assert.equal(v.tourPosterReady, true);
+  assert.equal(v.tourChapters[0].label, '거실');
+
+  // list
+  const list = (await call('GET', '/api/housing/viewings', 3)).json().viewings;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].memo, '초기 메모');
+
+  // memo update
+  const memoRes = await call('PUT', `/api/housing/viewings/${id}/memo`, 3, { text: '아내 메모' });
+  assert.equal(memoRes.statusCode, 200);
+  assert.equal(memoRes.json().viewing.memo, '아내 메모');
+  assert.equal(memoRes.json().viewing.updatedByName, '영희');
+
+  // video range 206
+  const rangeRes = await call('GET', `/api/housing/viewings/${id}/video`, 1, undefined, { range: 'bytes=2-5' });
+  assert.equal(rangeRes.statusCode, 206);
+  assert.equal(rangeRes.headers['content-range'], 'bytes 2-5/16');
+  assert.equal(rangeRes.body, '2345');
+
+  // poster
+  const posterRes = await call('GET', `/api/housing/viewings/${id}/poster`, 1);
+  assert.equal(posterRes.statusCode, 200);
+  assert.equal(posterRes.body, 'fakejpg');
+
+  // delete
+  assert.equal((await call('DELETE', `/api/housing/viewings/${id}`, 1)).statusCode, 200);
+  assert.equal((await call('GET', '/api/housing/viewings', 1)).json().viewings.length, 0);
 });

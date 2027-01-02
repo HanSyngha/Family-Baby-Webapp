@@ -39,12 +39,34 @@ export const HOUSING_SCHEMA = `
     url TEXT,
     lastSeenAt TEXT
   );
+
+  CREATE TABLE IF NOT EXISTS housing_viewings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL DEFAULT '',
+    pgId TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL,
+    viewedAt TEXT NOT NULL,
+    price TEXT NOT NULL DEFAULT '',
+    specs TEXT NOT NULL DEFAULT '',
+    memo TEXT NOT NULL DEFAULT '',
+    mediaIds TEXT NOT NULL DEFAULT '[]',
+    tourVideo TEXT NOT NULL DEFAULT '',
+    tourChapters TEXT NOT NULL DEFAULT '[]',
+    tourSummary TEXT NOT NULL DEFAULT '',
+    sortOrder INTEGER NOT NULL DEFAULT 0,
+    updatedBy INTEGER,
+    createdAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours')),
+    updatedAt TEXT NOT NULL DEFAULT (datetime('now', '+9 hours'))
+  );
 `;
 
 export const MEMO_MAX = 500;
+export const VIEWING_MEMO_MAX = 2000;
 
 const PHOTO_FILE_RE = /^[A-Za-z0-9_-]+\.webp$/;
 const LISTING_ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
+const VIEWING_VIDEO_RE = /^[A-Za-z0-9._-]{1,120}\.mp4$/;
+const VIEWING_POSTER_RE = /^[A-Za-z0-9._-]{1,120}\.(jpg|webp)$/;
 
 export function isValidHousingPhotoFile(file: unknown): file is string {
   return typeof file === 'string' && PHOTO_FILE_RE.test(file);
@@ -262,8 +284,190 @@ export function createHousingStore(db: Db, dir: string) {
   return { current, picks, pickFor, gone, isKnown, setStar, setMemo, photoPath };
 }
 
-export function registerHousingApi(app: FastifyInstance, deps: { db: Db; dir: string; authenticate: PreHandler }) {
+export function registerHousingApi(
+  app: FastifyInstance,
+  deps: { db: Db; dir: string; viewingsDir?: string; dataDir?: string; authenticate: PreHandler },
+) {
   const store = createHousingStore(deps.db, deps.dir);
+  const viewingsDir = deps.viewingsDir ?? path.join(path.dirname(deps.dir), 'housing-viewings');
+  const dataDir = deps.dataDir ?? path.dirname(deps.dir);
+
+  function streamFileWithRange(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    fullPath: string,
+    contentType: string,
+    cacheControl: string,
+  ) {
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(fullPath);
+      if (!stat.isFile()) return reply.code(404).send({ error: 'Not found' });
+    } catch {
+      return reply.code(404).send({ error: 'Not found' });
+    }
+    const size = stat.size;
+    const range = request.headers.range;
+    if (range) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+      if (!m) {
+        reply.header('Content-Range', `bytes */${size}`);
+        return reply.code(416).send();
+      }
+      let start: number;
+      let end: number;
+      if (m[1] === '' && m[2] !== '') {
+        const suffix = Number(m[2]);
+        start = Math.max(0, size - suffix);
+        end = size - 1;
+      } else {
+        start = m[1] ? Number(m[1]) : 0;
+        end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= size) {
+        reply.header('Content-Range', `bytes */${size}`);
+        return reply.code(416).send();
+      }
+      reply.code(206).headers({
+        'Content-Type': contentType,
+        'Content-Length': String(end - start + 1),
+        'Content-Range': `bytes ${start}-${end}/${size}`,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': cacheControl,
+      });
+      return reply.send(fs.createReadStream(fullPath, { start, end }));
+    }
+    reply.headers({
+      'Content-Type': contentType,
+      'Content-Length': String(size),
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': cacheControl,
+    });
+    return reply.send(fs.createReadStream(fullPath));
+  }
+
+  function safeParseJsonArray(raw: unknown): any[] {
+    if (typeof raw !== 'string') return Array.isArray(raw) ? raw : [];
+    try {
+      const p = JSON.parse(raw);
+      return Array.isArray(p) ? p : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function normalizeMediaIds(raw: unknown): number[] {
+    const arr = safeParseJsonArray(raw);
+    const out: number[] = [];
+    const seen = new Set<number>();
+    for (const v of arr) {
+      const n = Number(v);
+      if (Number.isInteger(n) && n > 0 && !seen.has(n)) {
+        seen.add(n);
+        out.push(n);
+      }
+    }
+    return out;
+  }
+
+  function normalizeChapters(raw: unknown): { time: number; label: string }[] {
+    const arr = safeParseJsonArray(raw);
+    const out: { time: number; label: string }[] = [];
+    for (const c of arr) {
+      if (!c || typeof c !== 'object') continue;
+      const t = Number((c as any).time);
+      const label = typeof (c as any).label === 'string' ? (c as any).label.trim().slice(0, 80) : '';
+      if (Number.isFinite(t) && t >= 0 && label) out.push({ time: Math.round(t * 10) / 10, label });
+    }
+    return out.sort((a, b) => a.time - b.time);
+  }
+
+  function hasMediaTable(): boolean {
+    try {
+      return !!deps.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='media'").get();
+    } catch {
+      return false;
+    }
+  }
+
+  function formatViewing(row: any, mediaMap?: Map<number, any>) {
+    const mediaIds = normalizeMediaIds(row.mediaIds);
+    const media = mediaIds
+      .map(id => mediaMap?.get(id))
+      .filter((m): m is NonNullable<typeof m> => !!m)
+      .map(m => ({
+        id: m.id,
+        type: m.type === 'video' ? 'video' : 'image',
+        width: m.width ?? null,
+        height: m.height ?? null,
+        duration: m.duration ?? null,
+        createdAt: m.createdAt ?? '',
+      }));
+
+    const tourVideo = typeof row.tourVideo === 'string' && VIEWING_VIDEO_RE.test(row.tourVideo) ? row.tourVideo : '';
+    let tourVideoReady = false;
+    let tourVideoSize = 0;
+    let tourVideoVersion = 0;
+    let tourPosterReady = false;
+    if (tourVideo) {
+      try {
+        const st = fs.statSync(path.join(viewingsDir, tourVideo));
+        if (st.isFile()) {
+          tourVideoReady = true;
+          tourVideoSize = st.size;
+          tourVideoVersion = Math.floor(st.mtimeMs);
+        }
+      } catch {}
+      const posterName = tourVideo.replace(/\.mp4$/, '.jpg');
+      if (VIEWING_POSTER_RE.test(posterName)) {
+        try {
+          tourPosterReady = fs.statSync(path.join(viewingsDir, posterName)).isFile();
+        } catch {}
+      }
+    }
+
+    return {
+      id: row.id as number,
+      code: (row.code || '') as string,
+      pgId: (row.pgId || '') as string,
+      name: (row.name || '') as string,
+      viewedAt: (row.viewedAt || '') as string,
+      price: (row.price || '') as string,
+      specs: (row.specs || '') as string,
+      memo: (row.memo || '') as string,
+      mediaIds,
+      media,
+      tourVideo,
+      tourVideoReady,
+      tourVideoSize,
+      tourVideoVersion,
+      tourPosterReady,
+      tourChapters: normalizeChapters(row.tourChapters),
+      tourSummary: (row.tourSummary || '') as string,
+      sortOrder: Number(row.sortOrder) || 0,
+      updatedByName: row.updatedBy != null ? formatShortName(row.updatedByName ?? null, row.updatedBy) : null,
+      updatedAt: (row.updatedAt || '') as string,
+    };
+  }
+
+  function loadViewingById(id: number) {
+    const row = deps.db.prepare(`
+      SELECT v.*, u.name AS updatedByName
+      FROM housing_viewings v
+      LEFT JOIN users u ON u.id = v.updatedBy
+      WHERE v.id = ?
+    `).get(id) as any;
+    if (!row) return null;
+    const ids = normalizeMediaIds(row.mediaIds);
+    const mediaMap = new Map<number, any>();
+    if (ids.length > 0 && hasMediaTable()) {
+      const mRows = deps.db.prepare(
+        `SELECT id, type, width, height, duration, createdAt FROM media WHERE id IN (${ids.map(() => '?').join(',')})`,
+      ).all(...ids) as any[];
+      for (const m of mRows) mediaMap.set(m.id, m);
+    }
+    return formatViewing(row, mediaMap);
+  }
 
   // 두 사람(server/admins.ts)이 아니면 존재 자체를 숨긴다.
   const requireHousing: PreHandler = (request, reply, done) => {
@@ -323,5 +527,210 @@ export function registerHousingApi(app: FastifyInstance, deps: { db: Db; dir: st
     const saved = store.setMemo(id, me(request), text);
     console.log(`[Housing] 메모 ${saved ? `저장 len=${Array.from(text).length}` : '삭제'} listing=${id} user=${me(request)}`);
     return { pick: store.pickFor(id) };
+  });
+
+  // ── 뷰잉기록 ─────────────────────────────────────────────────
+  app.get('/api/housing/viewings', guard, async () => {
+    const rows = deps.db.prepare(`
+      SELECT v.*, u.name AS updatedByName
+      FROM housing_viewings v
+      LEFT JOIN users u ON u.id = v.updatedBy
+      ORDER BY substr(v.viewedAt, 1, 10) DESC, v.sortOrder ASC, v.viewedAt ASC, v.id ASC
+    `).all() as any[];
+
+    const allIds = new Set<number>();
+    for (const r of rows) {
+      for (const mid of normalizeMediaIds(r.mediaIds)) allIds.add(mid);
+    }
+    const mediaMap = new Map<number, any>();
+    if (allIds.size > 0 && hasMediaTable()) {
+      const arr = [...allIds];
+      const mRows = deps.db.prepare(
+        `SELECT id, type, width, height, duration, createdAt FROM media WHERE id IN (${arr.map(() => '?').join(',')})`,
+      ).all(...arr) as any[];
+      for (const m of mRows) mediaMap.set(m.id, m);
+    }
+    return { viewings: rows.map(r => formatViewing(r, mediaMap)) };
+  });
+
+  app.post('/api/housing/viewings', guard, async (request, reply) => {
+    const body = (request.body || {}) as Record<string, unknown>;
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const viewedAt = typeof body.viewedAt === 'string' ? body.viewedAt.trim() : '';
+    if (!name || name.length > 120) return reply.code(400).send({ error: '매물 이름을 입력해 주세요' });
+    if (!viewedAt || viewedAt.length > 32) return reply.code(400).send({ error: '뷰잉 일시를 입력해 주세요' });
+
+    const code = typeof body.code === 'string' ? body.code.trim().slice(0, 32) : '';
+    const pgId = typeof body.pgId === 'string' ? body.pgId.trim().slice(0, 32) : '';
+    const price = typeof body.price === 'string' ? body.price.trim().slice(0, 80) : '';
+    const specs = typeof body.specs === 'string' ? body.specs.trim().slice(0, 300) : '';
+    const memo = typeof body.memo === 'string' ? body.memo.trim().slice(0, VIEWING_MEMO_MAX) : '';
+    const mediaIds = normalizeMediaIds(body.mediaIds);
+    const tourVideo = typeof body.tourVideo === 'string' && VIEWING_VIDEO_RE.test(body.tourVideo.trim()) ? body.tourVideo.trim() : '';
+    const tourChapters = normalizeChapters(body.tourChapters);
+    const tourSummary = typeof body.tourSummary === 'string' ? body.tourSummary.trim().slice(0, 200) : '';
+    const sortOrder = Number.isFinite(Number(body.sortOrder)) ? Math.round(Number(body.sortOrder)) : 0;
+
+    const info = deps.db.prepare(`
+      INSERT INTO housing_viewings
+        (code, pgId, name, viewedAt, price, specs, memo, mediaIds, tourVideo, tourChapters, tourSummary, sortOrder, updatedBy, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+9 hours'), datetime('now', '+9 hours'))
+    `).run(
+      code, pgId, name, viewedAt, price, specs, memo,
+      JSON.stringify(mediaIds), tourVideo, JSON.stringify(tourChapters), tourSummary, sortOrder, me(request),
+    );
+    const id = Number(info.lastInsertRowid);
+    console.log(`[Housing] 뷰잉 추가 id=${id} user=${me(request)} media=${mediaIds.length}`);
+    return reply.code(201).send({ id, viewing: loadViewingById(id) });
+  });
+
+  app.patch('/api/housing/viewings/:id', guard, async (request, reply) => {
+    const id = Number((request.params as { id: string }).id);
+    if (!Number.isInteger(id) || id <= 0) return reply.code(404).send({ error: 'Not found' });
+    const existing = deps.db.prepare('SELECT id FROM housing_viewings WHERE id = ?').get(id);
+    if (!existing) return reply.code(404).send({ error: 'Not found' });
+
+    const body = (request.body || {}) as Record<string, unknown>;
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+
+    if ('name' in body) {
+      const v = typeof body.name === 'string' ? body.name.trim() : '';
+      if (!v || v.length > 120) return reply.code(400).send({ error: '매물 이름이 올바르지 않아요' });
+      sets.push('name = ?'); vals.push(v);
+    }
+    if ('code' in body) {
+      sets.push('code = ?'); vals.push(typeof body.code === 'string' ? body.code.trim().slice(0, 32) : '');
+    }
+    if ('pgId' in body) {
+      sets.push('pgId = ?'); vals.push(typeof body.pgId === 'string' ? body.pgId.trim().slice(0, 32) : '');
+    }
+    if ('viewedAt' in body) {
+      const v = typeof body.viewedAt === 'string' ? body.viewedAt.trim() : '';
+      if (!v || v.length > 32) return reply.code(400).send({ error: '뷰잉 일시가 올바르지 않아요' });
+      sets.push('viewedAt = ?'); vals.push(v);
+    }
+    if ('price' in body) {
+      sets.push('price = ?'); vals.push(typeof body.price === 'string' ? body.price.trim().slice(0, 80) : '');
+    }
+    if ('specs' in body) {
+      sets.push('specs = ?'); vals.push(typeof body.specs === 'string' ? body.specs.trim().slice(0, 300) : '');
+    }
+    if ('memo' in body) {
+      const v = typeof body.memo === 'string' ? body.memo.trim() : '';
+      if (Array.from(v).length > VIEWING_MEMO_MAX) return reply.code(400).send({ error: `메모는 ${VIEWING_MEMO_MAX}자까지 쓸 수 있어요` });
+      sets.push('memo = ?'); vals.push(v);
+    }
+    if ('mediaIds' in body) {
+      sets.push('mediaIds = ?'); vals.push(JSON.stringify(normalizeMediaIds(body.mediaIds)));
+    }
+    if ('tourVideo' in body) {
+      const raw = typeof body.tourVideo === 'string' ? body.tourVideo.trim() : '';
+      if (raw && !VIEWING_VIDEO_RE.test(raw)) return reply.code(400).send({ error: '영상 파일명이 올바르지 않아요' });
+      sets.push('tourVideo = ?'); vals.push(raw);
+    }
+    if ('tourChapters' in body) {
+      sets.push('tourChapters = ?'); vals.push(JSON.stringify(normalizeChapters(body.tourChapters)));
+    }
+    if ('tourSummary' in body) {
+      sets.push('tourSummary = ?'); vals.push(typeof body.tourSummary === 'string' ? body.tourSummary.trim().slice(0, 200) : '');
+    }
+    if ('sortOrder' in body && Number.isFinite(Number(body.sortOrder))) {
+      sets.push('sortOrder = ?'); vals.push(Math.round(Number(body.sortOrder)));
+    }
+
+    if (sets.length === 0) return reply.code(400).send({ error: '바꿀 내용이 없어요' });
+    sets.push('updatedBy = ?', "updatedAt = datetime('now', '+9 hours')");
+    vals.push(me(request), id);
+    deps.db.prepare(`UPDATE housing_viewings SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+    console.log(`[Housing] 뷰잉 수정 id=${id} user=${me(request)}`);
+    return { viewing: loadViewingById(id) };
+  });
+
+  app.put('/api/housing/viewings/:id/memo', guard, async (request, reply) => {
+    const id = Number((request.params as { id: string }).id);
+    if (!Number.isInteger(id) || id <= 0) return reply.code(404).send({ error: 'Not found' });
+    const existing = deps.db.prepare('SELECT id FROM housing_viewings WHERE id = ?').get(id);
+    if (!existing) return reply.code(404).send({ error: 'Not found' });
+    const raw = (request.body as { text?: unknown } | undefined)?.text;
+    if (typeof raw !== 'string') return reply.code(400).send({ error: '메모 글이 없어요' });
+    const text = raw.trim();
+    if (Array.from(text).length > VIEWING_MEMO_MAX) {
+      return reply.code(400).send({ error: `메모는 ${VIEWING_MEMO_MAX}자까지 쓸 수 있어요` });
+    }
+    deps.db.prepare("UPDATE housing_viewings SET memo = ?, updatedBy = ?, updatedAt = datetime('now', '+9 hours') WHERE id = ?")
+      .run(text, me(request), id);
+    console.log(`[Housing] 뷰잉 메모 저장 id=${id} len=${Array.from(text).length} user=${me(request)}`);
+    return { viewing: loadViewingById(id) };
+  });
+
+  app.delete('/api/housing/viewings/:id', guard, async (request, reply) => {
+    const id = Number((request.params as { id: string }).id);
+    if (!Number.isInteger(id) || id <= 0) return reply.code(404).send({ error: 'Not found' });
+    const info = deps.db.prepare('DELETE FROM housing_viewings WHERE id = ?').run(id);
+    if (info.changes === 0) return reply.code(404).send({ error: 'Not found' });
+    console.log(`[Housing] 뷰잉 삭제 id=${id} user=${me(request)}`);
+    return { ok: true };
+  });
+
+  app.get('/api/housing/viewings/:id/video', guard, async (request, reply) => {
+    const id = Number((request.params as { id: string }).id);
+    if (!Number.isInteger(id) || id <= 0) return reply.code(404).send({ error: 'Not found' });
+    const row = deps.db.prepare('SELECT tourVideo FROM housing_viewings WHERE id = ?').get(id) as { tourVideo?: string } | undefined;
+    const file = row?.tourVideo || '';
+    if (!VIEWING_VIDEO_RE.test(file)) return reply.code(404).send({ error: 'Not found' });
+    return streamFileWithRange(request, reply, path.join(viewingsDir, file), 'video/mp4', 'private, max-age=86400');
+  });
+
+  app.get('/api/housing/viewings/:id/poster', guard, async (request, reply) => {
+    const id = Number((request.params as { id: string }).id);
+    if (!Number.isInteger(id) || id <= 0) return reply.code(404).send({ error: 'Not found' });
+    const row = deps.db.prepare('SELECT tourVideo FROM housing_viewings WHERE id = ?').get(id) as { tourVideo?: string } | undefined;
+    const file = row?.tourVideo || '';
+    if (!VIEWING_VIDEO_RE.test(file)) return reply.code(404).send({ error: 'Not found' });
+    const posterName = file.replace(/\.mp4$/, '.jpg');
+    if (!VIEWING_POSTER_RE.test(posterName)) return reply.code(404).send({ error: 'Not found' });
+    const full = path.join(viewingsDir, posterName);
+    try {
+      if (!fs.statSync(full).isFile()) return reply.code(404).send({ error: 'Not found' });
+    } catch {
+      return reply.code(404).send({ error: 'Not found' });
+    }
+    reply.headers({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400' });
+    return reply.send(fs.createReadStream(full));
+  });
+
+  function resolveViewingMediaFile(viewingId: number, mediaId: number) {
+    if (!Number.isInteger(viewingId) || viewingId <= 0 || !Number.isInteger(mediaId) || mediaId <= 0) return null;
+    const row = deps.db.prepare('SELECT mediaIds FROM housing_viewings WHERE id = ?').get(viewingId) as { mediaIds?: string } | undefined;
+    if (!row) return null;
+    if (!normalizeMediaIds(row.mediaIds).includes(mediaId)) return null;
+    if (!hasMediaTable()) return null;
+    const m = deps.db.prepare('SELECT id, filename, mimeType, type FROM media WHERE id = ?').get(mediaId) as {
+      id: number; filename: string; mimeType: string; type: string;
+    } | undefined;
+    if (!m || !m.filename || m.filename.includes('/') || m.filename.includes('\\') || m.filename.includes('..')) return null;
+    return m;
+  }
+
+  app.get('/api/housing/viewings/:id/media/:mediaId/thumb', guard, async (request, reply) => {
+    const p = request.params as { id: string; mediaId: string };
+    const m = resolveViewingMediaFile(Number(p.id), Number(p.mediaId));
+    if (!m) return reply.code(404).send({ error: 'Not found' });
+    const deriv = path.join(dataDir, 'derivatives', `${m.filename}.640.webp`);
+    const thumb = path.join(dataDir, 'thumbnails', `${m.filename}.webp`);
+    const chosen = fs.existsSync(deriv) ? deriv : (fs.existsSync(thumb) ? thumb : null);
+    if (!chosen) return reply.code(404).send({ error: 'Not found' });
+    reply.headers({ 'Content-Type': 'image/webp', 'Cache-Control': 'private, max-age=31536000, immutable' });
+    return reply.send(fs.createReadStream(chosen));
+  });
+
+  app.get('/api/housing/viewings/:id/media/:mediaId/file', guard, async (request, reply) => {
+    const p = request.params as { id: string; mediaId: string };
+    const m = resolveViewingMediaFile(Number(p.id), Number(p.mediaId));
+    if (!m) return reply.code(404).send({ error: 'Not found' });
+    const orig = path.join(dataDir, 'originals', m.filename);
+    const mime = m.mimeType || (m.type === 'video' ? 'video/mp4' : 'image/jpeg');
+    return streamFileWithRange(request, reply, orig, mime, 'private, max-age=31536000, immutable');
   });
 }
