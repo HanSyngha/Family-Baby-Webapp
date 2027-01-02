@@ -37,6 +37,8 @@ export interface InteractiveHandle {
 export interface BuiltTourScene {
   property: TourProperty;
   root: THREE.Group;
+  /** Static procedural shell + non-interactive furniture (swapped out when Cycles-baked GLB loads) */
+  staticVisualGroup: THREE.Group;
   collision: CollisionWorld;
   interactives: InteractiveHandle[];
   raycastTargets: THREE.Object3D[];
@@ -2735,6 +2737,12 @@ export function buildTourScene(
   const center = new THREE.Vector3((bounds.minX + bounds.maxX) * 0.5, 1.4, (bounds.minZ + bounds.maxZ) * 0.5);
 
   // 1. Rooms: Floors, Recessed Coffered Ceilings + Warm Indirect Cove Strips + Downlight Grid
+  // All static procedural architecture + non-interactive furniture live in staticVisualGroup
+  // so Cycles-baked GLB can swap them out cleanly while keeping collision, interactives & exterior intact.
+  const staticVisualGroup = new THREE.Group();
+  staticVisualGroup.name = 'staticVisualGroup';
+  root.add(staticVisualGroup);
+
   const interiorLights: THREE.PointLight[] = [];
   const downlightPositions: Array<{ x: number; y: number; z: number }> = [];
 
@@ -2753,14 +2761,14 @@ export function buildTourScene(
     floorMesh.rotation.x = -Math.PI / 2;
     floorMesh.position.set(cx, r.isBalcony ? -0.02 : 0, cz);
     floorMesh.receiveShadow = true;
-    root.add(floorMesh);
+    staticVisualGroup.add(floorMesh);
 
     // Ceiling plane
     const ceilMesh = new THREE.Mesh(new THREE.PlaneGeometry(rw, rd), mats.whiteMatte);
     ceilMesh.rotation.x = Math.PI / 2;
     ceilMesh.position.set(cx, ch, cz);
     ceilMesh.receiveShadow = true;
-    root.add(ceilMesh);
+    staticVisualGroup.add(ceilMesh);
 
     if (!r.isBalcony) {
       // Luxury recessed perimeter ceiling bulkhead + warm indirect cove light strips in Living/Dining/Master!
@@ -2775,26 +2783,26 @@ export function buildTourScene(
         const rimW = Math.min(0.32, Math.min(rw, rd) * 0.12);
         const cy = ch - dropH * 0.5;
         // 4-sided perimeter ceiling drop soffit
-        root.add(makeBox(rw, dropH, rimW, mats.whiteMatte, cx, cy, r.z1 + rimW * 0.5, false, true));
-        root.add(makeBox(rw, dropH, rimW, mats.whiteMatte, cx, cy, r.z2 - rimW * 0.5, false, true));
-        root.add(makeBox(rimW, dropH, rd - rimW * 2, mats.whiteMatte, r.x1 + rimW * 0.5, cy, cz, false, true));
-        root.add(makeBox(rimW, dropH, rd - rimW * 2, mats.whiteMatte, r.x2 - rimW * 0.5, cy, cz, false, true));
+        staticVisualGroup.add(makeBox(rw, dropH, rimW, mats.whiteMatte, cx, cy, r.z1 + rimW * 0.5, false, true));
+        staticVisualGroup.add(makeBox(rw, dropH, rimW, mats.whiteMatte, cx, cy, r.z2 - rimW * 0.5, false, true));
+        staticVisualGroup.add(makeBox(rimW, dropH, rd - rimW * 2, mats.whiteMatte, r.x1 + rimW * 0.5, cy, cz, false, true));
+        staticVisualGroup.add(makeBox(rimW, dropH, rd - rimW * 2, mats.whiteMatte, r.x2 - rimW * 0.5, cy, cz, false, true));
 
         // Continuous warm indirect cove LED light strips tucked along inner soffit lip!
         const coveY = ch - dropH + 0.022;
         const innerW = Math.max(0.4, rw - rimW * 2);
         const innerD = Math.max(0.4, rd - rimW * 2);
-        root.add(makeBox(innerW, 0.016, 0.018, mats.warmLed, cx, coveY, r.z1 + rimW + 0.008));
-        root.add(makeBox(innerW, 0.016, 0.018, mats.warmLed, cx, coveY, r.z2 - rimW - 0.008));
-        root.add(makeBox(0.018, 0.016, innerD, mats.warmLed, r.x1 + rimW + 0.008, coveY, cz));
-        root.add(makeBox(0.018, 0.016, innerD, mats.warmLed, r.x2 - rimW - 0.008, coveY, cz));
+        staticVisualGroup.add(makeBox(innerW, 0.016, 0.018, mats.warmLed, cx, coveY, r.z1 + rimW + 0.008));
+        staticVisualGroup.add(makeBox(innerW, 0.016, 0.018, mats.warmLed, cx, coveY, r.z2 - rimW - 0.008));
+        staticVisualGroup.add(makeBox(0.018, 0.016, innerD, mats.warmLed, r.x1 + rimW + 0.008, coveY, cz));
+        staticVisualGroup.add(makeBox(0.018, 0.016, innerD, mats.warmLed, r.x2 - rimW - 0.008, coveY, cz));
       } else if (area >= 2.0) {
         // Crisp minimalist architectural ceiling shadow-gap reveal around perimeter
         const sgY = ch - 0.012;
-        root.add(makeBox(rw, 0.022, 0.018, mats.blackMetal, cx, sgY, r.z1 + 0.012));
-        root.add(makeBox(rw, 0.022, 0.018, mats.blackMetal, cx, sgY, r.z2 - 0.012));
-        root.add(makeBox(0.018, 0.022, rd, mats.blackMetal, r.x1 + 0.012, sgY, cz));
-        root.add(makeBox(0.018, 0.022, rd, mats.blackMetal, r.x2 - 0.012, sgY, cz));
+        staticVisualGroup.add(makeBox(rw, 0.022, 0.018, mats.blackMetal, cx, sgY, r.z1 + 0.012));
+        staticVisualGroup.add(makeBox(rw, 0.022, 0.018, mats.blackMetal, cx, sgY, r.z2 - 0.012));
+        staticVisualGroup.add(makeBox(0.018, 0.022, rd, mats.blackMetal, r.x1 + 0.012, sgY, cz));
+        staticVisualGroup.add(makeBox(0.018, 0.022, rd, mats.blackMetal, r.x2 - 0.012, sgY, cz));
       }
 
       // Multi-point recessed ceiling downlight cans spaced cleanly every 1.8-2.2m
@@ -2848,31 +2856,80 @@ export function buildTourScene(
     flangeInst.instanceMatrix.needsUpdate = true;
     baffleInst.instanceMatrix.needsUpdate = true;
     bulbInst.instanceMatrix.needsUpdate = true;
-    root.add(flangeInst, baffleInst, bulbInst);
+    staticVisualGroup.add(flangeInst, baffleInst, bulbInst);
   }
 
   // 2. Walls, Baseboards, Window Frames, Door Architraves, Glass Railings & Watertight Corner Caps
   for (const w of property.walls) {
     const wg = buildWallSegment(w, ctx, glazingMats, sunbeamAnchors);
-    root.add(wg);
+    staticVisualGroup.add(wg);
   }
   for (const cap of ctx.cornerCaps.values()) {
-    root.add(makeBox(cap.thick, cap.h, cap.thick, cap.wallMat, cap.x, cap.h * 0.5, cap.z, true, true));
+    staticVisualGroup.add(makeBox(cap.thick, cap.h, cap.thick, cap.wallMat, cap.x, cap.h * 0.5, cap.z, true, true));
     if (cap.addSkirting) {
-      root.add(makeBox(cap.thick + 0.022, 0.09, cap.thick + 0.022, skirtingMat, cap.x, 0.045, cap.z, false, true));
+      staticVisualGroup.add(makeBox(cap.thick + 0.022, 0.09, cap.thick + 0.022, skirtingMat, cap.x, 0.045, cap.z, false, true));
     }
   }
 
   // 3. Photorealistic Multi-Part Interactive & Dressing Fixtures
+  // Exact deterministic split synced with Blender Cycles `.glb` baker:
+  // - Static living/bedroom/decor kinds go into staticVisualGroup (replaced by Cycles SubD + GI `.glb` when loaded;
+  //   if inspectable like sofa_curved / dining_table / tv_wall, an invisible raycast hitbox stays on `root`).
+  // - Animated/openable doors, curtains, kitchen cabinetry/appliances, wardrobes & bathroom fixtures stay on `root`.
+  const BAKED_STATIC_FIXTURE_KINDS = new Set<string>([
+    'sofa_l',
+    'sofa_curved',
+    'sofa_compact',
+    'dining_table',
+    'coffee_table',
+    'armchair',
+    'bed',
+    'desk',
+    'bookshelf',
+    'tv_console',
+    'tv_wall',
+    'rug',
+    'plant',
+    'wall_art',
+    'nightstand_lamp',
+    'balcony_set',
+    'pendant_light',
+    'mirror_led',
+    'towel_rail',
+    'ac_linear',
+    'bike_decor',
+    'ceiling_fan',
+  ]);
+  const hitProxyMat = regMat(new THREE.MeshBasicMaterial({ visible: false }));
+
   const interactives: InteractiveHandle[] = [];
   const raycastTargets: THREE.Object3D[] = [];
   for (const f of property.fixtures) {
     const handle = buildFixture(f, ctx);
-    root.add(handle.root);
-    interactives.push(handle);
-    if (f.interaction !== 'none' || f.inspect) {
-      raycastTargets.push(handle.root);
+    const isBakedInGlb =
+      BAKED_STATIC_FIXTURE_KINDS.has(f.kind) && (f.interaction === 'none' || f.interaction === 'inspect');
+
+    if (isBakedInGlb) {
+      staticVisualGroup.add(handle.root);
+      if (f.inspect) {
+        // Keep lightweight invisible click hitbox on `root` so Cycles-baked hero furniture stays inspectable!
+        const proxy = new THREE.Mesh(
+          new THREE.BoxGeometry(Math.max(0.25, f.w), Math.max(0.25, f.h), Math.max(0.25, f.d)),
+          hitProxyMat,
+        );
+        proxy.position.set(f.x, f.y + f.h * 0.5, f.z);
+        proxy.rotation.y = f.rotY ?? 0;
+        proxy.userData.fixtureId = f.id;
+        root.add(proxy);
+        raycastTargets.push(proxy);
+      }
+    } else {
+      root.add(handle.root);
+      if (f.interaction !== 'none' || f.inspect) {
+        raycastTargets.push(handle.root);
+      }
     }
+    interactives.push(handle);
   }
 
   // 4. Real Photographic 360° Exterior Panorama Cylinder (28m radius, 22m height)
@@ -2989,6 +3046,7 @@ export function buildTourScene(
   return {
     property,
     root,
+    staticVisualGroup,
     collision,
     interactives,
     raycastTargets,

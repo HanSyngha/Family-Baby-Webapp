@@ -39,14 +39,14 @@ export const TOUR_COMMENT_MAX = 400;
 export const TOUR_VERDICT_MAX = 120;
 
 const PROP_ID_RE = /^[A-Za-z0-9_-]{1,48}$/;
-const SNAP_FILE_RE = /^[A-Za-z0-9_-]+\.(webp|jpg|jpeg|png)$/i;
+const SNAP_FILE_RE = /^[a-z0-9._-]+\.(webp|jpg|jpeg|png|glb)$/i;
 
 export function isValidPropertyId(id: unknown): id is string {
   return typeof id === 'string' && PROP_ID_RE.test(id);
 }
 
 export function isValidSnapFile(file: unknown): file is string {
-  return typeof file === 'string' && SNAP_FILE_RE.test(file);
+  return typeof file === 'string' && !file.includes('..') && SNAP_FILE_RE.test(file);
 }
 
 type Db = Database.Database;
@@ -88,6 +88,7 @@ export interface HouseTourScoreRow {
 
 function contentTypeFor(file: string): string {
   const lower = file.toLowerCase();
+  if (lower.endsWith('.glb')) return 'model/gltf-binary';
   if (lower.endsWith('.webp')) return 'image/webp';
   if (lower.endsWith('.png')) return 'image/png';
   return 'image/jpeg';
@@ -298,9 +299,10 @@ export function registerHouseTourApi(app: FastifyInstance, deps: { db: Db; dir: 
     const { file } = request.params as { file: string };
     const full = store.snapPath(file);
     if (!full) return reply.code(404).send({ error: 'Not found' });
+    const isGlb = file.toLowerCase().endsWith('.glb');
     reply.headers({
       'Content-Type': contentTypeFor(file),
-      'Cache-Control': 'private, max-age=31536000, immutable',
+      'Cache-Control': isGlb ? 'private, max-age=86400' : 'private, max-age=31536000, immutable',
     });
     return reply.send(fs.createReadStream(full));
   });

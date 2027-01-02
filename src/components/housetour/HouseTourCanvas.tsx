@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { createMaterialPalette, type MaterialPalette } from './materials';
 import { buildTourScene, type BuiltTourScene, type InteractiveHandle } from './sceneBuilder';
 import { computeSolarState, type SolarFrameState } from './solarPhysics';
@@ -33,6 +34,7 @@ export interface HouseTourCanvasProps {
 export interface HouseTourDebugApi {
   mode?: 'walk' | 'pano' | 'dollhouse' | 'floorplan';
   nodeId?: string;
+  bakedGlbLoaded?: boolean;
   fps: number;
   drawCalls: number;
   triangles: number;
@@ -250,6 +252,17 @@ export default function HouseTourCanvas({
     shadowHalfSpan: number;
     mats: MaterialPalette;
     sceneCache: Map<string, BuiltTourScene>;
+    glbLoader: GLTFLoader;
+    lmTexLoader: THREE.TextureLoader;
+    glbCache: Map<
+      string,
+      {
+        status: 'loading' | 'ready' | 'missing';
+        group?: THREE.Group;
+        lmTex?: THREE.Texture;
+        lightMappedMats?: THREE.MeshStandardMaterial[];
+      }
+    >;
     activeBuilt: BuiltTourScene | null;
     playerPos: THREE.Vector3;
     vel: THREE.Vector2;
@@ -376,6 +389,10 @@ export default function HouseTourCanvas({
     threeScene.add(sunLight.target);
 
     const mats = createMaterialPalette();
+    const glbLoader = new GLTFLoader();
+    glbLoader.setCrossOrigin('same-origin');
+    const lmTexLoader = new THREE.TextureLoader();
+    lmTexLoader.setCrossOrigin('same-origin');
 
     const eng = {
       renderer,
@@ -388,6 +405,17 @@ export default function HouseTourCanvas({
       shadowHalfSpan: 10,
       mats,
       sceneCache: new Map<string, BuiltTourScene>(),
+      glbLoader,
+      lmTexLoader,
+      glbCache: new Map<
+        string,
+        {
+          status: 'loading' | 'ready' | 'missing';
+          group?: THREE.Group;
+          lmTex?: THREE.Texture;
+          lightMappedMats?: THREE.MeshStandardMaterial[];
+        }
+      >(),
       activeBuilt: null as BuiltTourScene | null,
       playerPos: new THREE.Vector3(0, EYE_HEIGHT, 0),
       vel: new THREE.Vector2(0, 0),
@@ -604,6 +632,15 @@ export default function HouseTourCanvas({
         threeScene.environmentIntensity = (0.42 + dayFactor * 0.16) * (1 - shadingFactor * 0.22);
         renderer.toneMappingExposure = 0.86 + dayFactor * 0.14;
 
+        // Smoothly modulate Cycles-baked UV1 GI lightMapIntensity with Sun-Path daylight & curtains (0.75..1.55)
+        const glbEntry = eng.glbCache.get(built.property.id);
+        if (glbEntry?.status === 'ready' && glbEntry.lightMappedMats) {
+          const lmIntensity = (0.75 + dayFactor * 0.8) * (1 - shadingFactor * 0.22);
+          for (let i = 0; i < glbEntry.lightMappedMats.length; i++) {
+            glbEntry.lightMappedMats[i].lightMapIntensity = lmIntensity;
+          }
+        }
+
         // Interior warm ceiling lamps provide deep sculptural warmth
         const duskBoost = s.altitudeDeg < 15 ? 1.4 : 0.56 + shadingFactor * 0.36;
         for (const pl of built.interiorLights) pl.intensity = duskBoost;
@@ -693,6 +730,7 @@ export default function HouseTourCanvas({
       window.__HOUSE_TOUR__ = {
         mode: 'walk',
         nodeId: '',
+        bakedGlbLoaded: eng.glbCache.get(built.property.id)?.status === 'ready',
         fps: eng.currentFps,
         drawCalls: renderer.info.render.calls,
         triangles: renderer.info.render.triangles,
@@ -769,6 +807,26 @@ export default function HouseTourCanvas({
       window.removeEventListener('keyup', onKeyUp);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       for (const s of eng.sceneCache.values()) s.dispose();
+      for (const entry of eng.glbCache.values()) {
+        entry.lmTex?.dispose();
+        entry.group?.traverse(obj => {
+          const m = obj as THREE.Mesh;
+          if (m.geometry) m.geometry.dispose();
+          if (m.material) {
+            const arr = Array.isArray(m.material) ? m.material : [m.material];
+            for (const mat of arr) {
+              const std = mat as THREE.MeshStandardMaterial;
+              std.map?.dispose();
+              std.roughnessMap?.dispose();
+              std.metalnessMap?.dispose();
+              std.normalMap?.dispose();
+              std.bumpMap?.dispose();
+              mat.dispose();
+            }
+          }
+        });
+      }
+      eng.glbCache.clear();
       threeScene.environment = null;
       envRT.dispose();
       mats.dispose();
@@ -811,6 +869,99 @@ export default function HouseTourCanvas({
 
     eng.threeScene.add(built.root);
     eng.activeBuilt = built;
+
+    // Load Cycles-baked GLB + UV1 GI Lightmap (cached per property, graceful fallback to staticVisualGroup)
+    const propId = activeProperty.id;
+    const existingGlb = eng.glbCache.get(propId);
+    if (existingGlb?.status === 'ready' && existingGlb.group) {
+      if (existingGlb.group.parent !== built.root) {
+        built.root.add(existingGlb.group);
+      }
+      built.staticVisualGroup.visible = false;
+    } else {
+      built.staticVisualGroup.visible = true;
+      const snapResolver = propsRef.current.resolveSnapUrl;
+      if (!existingGlb && snapResolver) {
+        eng.glbCache.set(propId, { status: 'loading' });
+        const glbUrl = snapResolver(`${propId}_baked.glb`);
+        const lmUrl = snapResolver(`${propId}_lm.webp`);
+
+        Promise.allSettled([eng.glbLoader.loadAsync(glbUrl), eng.lmTexLoader.loadAsync(lmUrl)]).then(
+          ([gltfRes, lmRes]) => {
+            const curEng = engineRef.current;
+            if (!curEng) {
+              if (lmRes.status === 'fulfilled') lmRes.value.dispose();
+              return;
+            }
+            if (gltfRes.status !== 'fulfilled') {
+              if (lmRes.status === 'fulfilled') lmRes.value.dispose();
+              curEng.glbCache.set(propId, { status: 'missing' });
+              return;
+            }
+
+            const glbGroup = gltfRes.value.scene;
+            glbGroup.name = `${propId}_cycles_glb`;
+            let lmTex: THREE.Texture | undefined;
+            if (lmRes.status === 'fulfilled') {
+              lmTex = lmRes.value;
+              lmTex.flipY = false;
+              lmTex.colorSpace = THREE.SRGBColorSpace;
+              lmTex.channel = 1;
+              lmTex.minFilter = THREE.LinearFilter;
+              lmTex.magFilter = THREE.LinearFilter;
+              lmTex.generateMipmaps = false;
+              lmTex.needsUpdate = true;
+            }
+
+            const lightMappedMats: THREE.MeshStandardMaterial[] = [];
+            const styledMats = new Set<THREE.Material>();
+            const lightMappedSet = new Set<THREE.Material>();
+
+            glbGroup.traverse(obj => {
+              const mesh = obj as THREE.Mesh;
+              if (!mesh.isMesh) return;
+              mesh.castShadow = false;
+              mesh.receiveShadow = true;
+              const hasUv1 = Boolean(mesh.geometry?.attributes?.uv1);
+              const matsList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+              for (const mat of matsList) {
+                if (!mat || !(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) continue;
+                const std = mat as THREE.MeshStandardMaterial;
+                if (!styledMats.has(std)) {
+                  styledMats.add(std);
+                  std.envMapIntensity = Math.min(std.envMapIntensity ?? 0.6, 0.55);
+                  std.needsUpdate = true;
+                }
+                if (lmTex && hasUv1 && !lightMappedSet.has(std)) {
+                  lightMappedSet.add(std);
+                  std.lightMap = lmTex;
+                  std.lightMapIntensity = 1.45;
+                  std.needsUpdate = true;
+                  lightMappedMats.push(std);
+                }
+              }
+            });
+
+            curEng.glbCache.set(propId, {
+              status: 'ready',
+              group: glbGroup,
+              lmTex,
+              lightMappedMats,
+            });
+
+            const cachedBuilt = curEng.sceneCache.get(propId);
+            if (cachedBuilt) {
+              cachedBuilt.root.add(glbGroup);
+              cachedBuilt.staticVisualGroup.visible = false;
+              if (curEng.activeBuilt === cachedBuilt) {
+                curEng.lastSolarHash = '';
+                curEng.renderer.compile(curEng.threeScene, curEng.camera);
+              }
+            }
+          },
+        );
+      }
+    }
 
     // Tighten DirectionalLight shadow frustum closely around apartment bounds for razor-sharp shadows
     const spanX = Math.max(4, built.bounds.maxX - built.bounds.minX);
