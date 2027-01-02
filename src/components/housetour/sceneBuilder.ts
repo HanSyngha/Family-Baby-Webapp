@@ -104,7 +104,10 @@ function makeBox(
   cast = false,
   receive = true,
 ): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  const sw = Number.isFinite(w) ? Math.max(0.002, Math.abs(w)) : 0.05;
+  const sh = Number.isFinite(h) ? Math.max(0.002, Math.abs(h)) : 0.05;
+  const sd = Number.isFinite(d) ? Math.max(0.002, Math.abs(d)) : 0.05;
+  const m = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, sd), mat);
   m.position.set(x, y, z);
   m.castShadow = cast;
   m.receiveShadow = receive;
@@ -124,8 +127,11 @@ function makeRoundedBox(
   cast = false,
   receive = true,
 ): THREE.Mesh {
-  const r = Math.max(0.002, Math.min(radius, w * 0.44, h * 0.44, d * 0.44));
-  const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, segs, r), mat);
+  const sw = Number.isFinite(w) ? Math.max(0.004, Math.abs(w)) : 0.05;
+  const sh = Number.isFinite(h) ? Math.max(0.004, Math.abs(h)) : 0.05;
+  const sd = Number.isFinite(d) ? Math.max(0.004, Math.abs(d)) : 0.05;
+  const r = Math.max(0.001, Math.min(radius, sw * 0.44, sh * 0.44, sd * 0.44));
+  const m = new THREE.Mesh(new RoundedBoxGeometry(sw, sh, sd, segs, r), mat);
   m.position.set(x, y, z);
   m.castShadow = cast;
   m.receiveShadow = receive;
@@ -142,7 +148,7 @@ function makeLathe(
   cast = false,
   receive = true,
 ): THREE.Mesh {
-  const pts = profile.map(([r, py]) => new THREE.Vector2(r, py));
+  const pts = profile.map(([r, py]) => new THREE.Vector2(Math.max(0.001, r), py));
   const m = new THREE.Mesh(new THREE.LatheGeometry(pts, segs), mat);
   m.position.set(x, y, z);
   m.castShadow = cast;
@@ -158,8 +164,22 @@ function makeTube(
   mat: THREE.Material,
   cast = false,
 ): THREE.Mesh {
-  const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)));
-  const m = new THREE.Mesh(new THREE.TubeGeometry(curve, tubularSegs, radius, radialSegs, false), mat);
+  const clean: THREE.Vector3[] = [];
+  for (const [x, y, z] of pts) {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+    const v = new THREE.Vector3(x, y, z);
+    if (clean.length === 0 || clean[clean.length - 1].distanceToSquared(v) > 1e-8) {
+      clean.push(v);
+    }
+  }
+  if (clean.length < 2) {
+    return makeBox(radius * 2, radius * 2, radius * 2, mat, pts[0]?.[0] ?? 0, pts[0]?.[1] ?? 0, pts[0]?.[2] ?? 0, cast);
+  }
+  const curve = new THREE.CatmullRomCurve3(clean);
+  const m = new THREE.Mesh(
+    new THREE.TubeGeometry(curve, Math.max(2, tubularSegs), Math.max(0.001, radius), Math.max(4, radialSegs), false),
+    mat,
+  );
   m.castShadow = cast;
   m.receiveShadow = true;
   return m;
@@ -175,7 +195,9 @@ function addContactShadow(
   z = 0,
   y = 0.004,
 ) {
-  const plane = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.18, d * 1.18), mats.contactShadow);
+  const sw = Math.max(0.08, Math.abs(w) * 1.18);
+  const sd = Math.max(0.08, Math.abs(d) * 1.18);
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(sw, sd), mats.contactShadow);
   plane.rotation.x = -Math.PI / 2;
   plane.position.set(x, y, z);
   plane.renderOrder = 1;
@@ -191,22 +213,23 @@ function makePleatedCurtainMesh(
   waveDepth: number,
   mat: THREE.Material,
 ): THREE.Mesh {
+  const sw = Math.max(0.05, Math.abs(width));
+  const sh = Math.max(0.05, Math.abs(height));
   const segX = Math.max(18, folds * 6);
   const segY = 5;
-  const geo = new THREE.PlaneGeometry(width, height, segX, segY);
+  const geo = new THREE.PlaneGeometry(sw, sh, segX, segY);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const lx = pos.getX(i); // -width/2 .. +width/2
-    const ly = pos.getY(i); // -height/2 .. +height/2
+    const lx = pos.getX(i); // -sw/2 .. +sw/2
+    const ly = pos.getY(i); // -sh/2 .. +sh/2
     // Normalize u from 0 (pinned edge) to 1 (leading meeting edge)
-    const u = (lx + width * 0.5) / width;
-    const v = (ly + height * 0.5) / height; // 0 bottom .. 1 top
+    const u = Math.max(0, Math.min(1, (lx + sw * 0.5) / sw));
+    const v = Math.max(0, Math.min(1, (ly + sh * 0.5) / sh)); // 0 bottom .. 1 top
     // Slightly fuller ripples near the floor hem, crisp pleats at top track
     const fullness = 0.8 + (1 - v) * 0.35;
     const zWave = Math.sin(u * folds * Math.PI * 2) * waveDepth * 0.5 * fullness;
-    // Slight natural drape sway
-    const xPos = dir > 0 ? u * width : -u * width;
-    pos.setXYZ(i, xPos, ly + height * 0.5, zWave);
+    const xPos = dir > 0 ? u * sw : -u * sw;
+    pos.setXYZ(i, xPos, ly + sh * 0.5, zWave);
   }
   geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, mat);
@@ -217,19 +240,22 @@ function makePleatedCurtainMesh(
 
 /** Creates an organic arched tropical leaf blade (Monstera/Fiddle/Palm) with midrib V-fold. */
 function makeBotanicalLeafGeo(length: number, width: number): THREE.BufferGeometry {
-  const geo = new THREE.PlaneGeometry(width, length, 4, 6);
+  const sl = Math.max(0.03, Math.abs(length));
+  const sw = Math.max(0.02, Math.abs(width));
+  const geo = new THREE.PlaneGeometry(sw, sl, 4, 6);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i); // -w/2 .. w/2
-    const y = pos.getY(i); // -l/2 .. l/2
-    const t = (y + length * 0.5) / length; // 0 base .. 1 tip
+    const x = pos.getX(i); // -sw/2 .. sw/2
+    const y = pos.getY(i); // -sl/2 .. sl/2
+    // Clamp t strictly to [0, 1] so Math.pow(t, 0.72) NEVER receives -1e-17 -> NaN!
+    const t = Math.max(0, Math.min(1, (y + sl * 0.5) / sl));
     // Taper width organically: wide oval-heart near base/middle, pointed tip
     const profile = Math.sin(Math.pow(t, 0.72) * Math.PI);
     const nx = x * profile;
     // Natural outward arch along stem + slight V-cup across midrib
-    const archZ = Math.sin(t * Math.PI * 0.85) * length * 0.16 - t * t * length * 0.12;
-    const vCup = Math.abs(nx / Math.max(0.01, width * 0.5)) * 0.022 * profile;
-    pos.setXYZ(i, nx, t * length, archZ + vCup);
+    const archZ = Math.sin(t * Math.PI * 0.85) * sl * 0.16 - t * t * sl * 0.12;
+    const vCup = Math.abs(nx / Math.max(0.01, sw * 0.5)) * 0.022 * profile;
+    pos.setXYZ(i, nx, t * sl, archZ + vCup);
   }
   geo.computeVertexNormals();
   return geo;

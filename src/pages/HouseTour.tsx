@@ -67,8 +67,10 @@ function FloorplanModeView({
     return { minX: x1 - 1.1, maxX: x2 + 1.1, minZ: z1 - 1.1, maxZ: z2 + 1.1 };
   }, [property]);
 
-  const vw = Math.max(6, maxX - minX);
-  const vh = Math.max(6, maxZ - minZ);
+  // Scale metric coordinates by 100 (cm) so SVG fontSize uses normal 20-34px values (zero Chromium sub-pixel text squishing!)
+  const S = 100;
+  const vw = Math.max(6, maxX - minX) * S;
+  const vh = Math.max(6, maxZ - minZ) * S;
   const cxPlan = (minX + maxX) * 0.5;
   const czPlan = (minZ + maxZ) * 0.5;
   const panoNodes = property.panoNodes ?? [];
@@ -79,13 +81,13 @@ function FloorplanModeView({
     const rad = ((solarState.azimuthDeg - property.solar.planNorthDeg) * Math.PI) / 180;
     const sx = Math.sin(rad);
     const sz = -Math.cos(rad);
-    const rOuter = Math.max(vw, vh) * 0.48;
-    const rInner = Math.max(vw, vh) * 0.34;
+    const rOuter = (Math.max(vw, vh) / S) * 0.48;
+    const rInner = (Math.max(vw, vh) / S) * 0.34;
     return {
-      x1: cxPlan + sx * rOuter,
-      y1: czPlan + sz * rOuter,
-      x2: cxPlan + sx * rInner,
-      y2: czPlan + sz * rInner,
+      x1: (cxPlan + sx * rOuter) * S,
+      y1: (czPlan + sz * rOuter) * S,
+      x2: (cxPlan + sx * rInner) * S,
+      y2: (czPlan + sz * rInner) * S,
     };
   }, [solarState, property.solar.planNorthDeg, vw, vh, cxPlan, czPlan]);
 
@@ -93,7 +95,7 @@ function FloorplanModeView({
     <div className="htFloorplanStage">
       <svg
         className="htFloorplanSvg"
-        viewBox={`${minX} ${minZ} ${vw} ${vh}`}
+        viewBox={`${minX * S} ${minZ * S} ${vw} ${vh}`}
         preserveAspectRatio="xMidYMid meet"
         aria-label={`${property.shortName} 인터랙티브 평면도`}
       >
@@ -103,22 +105,27 @@ function FloorplanModeView({
           </marker>
         </defs>
 
-        {/* Rooms with authentic material tint + dimensions */}
+        {/* Rooms with authentic material tint + crisp non-overlapping labels */}
         {property.rooms.map(r => {
-          const x = Math.min(r.x1, r.x2);
-          const y = Math.min(r.z1, r.z2);
-          const w = Math.abs(r.x2 - r.x1);
-          const h = Math.abs(r.z2 - r.z1);
+          const x = Math.min(r.x1, r.x2) * S;
+          const y = Math.min(r.z1, r.z2) * S;
+          const w = Math.abs(r.x2 - r.x1) * S;
+          const h = Math.abs(r.z2 - r.z1) * S;
           const rcx = x + w * 0.5;
           const rcy = y + h * 0.5;
           const linkedNode = panoNodes.find(n => n.roomId === r.id);
+          const hasNodeNearCenter = Boolean(
+            linkedNode && Math.hypot(linkedNode.x * S - rcx, linkedNode.z * S - rcy) < 55,
+          );
+          const labelY = hasNodeNearCenter ? rcy - Math.min(46, Math.max(32, h * 0.24)) : rcy - 8;
+          const dimY = hasNodeNearCenter ? rcy + Math.min(54, Math.max(40, h * 0.30)) : rcy + 26;
           return (
             <g
               key={r.id}
               style={{ cursor: 'pointer' }}
               onClick={() => {
                 if (linkedNode) onEnterRoomNode(linkedNode.id);
-                else onEnterRoomSpot(rcx, rcy, 0);
+                else onEnterRoomSpot(rcx / S, rcy / S, 0);
               }}
             >
               <rect
@@ -128,28 +135,34 @@ function FloorplanModeView({
                 height={h}
                 fill={FLOOR_FILL_MAP[r.floor] ?? 'rgba(255,255,255,0.14)'}
                 stroke="rgba(226,232,240,0.48)"
-                strokeWidth="0.06"
-                rx="0.08"
+                strokeWidth="6"
+                rx="8"
               />
               <text
                 x={rcx}
-                y={rcy - 0.12}
+                y={labelY}
                 textAnchor="middle"
                 fill="#f8fafc"
-                fontSize="0.40"
+                stroke="#0b1120"
+                strokeWidth="6"
+                paintOrder="stroke"
+                fontSize={w < 170 ? '24' : '30'}
                 fontWeight="800"
               >
                 {r.name}
               </text>
               <text
                 x={rcx}
-                y={rcy + 0.30}
+                y={dimY}
                 textAnchor="middle"
                 fill="#94a3b8"
-                fontSize="0.26"
+                stroke="#0b1120"
+                strokeWidth="4"
+                paintOrder="stroke"
+                fontSize="20"
                 fontWeight="600"
               >
-                {w.toFixed(1)}×{h.toFixed(1)}m
+                {(w / S).toFixed(1)}×{(h / S).toFixed(1)}m
               </text>
             </g>
           );
@@ -159,13 +172,13 @@ function FloorplanModeView({
         {property.walls.map(w => (
           <line
             key={w.id}
-            x1={w.x1}
-            y1={w.z1}
-            x2={w.x2}
-            y2={w.z2}
+            x1={w.x1 * S}
+            y1={w.z1 * S}
+            x2={w.x2 * S}
+            y2={w.z2 * S}
             stroke={w.isRailing ? '#38bdf8' : w.isExterior ? '#7dd3fc' : '#e2e8f0'}
-            strokeWidth={w.isRailing ? 0.09 : w.isExterior ? 0.15 : 0.12}
-            strokeDasharray={w.isRailing ? '0.2 0.12' : undefined}
+            strokeWidth={w.isRailing ? 9 : w.isExterior ? 15 : 12}
+            strokeDasharray={w.isRailing ? '20 12' : undefined}
             strokeLinecap="round"
           />
         ))}
@@ -179,10 +192,10 @@ function FloorplanModeView({
               x2={sunArrow.x2}
               y2={sunArrow.y2}
               stroke="#fbbf24"
-              strokeWidth="0.12"
+              strokeWidth="12"
               markerEnd="url(#htSunArrow)"
             />
-            <circle cx={sunArrow.x1} cy={sunArrow.y1} r="0.26" fill="#f59e0b" stroke="#fef3c7" strokeWidth="0.07" />
+            <circle cx={sunArrow.x1} cy={sunArrow.y1} r="24" fill="#f59e0b" stroke="#fef3c7" strokeWidth="6" />
           </g>
         )}
 
@@ -192,14 +205,14 @@ function FloorplanModeView({
           return (
             <g key={n.id} style={{ cursor: 'pointer' }} onClick={() => onEnterRoomNode(n.id)}>
               <circle
-                cx={n.x}
-                cy={n.z}
-                r={isCur ? 0.42 : 0.30}
-                fill={isCur ? 'rgba(56,189,248,0.34)' : 'rgba(255,255,255,0.2)'}
+                cx={n.x * S}
+                cy={n.z * S}
+                r={isCur ? 28 : 20}
+                fill={isCur ? 'rgba(56,189,248,0.34)' : 'rgba(255,255,255,0.18)'}
                 stroke={isCur ? '#38bdf8' : '#ffffff'}
-                strokeWidth="0.08"
+                strokeWidth="6"
               />
-              <circle cx={n.x} cy={n.z} r="0.15" fill={isCur ? '#38bdf8' : '#ffffff'} />
+              <circle cx={n.x * S} cy={n.z * S} r="10" fill={isCur ? '#38bdf8' : '#ffffff'} />
             </g>
           );
         })}
@@ -691,7 +704,7 @@ export default function HouseTour({ user }: Props) {
                     src={resolveSnapUrl(node.panoFile)}
                     alt={node.label}
                     className="htReelThumb"
-                    loading="lazy"
+                    decoding="async"
                   />
                   <span className="htReelLabel">{node.label}</span>
                 </button>

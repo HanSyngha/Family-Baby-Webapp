@@ -96,35 +96,36 @@ function MiniFloorplan({
     return { minX: x1 - 0.6, maxX: x2 + 0.6, minZ: z1 - 0.6, maxZ: z2 + 0.6 };
   }, [property]);
 
-  const vw = Math.max(4, maxX - minX);
-  const vh = Math.max(4, maxZ - minZ);
+  const S = 100;
+  const vw = Math.max(4, maxX - minX) * S;
+  const vh = Math.max(4, maxZ - minZ) * S;
   // Facing direction vector in Three.js (-sin(yaw), -cos(yaw))
   const fx = -Math.sin(yawRad);
   const fz = -Math.cos(yawRad);
   const coneLen = 1.4;
   const spread = 0.55;
-  const lx = playerPos.x + (fx * Math.cos(spread) - fz * Math.sin(spread)) * coneLen;
-  const lz = playerPos.z + (fx * Math.sin(spread) + fz * Math.cos(spread)) * coneLen;
-  const rx = playerPos.x + (fx * Math.cos(-spread) - fz * Math.sin(-spread)) * coneLen;
-  const rz = playerPos.z + (fx * Math.sin(-spread) + fz * Math.cos(-spread)) * coneLen;
+  const lx = (playerPos.x + (fx * Math.cos(spread) - fz * Math.sin(spread)) * coneLen) * S;
+  const lz = (playerPos.z + (fx * Math.sin(spread) + fz * Math.cos(spread)) * coneLen) * S;
+  const rx = (playerPos.x + (fx * Math.cos(-spread) - fz * Math.sin(-spread)) * coneLen) * S;
+  const rz = (playerPos.z + (fx * Math.sin(-spread) + fz * Math.cos(-spread)) * coneLen) * S;
 
   return (
     <svg
       className="htMinimapSvg"
-      viewBox={`${minX} ${minZ} ${vw} ${vh}`}
+      viewBox={`${minX * S} ${minZ * S} ${vw} ${vh}`}
       preserveAspectRatio="xMidYMid meet"
       onPointerDown={e => e.stopPropagation()}
       aria-label="실시간 미니 평면도"
     >
       {property.rooms.map(r => {
-        const x = Math.min(r.x1, r.x2);
-        const y = Math.min(r.z1, r.z2);
-        const w = Math.abs(r.x2 - r.x1);
-        const h = Math.abs(r.z2 - r.z1);
+        const x = Math.min(r.x1, r.x2) * S;
+        const y = Math.min(r.z1, r.z2) * S;
+        const w = Math.abs(r.x2 - r.x1) * S;
+        const h = Math.abs(r.z2 - r.z1) * S;
         const cx = x + w * 0.5;
         const cy = y + h * 0.5;
         return (
-          <g key={r.id} onClick={() => onJump(cx, cy)} style={{ cursor: 'pointer' }}>
+          <g key={r.id} onClick={() => onJump(cx / S, cy / S)} style={{ cursor: 'pointer' }}>
             <rect
               x={x}
               y={y}
@@ -132,15 +133,15 @@ function MiniFloorplan({
               height={h}
               fill={r.isBalcony ? 'rgba(56,189,248,0.22)' : 'rgba(255,255,255,0.14)'}
               stroke="rgba(255,255,255,0.45)"
-              strokeWidth="0.09"
-              rx="0.08"
+              strokeWidth="9"
+              rx="8"
             />
             <text
               x={cx}
-              y={cy + 0.14}
+              y={cy + 14}
               textAnchor="middle"
               fill="rgba(255,255,255,0.88)"
-              fontSize="0.46"
+              fontSize="42"
               fontWeight="700"
               style={{ pointerEvents: 'none', userSelect: 'none' }}
             >
@@ -151,11 +152,11 @@ function MiniFloorplan({
       })}
       {/* Player FOV cone */}
       <polygon
-        points={`${playerPos.x},${playerPos.z} ${lx},${lz} ${rx},${rz}`}
+        points={`${playerPos.x * S},${playerPos.z * S} ${lx},${lz} ${rx},${rz}`}
         fill="rgba(56, 189, 248, 0.36)"
       />
       {/* Player dot */}
-      <circle cx={playerPos.x} cy={playerPos.z} r="0.28" fill="#38bdf8" stroke="#ffffff" strokeWidth="0.1" />
+      <circle cx={playerPos.x * S} cy={playerPos.z * S} r="28" fill="#38bdf8" stroke="#ffffff" strokeWidth="10" />
     </svg>
   );
 }

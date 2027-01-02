@@ -205,21 +205,21 @@
   font-weight: 600;
 }
 
-/* ── Clean Icon-Only Matterport Bottom Floating Dock ──────────── */
+/* ── Clean Icon-Only Matterport Bottom Floating Dock (fits all 10 icons cleanly on 360px!) ── */
 .htBottomDock {
   position: absolute;
   left: 50%;
   bottom: 10px;
   transform: translateX(-50%);
-  max-width: calc(100% - 16px);
-  padding: 4px 6px;
+  max-width: calc(100% - 10px);
+  padding: 3px 5px;
   border-radius: 999px;
   background: rgba(10, 14, 22, 0.72);
   backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.16);
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   overflow-x: auto;
   scrollbar-width: none;
   z-index: 12;
@@ -233,13 +233,13 @@
 .htModeSeg {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   flex-shrink: 0;
 }
 
 .htDockDiv {
   width: 1px;
-  height: 20px;
+  height: 18px;
   background: rgba(255, 255, 255, 0.16);
   margin: 0 2px;
   flex-shrink: 0;
@@ -247,13 +247,13 @@
 
 .htDockIconBtn {
   position: relative;
-  width: 36px;
-  height: 36px;
+  width: 31px;
+  height: 34px;
   border-radius: 50%;
   border: 1px solid transparent;
   background: transparent;
   color: #e2e8f0;
-  font-size: 15px;
+  font-size: 14px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -297,13 +297,15 @@
   justify-content: center;
 }
 
-/* ── Main 3D Stage ────────────────────────────────────────────── */
+/* ── Main 3D Stage (container-query root so tablet sidebar width NEVER causes HUD overlap!) ── */
 .htStage {
   position: relative;
   flex: 1;
   min-height: 0;
   width: 100%;
   overflow: hidden;
+  container-type: inline-size;
+  container-name: htstage;
 }
 
 .htStageFallback {
@@ -1353,16 +1355,21 @@
     padding: 0 9px;
     min-height: 28px;
   }
+  .htBottomDock {
+    padding: 2px 4px;
+    gap: 1px;
+    max-width: calc(100% - 6px);
+  }
   .htDockIconBtn {
-    width: 31px;
-    height: 31px;
-    font-size: 13.5px;
+    width: 25px;
+    height: 32px;
+    font-size: 12.5px;
   }
   .htDpad {
     width: 72px;
     height: 72px;
     left: 8px;
-    bottom: 60px;
+    bottom: 58px;
   }
   .htDpad.sunOpen {
     bottom: 186px;
@@ -1374,7 +1381,7 @@
   .htHighlightReel {
     left: 86px;
     right: 8px;
-    bottom: 58px;
+    bottom: 56px;
     padding: 3px;
     gap: 4px;
   }
@@ -1393,7 +1400,7 @@
   .htSunPanel {
     left: 6px;
     right: 6px;
-    bottom: 58px;
+    bottom: 56px;
     padding: 6px 8px;
   }
   .htSunPresetBtn,
@@ -1403,7 +1410,7 @@
   }
 }
 
-/* Tablet & Large Screen (768px+ / Galaxy Tab S Ultra / Desktop) */
+/* Tablet & Large Screen chrome (768px+) */
 @media (min-width: 768px) {
   .htTopBar {
     padding: calc(env(safe-area-inset-top) + 6px) 12px 6px;
@@ -1427,6 +1434,67 @@
     min-height: 36px;
     padding: 0 14px;
   }
+  .htMinimapCard {
+    top: 14px;
+    right: 16px;
+    width: 142px;
+    padding: 6px;
+  }
+  .htMinimapSvg {
+    width: 130px;
+    height: 102px;
+  }
+  .htModalBackdrop {
+    align-items: center;
+  }
+}
+
+/* Medium Stage Container (421px..799px — e.g. 768px Tablet with 240px sidebar = 528px stage!) */
+@container htstage (min-width: 421px) and (max-width: 799px) {
+  .htBottomDock {
+    bottom: 14px;
+    padding: 4px 7px;
+    gap: 3px;
+  }
+  .htDockIconBtn {
+    width: 36px;
+    height: 36px;
+    font-size: 15px;
+  }
+  .htDpad {
+    width: 88px;
+    height: 88px;
+    left: 14px;
+    bottom: 68px;
+  }
+  .htDpad.sunOpen {
+    bottom: 186px;
+  }
+  .htDpadKnob {
+    width: 32px;
+    height: 32px;
+  }
+  .htHighlightReel {
+    left: 112px;
+    right: 14px;
+    bottom: 68px;
+    padding: 5px;
+    gap: 6px;
+  }
+  .htReelCard {
+    width: 80px;
+    height: 50px;
+  }
+  .htSunPanel {
+    left: 14px;
+    right: 14px;
+    bottom: 68px;
+    padding: 8px 12px;
+  }
+}
+
+/* Wide Stage Container (>=800px — Galaxy Tab S Ultra / Desktop): side-by-side zero overlap */
+@container htstage (min-width: 800px) {
   .htBottomDock {
     bottom: 18px;
     padding: 5px 8px;
@@ -1464,16 +1532,6 @@
   .htReelLabel {
     font-size: 10.5px;
   }
-  .htMinimapCard {
-    top: 14px;
-    right: 16px;
-    width: 142px;
-    padding: 6px;
-  }
-  .htMinimapSvg {
-    width: 130px;
-    height: 102px;
-  }
   .htSunPanel {
     left: auto;
     right: 20px;
@@ -1481,8 +1539,5 @@
     width: 360px;
     max-width: calc(100% - 160px);
     padding: 9px 12px;
-  }
-  .htModalBackdrop {
-    align-items: center;
   }
 }

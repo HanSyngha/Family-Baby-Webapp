@@ -32,6 +32,17 @@ const LOOK_SENS_DEG = 0.24; // deg/px
 const TRANSITION_MS = 400;
 const EYE_HEIGHT = 1.56;
 
+function computeBaseFov(aspect: number): number {
+  if (aspect >= 1) {
+    // Wide Matterport Showcase architectural lens on landscape/desktop
+    return 82;
+  }
+  // On portrait mobile/tablet, derive vertical FOV from a wide 86° horizontal FOV
+  const targetHFovRad = 86 * DEG;
+  const vFovDeg = (2 * Math.atan(Math.tan(targetHFovRad * 0.5) / Math.max(0.42, aspect))) / DEG;
+  return Math.max(82, Math.min(106, vFovDeg));
+}
+
 /** Clockwise-positive yaw (0° = panorama center u=0.5, +90° = right +X, -90° = left -X) */
 function dirFromYawPitch(yawDeg: number, pitchDeg: number, out = new THREE.Vector3()): THREE.Vector3 {
   const y = yawDeg * DEG;
@@ -120,31 +131,32 @@ function PanoMinimap({
     return { minX: x1 - 0.6, maxX: x2 + 0.6, minZ: z1 - 0.6, maxZ: z2 + 0.6 };
   }, [property]);
 
-  const vw = Math.max(4, maxX - minX);
-  const vh = Math.max(4, maxZ - minZ);
+  const S = 100;
+  const vw = Math.max(4, maxX - minX) * S;
+  const vh = Math.max(4, maxZ - minZ) * S;
   const yRad = yawDeg * DEG;
   const fx = Math.sin(yRad);
   const fz = -Math.cos(yRad);
   const coneLen = 1.5;
   const spread = 0.52;
-  const lx = activeNode.x + (fx * Math.cos(spread) - fz * Math.sin(spread)) * coneLen;
-  const lz = activeNode.z + (fx * Math.sin(spread) + fz * Math.cos(spread)) * coneLen;
-  const rx = activeNode.x + (fx * Math.cos(-spread) - fz * Math.sin(-spread)) * coneLen;
-  const rz = activeNode.z + (fx * Math.sin(-spread) + fz * Math.cos(-spread)) * coneLen;
+  const lx = (activeNode.x + (fx * Math.cos(spread) - fz * Math.sin(spread)) * coneLen) * S;
+  const lz = (activeNode.z + (fx * Math.sin(spread) + fz * Math.cos(spread)) * coneLen) * S;
+  const rx = (activeNode.x + (fx * Math.cos(-spread) - fz * Math.sin(-spread)) * coneLen) * S;
+  const rz = (activeNode.z + (fx * Math.sin(-spread) + fz * Math.cos(-spread)) * coneLen) * S;
 
   return (
     <svg
       className="htMinimapSvg"
-      viewBox={`${minX} ${minZ} ${vw} ${vh}`}
+      viewBox={`${minX * S} ${minZ * S} ${vw} ${vh}`}
       preserveAspectRatio="xMidYMid meet"
       onPointerDown={e => e.stopPropagation()}
       aria-label="실시간 360° 위치 평면도"
     >
       {property.rooms.map(r => {
-        const x = Math.min(r.x1, r.x2);
-        const y = Math.min(r.z1, r.z2);
-        const w = Math.abs(r.x2 - r.x1);
-        const h = Math.abs(r.z2 - r.z1);
+        const x = Math.min(r.x1, r.x2) * S;
+        const y = Math.min(r.z1, r.z2) * S;
+        const w = Math.abs(r.x2 - r.x1) * S;
+        const h = Math.abs(r.z2 - r.z1) * S;
         const cx = x + w * 0.5;
         const cy = y + h * 0.5;
         return (
@@ -156,15 +168,15 @@ function PanoMinimap({
               height={h}
               fill={r.isBalcony ? 'rgba(56,189,248,0.22)' : 'rgba(255,255,255,0.14)'}
               stroke="rgba(255,255,255,0.45)"
-              strokeWidth="0.09"
-              rx="0.08"
+              strokeWidth="9"
+              rx="8"
             />
             <text
               x={cx}
-              y={cy + 0.14}
+              y={cy + 14}
               textAnchor="middle"
-              fill="rgba(255,255,255,0.72)"
-              fontSize="0.42"
+              fill="rgba(255,255,255,0.78)"
+              fontSize="40"
               fontWeight="700"
               style={{ pointerEvents: 'none', userSelect: 'none' }}
             >
@@ -175,7 +187,7 @@ function PanoMinimap({
       })}
       {/* FOV Cone */}
       <polygon
-        points={`${activeNode.x},${activeNode.z} ${lx},${lz} ${rx},${rz}`}
+        points={`${activeNode.x * S},${activeNode.z * S} ${lx},${lz} ${rx},${rz}`}
         fill="rgba(56, 189, 248, 0.38)"
       />
       {/* Clickable Matterport Pano Nodes */}
@@ -184,12 +196,12 @@ function PanoMinimap({
         return (
           <circle
             key={n.id}
-            cx={n.x}
-            cy={n.z}
-            r={isCur ? 0.32 : 0.22}
+            cx={n.x * S}
+            cy={n.z * S}
+            r={isCur ? 32 : 22}
             fill={isCur ? '#38bdf8' : 'rgba(255,255,255,0.82)'}
             stroke={isCur ? '#ffffff' : '#0f172a'}
-            strokeWidth={isCur ? 0.12 : 0.08}
+            strokeWidth={isCur ? 12 : 8}
             style={{ cursor: 'pointer' }}
             onClick={() => onJumpNode(n.id)}
           />
@@ -270,10 +282,12 @@ const PANO_FRAG = `
       col *= mix(1.0, shadeMask, uCurtainShade);
     }
 
-    // Direct sun glare & golden floor bounce shaft
+    // Direct sun glare & golden floor bounce shaft (soft highlight rolloff preserves rich sky/view detail)
     float effGlare = uGlare * (1.0 - uCurtainShade * 0.74);
-    col += uSunColor * winLobe * effGlare * 0.28;
-    col += uSunColor * floorBounce * effGlare * 0.14;
+    col += uSunColor * winLobe * effGlare * 0.15;
+    col += uSunColor * floorBounce * effGlare * 0.10;
+    vec3 over = max(vec3(0.0), col - vec3(0.84));
+    col = min(col, vec3(0.84)) + over / (vec3(1.0) + over * 1.4);
 
     // Toggleable FLIR Solar Heat-Gain Thermal Overlay radiating from window wall
     if (uHeatOverlay > 0.01) {
@@ -467,8 +481,8 @@ export default function MatterportCanvas({
           eng.displayedNodeId = target.id;
           eng.camYawDeg = target.defaultYawDeg;
           eng.targetYawDeg = target.defaultYawDeg;
-          eng.camPitchDeg = -3;
-          eng.targetPitchDeg = -3;
+          eng.camPitchDeg = -7;
+          eng.targetPitchDeg = -7;
           eng.lastSolarHash = '';
           return;
         }
@@ -603,7 +617,7 @@ export default function MatterportCanvas({
 
     const scene = new THREE.Scene();
     const aspect = (container.clientWidth || 360) / Math.max(1, container.clientHeight || 640);
-    const baseFov = aspect < 0.72 ? 72 : 62;
+    const baseFov = computeBaseFov(aspect);
     const camera = new THREE.PerspectiveCamera(baseFov, aspect, 0.1, 60);
     camera.rotation.order = 'YXZ';
 
@@ -652,9 +666,9 @@ export default function MatterportCanvas({
       texCache: new Map<string, THREE.Texture>(),
       fallbackTex,
       camYawDeg: 0,
-      camPitchDeg: -3,
+      camPitchDeg: -7,
       targetYawDeg: 0,
-      targetPitchDeg: -3,
+      targetPitchDeg: -7,
       baseFov,
       zoomOffset: 0,
       targetZoomOffset: 0,
@@ -687,8 +701,8 @@ export default function MatterportCanvas({
       const h = container.clientHeight;
       if (w < 10 || h < 10) return;
       camera.aspect = w / h;
-      eng.baseFov = camera.aspect < 0.72 ? 72 : 62;
-      camera.fov = eng.baseFov + eng.zoomOffset;
+      eng.baseFov = computeBaseFov(camera.aspect);
+      camera.fov = Math.max(48, Math.min(112, eng.baseFov + eng.zoomOffset));
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
     });
@@ -708,7 +722,7 @@ export default function MatterportCanvas({
     // Wheel subtle FOV zoom on desktop
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      eng.targetZoomOffset = Math.max(-18, Math.min(14, eng.targetZoomOffset + Math.sign(e.deltaY) * 2.5));
+      eng.targetZoomOffset = Math.max(-28, Math.min(16, eng.targetZoomOffset + Math.sign(e.deltaY) * 2.5));
     };
     renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
 
@@ -793,8 +807,8 @@ export default function MatterportCanvas({
           eng.displayedNodeId = doneNode.id;
           eng.camYawDeg = doneNode.defaultYawDeg;
           eng.targetYawDeg = doneNode.defaultYawDeg;
-          eng.camPitchDeg = -3;
-          eng.targetPitchDeg = -3;
+          eng.camPitchDeg = -7;
+          eng.targetPitchDeg = -7;
           eng.targetZoomOffset = 0;
           camera.position.set(0, 0, 0);
           eng.transition = null;
@@ -810,7 +824,7 @@ export default function MatterportCanvas({
         camera.position.y = 0;
       }
 
-      const desiredFov = Math.max(38, Math.min(86, eng.baseFov + eng.zoomOffset + transFovDelta));
+      const desiredFov = Math.max(48, Math.min(112, eng.baseFov + eng.zoomOffset + transFovDelta));
       if (Math.abs(camera.fov - desiredFov) > 0.05) {
         camera.fov = desiredFov;
         camera.updateProjectionMatrix();
@@ -837,7 +851,7 @@ export default function MatterportCanvas({
         sphereMat.uniforms.uWindowDir.value.copy(winDirScratch);
         sphereMat.uniforms.uSunColor.value.copy(s.sunColor);
         sphereMat.uniforms.uDayFactor.value = dayFactor;
-        sphereMat.uniforms.uExposure.value = 0.80 + dayFactor * 0.25;
+        sphereMat.uniforms.uExposure.value = 0.80 + dayFactor * 0.18;
         sphereMat.uniforms.uGlare.value = (s.glareIndex / 100) * winExp;
         sphereMat.uniforms.uCurtainShade.value = shadingFactor * winExp;
         sphereMat.uniforms.uHeatOverlay.value = propsRef.current.heatOverlay ? 1.0 : 0.0;
